@@ -63,6 +63,34 @@ public static string[] Windows() {
     }, IntPtr.Zero);
     return lines.ToArray();
 }
+[DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuStringW(IntPtr menu, uint item, System.Text.StringBuilder text, int length, uint flags);
+[DllImport("user32.dll")] static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
+[DllImport("user32.dll")] static extern bool GetMenuItemRect(IntPtr window, IntPtr menu, uint item, out Rect rect);
+public class MenuItem { public string Name; public bool Checked; public Rect Place; }
+/// The items of the open menu and submenus. UI Automation does not see them.
+public static MenuItem[] MenuItems() {
+    var items = new System.Collections.Generic.List<MenuItem>();
+    for (var window = FindWindowExW(IntPtr.Zero, IntPtr.Zero, "#32768", IntPtr.Zero); window != IntPtr.Zero; window = FindWindowExW(IntPtr.Zero, window, "#32768", IntPtr.Zero)) {
+        IntPtr menu;
+        SendMessageTimeoutW(window, 0x1E1, IntPtr.Zero, IntPtr.Zero, 2, 1000, out menu); // MN_GETHMENU
+        for (uint i = 0; i < GetMenuItemCount(menu); i++) {
+            var name = new System.Text.StringBuilder(256);
+            GetMenuStringW(menu, i, name, 256, 0x400); // MF_BYPOSITION
+            var item = new MenuItem { Name = name.ToString(), Checked = (GetMenuState(menu, i, 0x400) & 8) != 0 };
+            GetMenuItemRect(window, menu, i, out item.Place);
+            items.Add(item);
+        }
+    }
+    return items.ToArray();
+}
+[DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+public static void Click(Rect place) {
+    SetCursorPos((place.Left + place.Right) / 2, (place.Top + place.Bottom) / 2);
+    mouse_event(2, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTDOWN
+    mouse_event(4, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTUP
+}
 [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
 '@
 [void][Test.Native]::SetProcessDpiAwarenessContext([IntPtr]-4)
@@ -297,28 +325,24 @@ try {
     Assert (@(Get-Process NetMet).Count -eq 1 -and (Get-Process NetMet).Id -eq $id) 'The second NetMet has quit'
 
     Step 'Choice of disks'
-    # The items of the menu that was opened last, so of an open submenu.
-    function MenuItem($name) {
-        $isItem = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem)
-        $items = [Windows.Automation.AutomationElement]::FromHandle([Test.Native]::FindWindowW('#32768', [IntPtr]::Zero)).FindAll('Descendants', $isItem)
-        $items | Where-Object { $_.Current.Name -like $name } | Select-Object -First 1
-    }
-    function ToggleSystemDisk($picture) {
+    function MenuItem($name) { [Test.Native]::MenuItems() | Where-Object Name -like $name | Select-Object -First 1 }
+    function ToggleSystemDisk($counts, $picture) {
+        [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($display.Left + 20, $display.Top + 10)
         [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
-        WaitFor 'A click opens the menu' 10 { MenuIsOpen }
-        # The items can only be read a moment after the menu appears.
-        WaitFor 'The menu offers a choice of disks' 10 { MenuItem 'Festplatten' }
-        (MenuItem 'Festplatten').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        WaitFor 'The menu offers a choice of disks' 10 { MenuItem Festplatten }
+        [Test.Native]::Click((MenuItem Festplatten).Place)
         WaitFor 'The menu lists the system disk' 10 { MenuItem '*(*C:*)' }
+        Start-Sleep 1
         Screenshot $picture
+        [Test.Native]::MenuItems() | Where-Object Name -like '*(*:*)' | Format-Table Name, Checked | Out-String | Write-Host
         $disk = MenuItem '*(*C:*)'
-        Write-Host $disk.Current.Name
-        $disk.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Assert ($disk.Checked -eq $counts) "The menu shows whether the disk counts ($counts)"
+        [Test.Native]::Click($disk.Place)
         WaitFor 'The menu closes' 10 { -not (MenuIsOpen) }
     }
-    ToggleSystemDisk menu-disks
+    ToggleSystemDisk $true menu-disks
     WaitFor 'NetMet remembers that the disk does not count' 5 { @(Value $settings hiddenDisks) -like '\\?\*' }
-    ToggleSystemDisk menu-disks-hidden
+    ToggleSystemDisk $false menu-disks-hidden
     WaitFor 'The disk counts again' 5 { $null -eq (Value $settings hiddenDisks) }
 
     Step 'All values'
