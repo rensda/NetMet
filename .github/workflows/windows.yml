@@ -1,0 +1,93 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+    inputs:
+      version:
+        description: Version of a release. Without it, the installer is a test version without updates.
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+        env:
+          GIT_DEFAULT_HASH: sha256 # This repository uses SHA-256 object names.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 wixl msitools
+      - name: Build versions that try an update
+        run: scripts/windows-test-update.sh
+      - name: Build the installer
+        run: |
+          if [ -n "$VERSION" ]; then
+            windows/package.sh "$VERSION"
+          else
+            NETMET_UPDATE_KEY='' windows/package.sh 0.0.0
+          fi
+          sha256sum dist/windows/NetMet.msi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: NetMet-Windows
+          path: dist/windows/NetMet.msi
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: NetMet-Windows-update-test
+          path: dist/windows-test
+          if-no-files-found: error
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows 11 exists only on Arm runners, where the app runs emulated. Server 2025 has the same taskbar on x64.
+        os: [windows-11-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - run: cargo test --locked
+        working-directory: windows
+        env:
+          NETMET_LIVE_TEST: https://codeload.github.com/swiftlang/swift-syntax/tar.gz/refs/tags/600.0.0
+          NETMET_LOOKS_FILE: ${{ github.workspace }}\looks.bmp
+      - name: Show all designs
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $image = [Drawing.Image]::FromFile("$PWD\looks.bmp")
+          $image.Save("$PWD\looks.png", [Drawing.Imaging.ImageFormat]::Png)
+          $image.Dispose()
+          [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\looks.png"), 'InsertLineBreaks')
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: NetMet-Windows
+          path: installer
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: NetMet-Windows-update-test
+          path: update-test
+      - name: Install, look at the taskbar, update and uninstall
+        shell: pwsh
+        run: windows/test.ps1 installer/NetMet.msi update-test test-output
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: NetMet-Windows-screenshots-${{ matrix.os }}
+          path: |
+            test-output
+            looks.png

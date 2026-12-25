@@ -1,0 +1,239 @@
+# Installs NetMet on Windows 11, checks that it shows up in the taskbar, survives a restart of the taskbar, updates itself
+# and leaves nothing behind. Meant for CI: it restarts Explorer and removes NetMet and its settings.
+# Usage: pwsh windows/test.ps1 <NetMet.msi> <folder from scripts/windows-test-update.sh> <folder for screenshots and logs>
+param(
+    [Parameter(Mandatory)][string]$Msi,
+    [Parameter(Mandatory)][string]$UpdateFiles,
+    [Parameter(Mandatory)][string]$Output
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -Namespace Test -Name Native -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string name, IntPtr title);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string name, IntPtr title);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+'@
+[void][Test.Native]::SetProcessDpiAwarenessContext([IntPtr]-4)
+
+$Msi = (Resolve-Path $Msi).Path
+$UpdateFiles = (Resolve-Path $UpdateFiles).Path
+$Output = (New-Item -ItemType Directory -Force $Output).FullName
+$folder = "$env:LOCALAPPDATA\Programs\NetMet"
+$exe = "$folder\NetMet.exe"
+$shortcut = "$([Environment]::GetFolderPath('Programs'))\NetMet.lnk"
+$settings = 'HKCU:\Software\NetMet'
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+
+function Step($text) { Write-Host "== $text" }
+function Assert($condition, $text) {
+    if (-not $condition) { throw "Failed: $text" }
+    Write-Host "ok: $text"
+}
+function WaitFor($text, $seconds, [scriptblock]$condition) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while (-not (& $condition)) {
+        if ((Get-Date) -gt $end) { throw "Failed after $seconds seconds: $text" }
+        Start-Sleep -Milliseconds 500
+    }
+    Write-Host "ok: $text"
+}
+function Value($path, $name) {
+    if (Test-Path $path) { (Get-Item $path).GetValue($name) }
+}
+function Bounds($window) {
+    $rect = New-Object Test.Native+Rect
+    [void][Test.Native]::GetWindowRect($window, [ref]$rect)
+    [Drawing.Rectangle]::FromLTRB($rect.Left, $rect.Top, $rect.Right, $rect.Bottom)
+}
+function Taskbar { [Test.Native]::FindWindowW('Shell_TrayWnd', [IntPtr]::Zero) }
+function Display {
+    $taskbar = Taskbar
+    if ($taskbar -eq [IntPtr]::Zero) { return [IntPtr]::Zero } # Otherwise it would search all top-level windows.
+    [Test.Native]::FindWindowExW($taskbar, [IntPtr]::Zero, 'NetMetTaskbar', [IntPtr]::Zero)
+}
+function DisplayIsVisible {
+    $window = Display
+    $window -ne [IntPtr]::Zero -and [Test.Native]::IsWindowVisible($window) -and (Bounds $window).Width -gt 0
+}
+function Capture($rectangle) {
+    $image = New-Object Drawing.Bitmap $rectangle.Width, $rectangle.Height
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    $graphics.CopyFromScreen($rectangle.Location, [Drawing.Point]::Empty, $rectangle.Size)
+    $graphics.Dispose()
+    $image
+}
+# Artifacts cannot be downloaded everywhere, but the log can be read.
+function Show($path) {
+    Write-Host "-----BEGIN $(Split-Path -Leaf $path)-----"
+    Write-Host ([Convert]::ToBase64String([IO.File]::ReadAllBytes($path), 'InsertLineBreaks'))
+    Write-Host "-----END $(Split-Path -Leaf $path)-----"
+}
+function Screenshot($name) {
+    $path = "$Output\$name.jpg"
+    $image = Capture ([Windows.Forms.Screen]::PrimaryScreen.Bounds)
+    $image.Save($path, [Drawing.Imaging.ImageFormat]::Jpeg)
+    $image.Dispose()
+    Show $path
+}
+function TaskbarScreenshot($name) {
+    $bar = Bounds (Taskbar)
+    $width = [Math]::Min(600, $bar.Width)
+    $part = Capture ([Drawing.Rectangle]::new($bar.Right - $width, $bar.Top, $width, $bar.Height))
+    $large = New-Object Drawing.Bitmap (2 * $part.Width), (2 * $part.Height)
+    $graphics = [Drawing.Graphics]::FromImage($large)
+    $graphics.InterpolationMode = 'NearestNeighbor'
+    $graphics.PixelOffsetMode = 'Half'
+    $graphics.DrawImage($part, 0, 0, $large.Width, $large.Height)
+    $graphics.Dispose()
+    $large.Save("$Output\$name.png", [Drawing.Imaging.ImageFormat]::Png)
+    Show "$Output\$name.png"
+}
+function Msiexec($name, [string[]]$arguments) {
+    $process = Start-Process msiexec.exe -PassThru -ArgumentList ($arguments + @('/passive', '/norestart', '/l*v', "`"$Output\$name.log`""))
+    [void]$process.Handle # Keeps the exit code available.
+    if (-not $process.WaitForExit(180000)) { throw "Failed: msiexec ($name) does not finish" }
+    Assert ($process.ExitCode -eq 0) "msiexec ($name) reports success (exit code $($process.ExitCode))"
+}
+function Products {
+    @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction Ignore |
+        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'NetMet' })
+}
+function InstalledVersion { (Products | ForEach-Object DisplayVersion) -join ', ' }
+function Running { @(Get-Process NetMet -ErrorAction Ignore).Count -gt 0 }
+function Uninstall($name) {
+    $products = @(Products)
+    Assert ($products.Count -eq 1) 'NetMet is listed once among the installed apps'
+    # As if the user had switched autostart off in the Task Manager.
+    New-Item $approved -Force | Out-Null
+    Set-ItemProperty $approved NetMet ([byte[]](3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)) -Type Binary
+    Msiexec $name @('/x', $products[0].PSChildName)
+    Assert (-not (Running)) 'NetMet was closed'
+    Assert (-not (Test-Path $folder)) 'The program folder is gone'
+    Assert (-not (Test-Path $shortcut)) 'The start menu entry is gone'
+    Assert (-not (Test-Path $settings)) 'The settings are gone'
+    Assert ($null -eq (Value $run NetMet)) 'The autostart entry is gone'
+    Assert ($null -eq (Value $approved NetMet)) 'The autostart switch is gone'
+    Assert (@(Products).Count -eq 0) 'NetMet is no longer listed among the installed apps'
+}
+
+$server = $null
+try {
+    Step 'Taskbar'
+    Write-Host (Get-CimInstance Win32_OperatingSystem | ForEach-Object { "$($_.Caption) $($_.Version) $($_.OSArchitecture)" })
+    if ((Taskbar) -eq [IntPtr]::Zero) {
+        Write-Host 'Explorer is not running, starting it.'
+        Start-Process explorer.exe
+    }
+    WaitFor 'The taskbar exists' 60 { (Taskbar) -ne [IntPtr]::Zero }
+    Start-Sleep 5
+    $bar = Bounds (Taskbar)
+    Write-Host "Taskbar: $bar"
+    $before = Capture $bar
+
+    Step 'Install'
+    Msiexec install @('/i', "`"$Msi`"")
+    WaitFor 'NetMet was started' 30 { Running }
+    WaitFor 'NetMet is visible in the taskbar' 60 { DisplayIsVisible }
+    $id = (Get-Process NetMet).Id
+    Assert ((Get-Process NetMet).Path -eq $exe) 'NetMet runs from the program folder'
+    Assert (Test-Path $shortcut) 'There is a start menu entry'
+    Assert ((Value $settings Installed) -eq 1) 'NetMet is marked as installed'
+    WaitFor 'NetMet starts at login' 15 { "$(Value $run NetMet)".Contains($exe) }
+
+    Step 'Display'
+    foreach ($i in 1..4) {
+        & curl.exe -sSLo NUL --max-time 60 https://codeload.github.com/swiftlang/swift-syntax/tar.gz/refs/tags/600.0.0
+        Start-Sleep 2
+    }
+    $display = Bounds (Display)
+    $bar = Bounds (Taskbar)
+    $tray = Bounds ([Test.Native]::FindWindowExW((Taskbar), [IntPtr]::Zero, 'TrayNotifyWnd', [IntPtr]::Zero))
+    Write-Host "Display: $display, taskbar: $bar, notification area: $tray"
+    TaskbarScreenshot taskbar
+    Screenshot screen
+    Assert $bar.Contains($display) 'The display lies inside the taskbar'
+    Assert ($tray.Width -gt 0 -and $display.Right -le $tray.Left + 2) 'The display is left of the notification area'
+    # A window can exist and still be hidden behind the taskbar's own content.
+    $after = Capture $bar
+    $changed = 0
+    for ($x = $display.Left; $x -lt $display.Right; $x++) {
+        for ($y = $display.Top; $y -lt $display.Bottom; $y++) {
+            if ($before.GetPixel($x - $bar.Left, $y - $bar.Top) -ne $after.GetPixel($x - $bar.Left, $y - $bar.Top)) { $changed++ }
+        }
+    }
+    Assert ($changed -gt 100) "The display can be seen on the screen ($changed pixels changed)"
+    Assert ((Get-Process NetMet).Id -eq $id) 'NetMet kept running'
+
+    Step 'Restart of the taskbar'
+    $old = Taskbar
+    Get-Process explorer | Stop-Process -Force
+    foreach ($i in 1..20) {
+        Start-Sleep 1
+        if ((Taskbar) -ne [IntPtr]::Zero -and (Taskbar) -ne $old) { break }
+        if ($i -eq 15) { Start-Process explorer.exe }
+    }
+    WaitFor 'There is a new taskbar' 60 { (Taskbar) -ne [IntPtr]::Zero -and (Taskbar) -ne $old }
+    WaitFor 'NetMet is back in the new taskbar' 60 { DisplayIsVisible }
+    Assert ((Get-Process NetMet).Id -eq $id) 'NetMet kept running'
+    Start-Sleep 5
+    TaskbarScreenshot taskbar-after-restart
+
+    Step 'Uninstall'
+    Uninstall uninstall
+
+    Step 'Update with a wrong signature'
+    Copy-Item "$UpdateFiles\wrong.xml" "$UpdateFiles\site\appcast-windows.xml"
+    $log = "$Output\server.log"
+    $server = Start-Process python -PassThru -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput "$Output\server.txt" -ArgumentList '-u', '-m', 'http.server', '8123', '--bind', '127.0.0.1', '--directory', "`"$UpdateFiles\site`""
+    WaitFor 'The update server answers' 30 {
+        try { (Invoke-WebRequest http://127.0.0.1:8123/appcast-windows.xml -UseBasicParsing).StatusCode -eq 200 } catch { $false }
+    }
+    Msiexec install-1.0.0 @('/i', "`"$UpdateFiles\NetMet-1.0.0.msi`"")
+    Assert ((InstalledVersion) -eq '1.0.0') 'Version 1.0.0 is installed'
+    WaitFor 'NetMet downloaded the update' 90 { (Get-Content $log -Raw) -match 'GET /NetMet\.msi' }
+    Start-Sleep 20
+    Screenshot wrong-signature
+    Assert ((InstalledVersion) -eq '1.0.0') 'NetMet refused the update with the wrong signature'
+    Assert (Running) 'NetMet still runs'
+
+    Step 'Update'
+    [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero), 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+    foreach ($i in 1..20) { if (Running) { Start-Sleep -Milliseconds 500 } }
+    Get-Process NetMet -ErrorAction Ignore | Stop-Process -Force
+    Set-ItemProperty $settings TestSetting 'kept'
+    Copy-Item "$UpdateFiles\right.xml" "$UpdateFiles\site\appcast-windows.xml"
+    Start-Process $exe
+    WaitFor 'NetMet updated itself to 1.0.1' 180 { (InstalledVersion) -eq '1.0.1' }
+    WaitFor 'The new version was started' 60 { (Running) -and (DisplayIsVisible) }
+    Assert ((Value $settings TestSetting) -eq 'kept') 'The settings survived the update'
+    Assert ((Value $settings Installed) -eq 1) 'NetMet is still marked as installed'
+    WaitFor 'The installer is done' 60 { @(Get-Process msiexec -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 }).Count -eq 0 }
+
+    Step 'Uninstall the updated version'
+    Uninstall uninstall-1.0.1
+    Write-Host 'All checks passed.'
+} catch {
+    Write-Host "::error::$_"
+    Write-Host $_.ScriptStackTrace
+    Write-Host "Installed: $(InstalledVersion)"
+    Get-Process NetMet, msiexec, explorer -ErrorAction Ignore | Format-Table Id, ProcessName, StartTime, MainWindowTitle | Out-String | Write-Host
+    if (Test-Path $settings) { Get-ItemProperty $settings | Out-String | Write-Host }
+    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction Ignore |
+        Where-Object { $_.ProviderName -in 'Application Error', 'MsiInstaller', 'Windows Error Reporting' } |
+        Select-Object -First 15 | ForEach-Object { Write-Host "$($_.TimeCreated) $($_.ProviderName): $($_.Message)" }
+    if (Test-Path "$Output\server.log") { Get-Content "$Output\server.log" | Write-Host }
+    foreach ($file in Get-ChildItem $Output -Filter *install*.log) {
+        Write-Host "== $($file.Name)"
+        Select-String -Path $file.FullName -Pattern 'return value 3|NetMet|Error \d+|1603' | Select-Object -Last 60 | ForEach-Object { Write-Host $_.Line }
+    }
+    try { Screenshot failure } catch { Write-Host "No screenshot: $_" }
+    exit 1
+} finally {
+    if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction Ignore }
+}

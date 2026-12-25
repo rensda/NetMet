@@ -34,7 +34,22 @@ if ! grep -q GHSA-wc9m-r3v6-9p5h "$tools/old.txt"; then
     cat "$tools/old.txt"
     report "The dependency scan does not recognize a known vulnerability."
 fi
-"$tools/osv-scanner" scan source -L Package.resolved || report "The dependency scan failed or found a vulnerability."
+# The same for the crates of the Windows app. OSV does not know WinSparkle, whose version windows/package.sh sets.
+cat > "$tools/old/Cargo.lock" <<'LOCK'
+version = 3
+
+[[package]]
+name = "smallvec"
+version = "1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a55ca5f3b68e41c979bf8c46a6f1da892ca4db8f94023ce0bd32407573b1ac0"
+LOCK
+"$tools/osv-scanner" scan source -L "$tools/old/Cargo.lock" > "$tools/old.txt" 2>&1 || true
+if ! grep -qE 'GHSA-43w2-9j62-hq99|RUSTSEC-2021-0003' "$tools/old.txt"; then
+    cat "$tools/old.txt"
+    report "The dependency scan does not recognize a known vulnerability in a crate."
+fi
+"$tools/osv-scanner" scan source -L Package.resolved -L windows/Cargo.lock || report "The dependency scan failed or found a vulnerability."
 
 echo "== Secrets in the Git history"
 "$tools/gitleaks" git . --no-banner --redact || report "The secret scan failed or found a secret."

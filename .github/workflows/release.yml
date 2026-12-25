@@ -14,11 +14,21 @@ on:
       SPARKLE_PRIVATE_KEY:
         required: true
 permissions:
-  contents: write
+  contents: read
 concurrency: release
 jobs:
-  release:
+  windows:
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows.yml
+    with:
+      version: ${{ inputs.version }}
+  release:
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
     runs-on: macos-26
     timeout-minutes: 20
     env:
@@ -37,6 +47,14 @@ jobs:
         run: scripts/package.sh "$VERSION" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/"
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: NetMet-Windows # Built and tested by the windows job.
+          path: dist/windows
+      - name: Sign the Windows installer
+        run: scripts/windows-release.sh "$VERSION" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/"
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
       - name: Compare with the latest release
         run: scripts/check-release.sh "$VERSION"
         env:
@@ -44,6 +62,6 @@ jobs:
       - name: Check that main is still the tested commit
         run: test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
       - name: Publish
-        run: gh release create "v$VERSION" dist/release/NetMet.dmg dist/release/NetMet.zip dist/release/appcast.xml --target main --title "NetMet $VERSION" --generate-notes
+        run: gh release create "v$VERSION" dist/release/NetMet.dmg dist/release/NetMet.zip dist/release/appcast.xml dist/release/NetMet.msi dist/release/appcast-windows.xml --target main --title "NetMet $VERSION" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
