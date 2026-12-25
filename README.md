@@ -42,7 +42,7 @@ Unter „In der Menüleiste“ (Windows: „In der Taskleiste“) lässt sich je
 | Temperatur von CPU und GPU, unter Windows auch Mainboard | °C oder °F | aus |
 | Strom | Watt | an |
 
-Neuere Werte sind anfangs aus, damit die Anzeige nach einem Update nicht plötzlich breiter wird. Im Menü stehen sie immer.
+Neuere Werte sind anfangs aus, damit die Anzeige nach einem Update nicht plötzlich breiter wird. Ganz oben im Menü steht immer alles, was NetMet auf dem Gerät messen kann.
 
 Unter „Temperatur“ lassen sich alle Temperaturen zwischen Celsius und Fahrenheit umschalten. Unter „Aktualisierung“ lässt sich einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
 
@@ -56,7 +56,7 @@ Auf dem Mac startet NetMet künftig bei der Anmeldung automatisch mit, sobald es
 
 Diese beiden Temperaturen gibt Windows nur an einen Treiber heraus. NetMet bringt dafür einen eigenen Dienst mit, der erst auf Wunsch eingerichtet wird: im Menü unter „Temperatur“ auf „CPU und Mainboard messen …“ klicken. Windows fragt einmal nach Administratorrechten.
 
-Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt die Temperaturen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Netzwerkzugriff und Eingaben von anderen Programmen hat er nicht.
+Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt die Temperaturen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Das Netzwerk nutzt er nicht, und Eingaben von anderen Programmen nimmt er nicht an.
 
 Entfernen lässt sich beides mit einem weiteren Klick auf denselben Menüpunkt oder in den Windows-Einstellungen unter „NetMet Sensoren“. Wird NetMet deinstalliert, wird der Dienst mit entfernt; Windows fragt dafür noch einmal nach Administratorrechten.
 
