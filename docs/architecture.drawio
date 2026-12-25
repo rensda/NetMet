@@ -61,7 +61,7 @@
         <mxCell id="look" value="Look" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=23;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
           <mxGeometry x="20" y="210" width="180" height="136" as="geometry"/>
         </mxCell>
-        <mxCell id="look-text" value="Darstellung,&#xa;Aktualisierungsrate und&#xa;sichtbare Werte,&#xa;gespeichert in UserDefaults" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="look">
+        <mxCell id="look-text" value="Darstellung, Schriftgröße&#xa;und -dicke, Messintervall,&#xa;sichtbare Werte,&#xa;gespeichert in UserDefaults" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="look">
           <mxGeometry x="0" y="48" width="180" height="60" as="geometry"/>
         </mxCell>
         <mxCell id="delegate" value="AppDelegate" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
@@ -229,7 +229,7 @@
         <mxCell id="wlook" value="Look" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=21;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
           <mxGeometry x="20" y="130" width="180" height="136" as="geometry"/>
         </mxCell>
-        <mxCell id="wlook-text" value="Darstellung,&#xa;Aktualisierungsrate und&#xa;sichtbare Werte, in der&#xa;Registry gespeichert" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wlook">
+        <mxCell id="wlook-text" value="Darstellung, Schriftgröße&#xa;und -dicke, Messintervall,&#xa;sichtbare Werte, in der&#xa;Registry gespeichert" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wlook">
           <mxGeometry x="0" y="47" width="180" height="60" as="geometry"/>
         </mxCell>
         <mxCell id="wmain" value="App" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">

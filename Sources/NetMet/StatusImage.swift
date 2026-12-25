@@ -19,6 +19,8 @@ struct StatusImage {
     var graph = GraphStyle.standard
     var colors = ColorScheme.standard
     var font = FontStyle.standard
+    var size = FontSize.standard
+    var weight = FontWeight.standard
 
     private static let height: CGFloat = 22
     private static let graphWidth: CGFloat = 36
@@ -30,24 +32,28 @@ struct StatusImage {
 
     private var showsGraph: Bool { graph != .off && sections.contains(.network) }
 
+    private func nsFont(_ column: Column) -> NSFont {
+        font.font(size: column.isLarge ? size.oneLine : size.twoLines, weight: weight)
+    }
+
     func make() -> NSImage {
         var x = showsGraph ? Self.graphWidth + Self.gap : 0
         var placed: [(column: Column, x: CGFloat, width: CGFloat)] = []
         for column in columns {
-            let width = column.width(font: font.font(size: column.fontSize))
+            let width = column.width(font: nsFont(column))
             placed.append((column, x, width))
             x += width + Self.columnGap
         }
         let textEnd = x - Self.columnGap
-        let size = NSSize(width: textEnd + (badge ? 8 : 0), height: Self.height)
+        let imageSize = NSSize(width: textEnd + (badge ? 8 : 0), height: Self.height)
 
-        let image = NSImage(size: size, flipped: false) { _ in
+        let image = NSImage(size: imageSize, flipped: false) { _ in
             if showsGraph { drawGraph() }
             for (column, x, width) in placed {
                 let lineHeight = Self.height / CGFloat(column.lines.count)
                 for (index, line) in column.lines.enumerated() {
                     let y = Self.height - CGFloat(index + 1) * lineHeight
-                    line.draw(font: font.font(size: column.fontSize), in: NSRect(x: x, y: y, width: width, height: lineHeight))
+                    line.draw(font: nsFont(column), in: NSRect(x: x, y: y, width: width, height: lineHeight))
                 }
             }
             if badge {
@@ -83,13 +89,14 @@ struct StatusImage {
         var samples: [String]
         /// Labels that can appear besides those of the lines, for the same reason.
         var labelSamples: [Label] = []
-        var fontSize: CGFloat
+        /// Whether the text uses the height of both lines.
+        var isLarge = false
     }
 
     var columns: [Column] {
         var columns: [Column] = []
         if sections.contains(.network) {
-            columns.append(Column(lines: networkLines, samples: ["99,9 Mbit/s", "99,9 Gbit/s", "999 kbit/s"], fontSize: layout == .combined ? 12 : 9))
+            columns.append(Column(lines: networkLines, samples: ["99,9 Mbit/s", "99,9 Gbit/s", "999 kbit/s"], isLarge: layout == .combined))
         }
 
         var load: [Line] = []
@@ -100,7 +107,7 @@ struct StatusImage {
             load.append(Line(label: .text("RAM"), text: percent(readings.memory?.share), name: "RAM", color: colors.primary))
         }
         if !load.isEmpty {
-            columns.append(Column(lines: load, samples: ["100 %"], fontSize: load.count == 1 ? 12 : 9))
+            columns.append(Column(lines: load, samples: ["100 %"], isLarge: load.count == 1))
         }
 
         if sections.contains(.power) {
@@ -109,7 +116,7 @@ struct StatusImage {
                 lines.append(Line(label: .symbol("powerplug.fill"), text: watts(power.input), name: "Netzteil liefert", color: colors.primary))
             }
             // Always small, so that plugging in the cable does not resize the text.
-            columns.append(Column(lines: lines, samples: ["99,9 W", "– W"], labelSamples: [.symbol("powerplug.fill")], fontSize: 9))
+            columns.append(Column(lines: lines, samples: ["99,9 W", "– W"], labelSamples: [.symbol("powerplug.fill")]))
         }
         return columns
     }
@@ -250,7 +257,10 @@ extension StatusImage.Line {
             (label as NSString).draw(at: NSPoint(x: rect.minX, y: y), withAttributes: attributes)
         case .symbol(let name):
             guard let image = StatusImage.Label.image(name, font: font, color: color) else { return }
-            image.draw(in: NSRect(x: rect.minX, y: rect.midY - image.size.height / 2, width: image.size.width, height: image.size.height))
+            // At the largest size, symbols are higher than a line.
+            let scale = min(1, rect.height / image.size.height)
+            let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: NSRect(x: rect.minX, y: rect.midY - size.height / 2, width: size.width, height: size.height))
         }
     }
 }

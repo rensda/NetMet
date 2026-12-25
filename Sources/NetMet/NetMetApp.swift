@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private func updateImage() {
         let image = StatusImage(
             readings: readings, sections: Section.visible, badge: pendingUpdate != nil,
-            layout: .current, graph: .current, colors: .current, font: .current
+            layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current
         )
         statusItem.button?.image = image.make()
         updateDetails()
@@ -137,6 +137,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         })
         menu.addItem(submenu("Schrift", action: #selector(chooseFont)) { (choice: FontStyle, item) in
             item.attributedTitle = NSAttributedString(string: choice.title, attributes: [.font: choice.font(size: NSFont.systemFontSize)])
+        })
+        menu.addItem(submenu("Schriftgröße", action: #selector(chooseFontSize)) { (_: FontSize, _) in })
+        menu.addItem(submenu("Schriftdicke", action: #selector(chooseFontWeight)) { (choice: FontWeight, item) in
+            let font = FontStyle.current
+            item.attributedTitle = NSAttributedString(string: choice.title, attributes: [.font: font.font(size: NSFont.systemFontSize, weight: choice)])
+            // Few fonts have every weight. The check mark shows the one in use.
+            item.isEnabled = font.has(choice)
+            item.state = choice == font.available(.current) ? .on : .off
         })
         menu.addItem(submenu("Aktualisierung", action: #selector(chooseRefreshRate)) { (_: RefreshRate, _) in })
         menu.addItem(.separator())
@@ -236,6 +244,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
 
     private func submenu<Choice: MenuChoice>(_ title: String, action: Selector, decorate: (Choice, NSMenuItem) -> Void) -> NSMenuItem {
         let menu = NSMenu()
+        // Otherwise macOS enables every item that has an action.
+        menu.autoenablesItems = false
         for choice in Choice.allCases {
             let item = menu.addItem(withTitle: choice.title, action: action, keyEquivalent: "")
             item.target = self
@@ -252,6 +262,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     @objc private func chooseGraph(_ sender: NSMenuItem) { choose(GraphStyle.self, from: sender) }
     @objc private func chooseColors(_ sender: NSMenuItem) { choose(ColorScheme.self, from: sender) }
     @objc private func chooseFont(_ sender: NSMenuItem) { choose(FontStyle.self, from: sender) }
+    @objc private func chooseFontSize(_ sender: NSMenuItem) { choose(FontSize.self, from: sender) }
+    @objc private func chooseFontWeight(_ sender: NSMenuItem) { choose(FontWeight.self, from: sender) }
 
     private func choose<Choice: MenuChoice>(_: Choice.Type, from item: NSMenuItem) {
         guard let choice = (item.representedObject as? String).flatMap(Choice.init) else { return }
