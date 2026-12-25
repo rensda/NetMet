@@ -250,7 +250,10 @@ extension StatusImage.Line {
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         // Fonts differ in line height. Centering keeps all of them in place.
         let size = (text as NSString).size(withAttributes: attributes)
-        let y = rect.midY - size.height / 2
+        let centered = rect.midY - size.height / 2
+        // At the largest size, slashes and commas would reach below the line. There is room left above.
+        let lowest = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(NSAttributedString(string: "/,", attributes: attributes)), .useGlyphPathBounds).minY
+        let y = max(centered, rect.minY + 0.5 + font.descender - lowest)
         (text as NSString).draw(at: NSPoint(x: rect.maxX - size.width, y: y), withAttributes: attributes)
         switch label {
         case .text(let label):
