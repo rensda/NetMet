@@ -311,14 +311,13 @@ impl Artist {
     fn line(&self, line: &Line, style: Style, size: f32, area: D2D_RECT_F, middle: f32) -> Result<()> {
         let (left, right) = (area.left, area.right);
         let brush = self.brush(line.color, 1.0)?;
-        // Fonts differ in line height. Centering keeps all of them in place.
-        let centered = middle - self.text_layout("/,%", style, size)?.2 / 2.0;
-        // At the largest size, slashes and arrows can then reach out of the line, so the text moves until they fit.
-        let (top, bottom) = self.ink("/,%↑↓↕", style, size)?;
-        let (highest, lowest) = (area.top + 0.25 - top, area.bottom - 0.25 - bottom);
-        let y = if highest > lowest { (highest + lowest) / 2.0 } else { centered.clamp(highest, lowest) };
         let draw = |text: &str, x: &dyn Fn(f32) -> f32| -> Result<()> {
-            let (layout, width, _) = self.text_layout(text, style, size)?;
+            let (layout, width, height) = self.text_layout(text, style, size)?;
+            // Fonts differ in line height. Centering keeps all of them in place. At the largest size, slashes and
+            // arrows can then reach out of the line, so the text moves until they fit. All values move alike.
+            let (top, bottom) = self.ink(if text.starts_with(['↑', '↓', '↕']) { text } else { "/,%" }, style, size)?;
+            let (highest, lowest) = (area.top + 0.25 - top, area.bottom - 0.25 - bottom);
+            let y = (middle - height / 2.0).min(lowest).max(highest);
             let origin = Vector2 { x: x(width), y };
             // SAFETY: Drawing call between BeginDraw and EndDraw.
             unsafe { self.target.DrawTextLayout(origin, &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE) };
