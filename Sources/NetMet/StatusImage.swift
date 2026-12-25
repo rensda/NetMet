@@ -249,8 +249,8 @@ extension StatusImage.Column {
 }
 
 extension StatusImage.Line {
-    /// Kept free above and below the text of a line.
-    static let margin: CGFloat = 0.2
+    /// Kept free above and below the text of a line. macOS moves text to whole pixels, which takes up to half a pixel of it.
+    static let margin: CGFloat = 0.35
 
     func draw(font: NSFont, in rect: NSRect) {
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
@@ -267,7 +267,7 @@ extension StatusImage.Line {
         case .symbol(let name):
             guard let image = StatusImage.Label.image(name, font: font, color: color) else { return }
             // At the largest size, symbols are higher than a line.
-            let scale = min(1, rect.height / image.size.height)
+            let scale = min(1, (rect.height - 2 * Self.margin) / image.size.height)
             let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
             image.draw(in: NSRect(x: rect.minX, y: rect.midY - size.height / 2, width: size.width, height: size.height))
         }

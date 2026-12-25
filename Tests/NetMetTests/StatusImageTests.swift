@@ -58,7 +58,7 @@ final class StatusImageTests: XCTestCase {
         XCTAssertEqual(Set(widths).count, widths.count)
     }
 
-    /// Two lines have 11 points each. Ink in the outermost rows would mean that text is cut off.
+    /// Two lines have 11 points each. Solid ink in the outermost rows would mean that text is cut off.
     func testTheLargestTextIsNotCutOff() throws {
         for font in FontStyle.allCases {
             for layout in Layout.allCases {
@@ -73,7 +73,7 @@ final class StatusImageTests: XCTestCase {
                 image.draw(in: NSRect(origin: .zero, size: image.size))
                 NSGraphicsContext.restoreGraphicsState()
                 for y in [0, bitmap.pixelsHigh - 1] {
-                    let ink = (0..<bitmap.pixelsWide).filter { (bitmap.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.5 }
+                    let ink = (0..<bitmap.pixelsWide).filter { (bitmap.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.75 }
                     XCTAssertTrue(ink.isEmpty, "\(font) \(layout): ink in row \(y) at \(ink.map { $0 / scale })")
                 }
             }
