@@ -91,14 +91,19 @@ final class NetworkCountersTests: XCTestCase {
         guard let address = ProcessInfo.processInfo.environment["NETMET_LIVE_TEST"], let source = URL(string: address) else {
             throw XCTSkip("Set NETMET_LIVE_TEST to a download URL to run this test.")
         }
-        let before = NetworkCounters.read().values.reduce(0) { $0 + $1.received }
-        let (data, _) = try await URLSession(configuration: .ephemeral).data(from: source)
-        let after = NetworkCounters.read().values.reduce(0) { $0 + $1.received }
-        let counted = after - before
-        print("downloaded \(data.count) bytes, counted \(counted)")
-        XCTAssertGreaterThan(data.count, 1_000_000)
-        XCTAssertGreaterThanOrEqual(counted, UInt64(data.count))
-        XCTAssertLessThan(counted, UInt64(data.count) * 2)
+        let start = Date()
+        while Date().timeIntervalSince(start) < 120 {
+            let before = NetworkCounters.read().values.reduce(0) { $0 + $1.received }
+            let (data, _) = try await URLSession(configuration: .ephemeral).data(from: source)
+            let after = NetworkCounters.read().values.reduce(0) { $0 + $1.received }
+            let counted = after - before
+            print("downloaded \(data.count) bytes, counted \(counted)")
+            XCTAssertGreaterThan(data.count, 1_000_000)
+            XCTAssertGreaterThanOrEqual(counted, UInt64(data.count))
+            // macOS may load something meanwhile, so a count that is too high only means something if it stays too high.
+            if counted < UInt64(data.count) * 2 { return }
+        }
+        XCTFail("The counters see more than was downloaded, every time")
     }
 }
 
@@ -155,6 +160,15 @@ final class WattFormatterTests: XCTestCase {
         let locale = Locale(identifier: "de_DE")
         for (watts, expected) in [(8.44, "8,4 W"), (0, "0,0 W"), (-0.01, "0,0 W"), (99.94, "99,9 W"), (99.96, "100 W"), (140, "140 W")] {
             XCTAssertEqual(WattFormatter.string(watts, locale: locale), expected)
+        }
+    }
+}
+
+final class GigabyteFormatterTests: XCTestCase {
+    func testRounding() {
+        let locale = Locale(identifier: "de_DE")
+        for (megabytes, expected) in [(0, "0,0 GB"), (512, "0,5 GB"), (3_482, "3,4 GB"), (102_348, "99,9 GB"), (102_349, "100 GB"), (131_072, "128 GB")] as [(UInt64, String)] {
+            XCTAssertEqual(GigabyteFormatter.string(megabytes << 20, locale: locale), expected)
         }
     }
 }

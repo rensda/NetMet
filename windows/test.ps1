@@ -249,20 +249,25 @@ try {
         & curl.exe -sSLo NUL --max-time 60 https://codeload.github.com/swiftlang/swift-syntax/tar.gz/refs/tags/600.0.0
         Start-Sleep 2
     }
-    $display = Bounds (Display)
+    # Other programs can still open windows at this point, which moves the buttons. NetMet looks where they are every two
+    # seconds, so buttons and display only fit together once both have settled.
+    WaitFor 'The display covers no buttons' 20 {
+        # A button can disappear while it is being read.
+        try { $script:buttons = @(Buttons) } catch { Write-Host $_; return $false }
+        $script:display = Bounds (Display)
+        $script:covered = @($buttons | Where-Object { $_.Left -lt $display.Right -and $_.Right -gt $display.Left })
+        if ($covered) { Write-Host "Covered at $(${display}): $($covered.Name -join ', ')" }
+        $buttons.Count -gt 3 -and -not $covered
+    }
     $bar = Bounds (Taskbar)
     $tray = Bounds ([Test.Native]::FindWindowExW((Taskbar), [IntPtr]::Zero, 'TrayNotifyWnd', [IntPtr]::Zero))
     Write-Host "FindWindow finds the taskbar: $([Test.Native]::FindWindowW('Shell_TrayWnd', [IntPtr]::Zero) -ne [IntPtr]::Zero)"
     Write-Host "Display: $display, taskbar: $bar, notification area: $tray"
-    $buttons = @(Buttons)
     $buttons | Format-Table | Out-String | Write-Host
     TaskbarScreenshot taskbar
     Screenshot screen
     Assert $bar.Contains($display) 'The display lies inside the taskbar'
     Assert ($tray.Width -gt 0 -and $display.Right -le $tray.Left + 2) 'The display is left of the notification area'
-    Assert ($buttons.Count -gt 3) 'The taskbar has buttons'
-    $covered = @($buttons | Where-Object { $_.Left -lt $display.Right -and $_.Right -gt $display.Left })
-    Assert ($covered.Count -eq 0) "The display covers no buttons $(@($covered | ForEach-Object Name) -join ', ')"
     # A window can exist and still be hidden behind the taskbar's own content.
     $after = Capture $bar
     $changed = 0

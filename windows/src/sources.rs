@@ -168,15 +168,22 @@ mod tests {
     fn counters_see_a_real_download() {
         let Ok(url) = std::env::var("NETMET_LIVE_TEST") else { return };
         let received = || adapters().iter().map(|adapter| adapter.counters.received).sum::<u64>();
-        let before = received();
-        let output = std::process::Command::new("curl.exe").args(["-sL", &url]).output().unwrap();
-        // Windows can take a moment to update the counters.
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        let counted = received() - before;
-        let size = output.stdout.len() as u64;
-        println!("downloaded {size} bytes, counted {counted}");
-        assert!(size > 1_000_000);
-        // GitHub's virtual machines can have two adapters for the same traffic.
-        assert!(counted >= size && counted < size * 3);
+        let start = std::time::Instant::now();
+        while start.elapsed().as_secs() < 120 {
+            let before = received();
+            let output = std::process::Command::new("curl.exe").args(["-sL", &url]).output().unwrap();
+            // Windows can take a moment to update the counters.
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let counted = received() - before;
+            let size = output.stdout.len() as u64;
+            println!("downloaded {size} bytes, counted {counted}");
+            assert!(size > 1_000_000 && counted >= size);
+            // GitHub's virtual machines can have two adapters for the same traffic. Windows may load updates
+            // meanwhile, so a count that is too high only means something if it stays too high.
+            if counted < size * 3 {
+                return;
+            }
+        }
+        panic!("The counters see more than was downloaded, every time");
     }
 }

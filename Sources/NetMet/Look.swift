@@ -249,6 +249,20 @@ extension TemperatureUnit: MenuChoice {
     }
 }
 
+enum VideoMemoryUnit: String, MenuChoice {
+    case gigabytes, percent
+
+    static let defaultsKey = "videoMemoryUnit"
+    static let standard = gigabytes
+
+    var title: String {
+        switch self {
+        case .gigabytes: "GB"
+        case .percent: "Prozent"
+        }
+    }
+}
+
 /// What the menu bar shows. At least one stays on, or there would be nothing left to click.
 enum Section: String, CaseIterable {
     case network, disk, cpu, memory, gpu, videoMemory, cpuTemperature, gpuTemperature, power

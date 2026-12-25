@@ -13,15 +13,16 @@ final class StatusImageTests: XCTestCase {
         var diskHistory = RateHistory()
         diskHistory.append(Rate(download: 12_300_000, upload: 450_000))
         return Readings(history: history, diskHistory: diskHistory, cpu: 0.12, memory: MemoryUsage(used: 63, total: 100),
-                        gpu: GPUReading(load: 0.34, memory: MemoryUsage(used: 9, total: 100)), temperatures: Temperatures(cpu: 52.2, gpu: 48),
+                        gpu: GPUReading(load: 0.34, memory: MemoryUsage(used: 3 << 30, total: 36 << 30)), temperatures: Temperatures(cpu: 52.2, gpu: 48),
                         power: PowerReading(system: 8.4, input: connected ? 45.2 : 0, isConnected: connected))
     }
 
     private func image(_ sections: Set<Section> = [.network], connected: Bool = true, layout: Layout = .separate, graph: GraphStyle = .area,
                        colors: ColorScheme = .automatic, font: FontStyle = .system,
-                       size: FontSize = .standard, weight: FontWeight = .standard, unit: TemperatureUnit = .celsius) -> NSImage {
+                       size: FontSize = .standard, weight: FontWeight = .standard, unit: TemperatureUnit = .celsius,
+                       videoMemoryUnit: VideoMemoryUnit = .gigabytes) -> NSImage {
         StatusImage(readings: readings(connected: connected), sections: sections, layout: layout, graph: graph, colors: colors, font: font,
-                    size: size, weight: weight, temperatureUnit: unit).make()
+                    size: size, weight: weight, temperatureUnit: unit, videoMemoryUnit: videoMemoryUnit).make()
     }
 
     private func texts(_ image: StatusImage) -> [[String]] {
@@ -126,6 +127,20 @@ final class StatusImageTests: XCTestCase {
         XCTAssertEqual(texts(StatusImage(readings: Readings(), sections: [.gpuTemperature])), [["– °C"]])
     }
 
+    func testVideoMemoryFollowsTheUnit() {
+        let sections: Set<Section> = [.gpu, .videoMemory]
+        XCTAssertEqual(texts(StatusImage(readings: readings(), sections: sections)), [["34 %", GigabyteFormatter.string(3 << 30)]])
+        XCTAssertEqual(texts(StatusImage(readings: readings(), sections: sections, videoMemoryUnit: .percent)), [["34 %", "8 %"]])
+        XCTAssertEqual(texts(StatusImage(readings: Readings(), sections: sections)), [["– %", "– GB"]])
+        XCTAssertEqual(texts(StatusImage(readings: Readings(), sections: sections, videoMemoryUnit: .percent)), [["– %", "– %"]])
+        for font in FontStyle.allCases {
+            for unit in VideoMemoryUnit.allCases {
+                XCTAssertEqual(StatusImage(readings: Readings(), sections: sections, font: font, videoMemoryUnit: unit).make().size,
+                               image(sections, graph: .off, font: font, videoMemoryUnit: unit).size)
+            }
+        }
+    }
+
     func testColumnsKeepTheirOrderAndGrowIfTheyHaveOneLine() {
         let all = StatusImage(readings: readings(), sections: Set(Section.allCases)).columns
         XCTAssertEqual(all.map { $0.lines.map(\.name) }, [
@@ -134,7 +149,7 @@ final class StatusImageTests: XCTestCase {
         ])
         XCTAssertFalse(all.contains(where: \.isLarge))
         let single = StatusImage(readings: readings(), sections: [.memory, .videoMemory, .cpuTemperature]).columns
-        XCTAssertEqual(single.map { $0.lines.map(\.text) }, [["63 %"], ["9 %"], ["52 °C"]])
+        XCTAssertEqual(single.map { $0.lines.map(\.text) }, [["63 %"], [GigabyteFormatter.string(3 << 30)], ["52 °C"]])
         XCTAssertTrue(single.allSatisfy(\.isLarge))
     }
 
@@ -180,7 +195,7 @@ final class StatusImageTests: XCTestCase {
         let added: Set<Section> = [.disk, .gpu, .videoMemory, .cpuTemperature, .gpuTemperature]
         for unit in TemperatureUnit.allCases {
             images.append(image(Set(Section.allCases), layout: .combined, colors: .blueOrange, unit: unit))
-            images.append(image(added, graph: .off, unit: unit))
+            images.append(image(added, graph: .off, unit: unit, videoMemoryUnit: unit == .celsius ? .gigabytes : .percent))
             images.append(image([.disk, .gpu, .cpuTemperature], graph: .off, colors: .greenPurple, unit: unit))
         }
         let row: CGFloat = 26

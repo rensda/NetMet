@@ -38,13 +38,14 @@ Unter „In der Menüleiste“ (Windows: „In der Taskleiste“) lässt sich je
 | Bandbreite | ↑ und ↓ | an |
 | Festplatte | „L“ für Lesen, „S“ für Schreiben | aus |
 | CPU und RAM | Prozent | an |
-| GPU und VRAM | Prozent | aus |
+| GPU | Prozent | aus |
+| VRAM | GB oder Prozent | aus |
 | Temperatur von CPU und GPU, unter Windows auch Mainboard | °C oder °F | aus |
 | Strom | Watt | an |
 
 Neuere Werte sind anfangs aus, damit die Anzeige nach einem Update nicht plötzlich breiter wird. Ganz oben im Menü stehen außer der Bandbreite trotzdem immer alle Werte, die NetMet auf dem Gerät messen kann.
 
-Unter „Temperatur“ lassen sich alle Temperaturen zwischen Celsius und Fahrenheit umschalten. Unter „Aktualisierung“ lässt sich einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
+Unter „Temperatur“ lassen sich alle Temperaturen zwischen Celsius und Fahrenheit umschalten, unter „VRAM“ die Anzeige des Grafikspeichers zwischen GB und Prozent. Unter „Aktualisierung“ lässt sich einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
 
 Reicht auf dem Mac der Platz in der Menüleiste nicht, blendet macOS die Anzeige aus. Dann NetMet im Programme-Ordner noch einmal öffnen: Das Menü erscheint an der Maus, und einzelne Werte lassen sich ausschalten.
 
@@ -90,7 +91,7 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 
 **GPU:** Die Auslastung, die der Grafiktreiber meldet.
 
-**VRAM:** Macs mit Apple Silicon haben keinen eigenen Grafikspeicher. NetMet zeigt deshalb, welchen Anteil des gemeinsamen Speichers die GPU belegt.
+**VRAM:** Macs mit Apple Silicon haben keinen eigenen Grafikspeicher. NetMet zeigt deshalb, wie viel vom gemeinsamen Speicher die GPU gerade belegt.
 
 **Temperatur:** Der Durchschnitt der Sensoren in den CPU-Kernen und in der GPU. Einen Wert für das Mainboard gibt es auf dem Mac nicht: Dafür ist kein Sensor bekannt, der sich sicher zuordnen lässt.
 

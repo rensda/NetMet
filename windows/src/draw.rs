@@ -1,7 +1,7 @@
 //! Draws the display: an optional graph, then columns of one or two lines.
 
 use crate::gpu::Gpu;
-use crate::look::{Colors, Font, Graph, Layout, Look, Section, Weight};
+use crate::look::{Colors, Font, Graph, Layout, Look, Section, VideoMemoryUnit, Weight};
 use crate::measure::{Formatter, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
 use crate::sensors::Sensors;
 use windows::Win32::Foundation::RECT;
@@ -529,16 +529,27 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
     let share = |share: Option<f64>| share.map_or("– %".into(), percent);
     let used = |memory: Option<Memory>| share(memory.map(|memory| memory.used as f64 / memory.total as f64));
     let gpu = readings.gpus.first();
-    for load in [
-        [line(Section::Cpu, "CPU", share(readings.cpu), secondary), line(Section::Memory, "RAM", used(readings.memory), primary)],
-        [
-            line(Section::Gpu, "GPU", share(gpu.and_then(|gpu| gpu.load)), secondary),
-            line(Section::VideoMemory, "VRAM", used(gpu.and_then(|gpu| gpu.memory)), primary),
-        ],
+    let video_memory = gpu.and_then(|gpu| gpu.memory);
+    let in_gigabytes = look.video_memory == VideoMemoryUnit::Gigabytes;
+    let video_memory =
+        if in_gigabytes { video_memory.map_or("– GB".into(), |memory| formatter.gigabytes(memory.used)) } else { used(video_memory) };
+    let gpu_samples: &[&str] = if in_gigabytes && shows(Section::VideoMemory) { &["100 %", "99,9 GB", "999 GB"] } else { &["100 %"] };
+    for (load, samples) in [
+        (
+            [line(Section::Cpu, "CPU", share(readings.cpu), secondary), line(Section::Memory, "RAM", used(readings.memory), primary)],
+            &["100 %"][..],
+        ),
+        (
+            [
+                line(Section::Gpu, "GPU", share(gpu.and_then(|gpu| gpu.load)), secondary),
+                line(Section::VideoMemory, "VRAM", video_memory, primary),
+            ],
+            gpu_samples,
+        ),
     ] {
         let lines: Vec<_> = load.into_iter().flatten().collect();
         if !lines.is_empty() {
-            columns.push(column(lines, &["100 %"]));
+            columns.push(column(lines, samples));
         }
     }
 
@@ -619,6 +630,7 @@ mod tests {
             size: Size::Standard,
             weight: Weight::Standard,
             temperature: TemperatureUnit::Celsius,
+            video_memory: VideoMemoryUnit::Gigabytes,
             sections,
         }
     }
@@ -639,6 +651,18 @@ mod tests {
         assert_eq!(texts(&readings, &look(vec![CpuTemperature, BoardTemperature])), [["62 °C", "34 °C"]]);
         let fahrenheit = Look { temperature: TemperatureUnit::Fahrenheit, ..look(vec![GpuTemperature]) };
         assert_eq!(texts(&readings, &fahrenheit), [["119 °F"]]);
+    }
+
+    #[test]
+    fn video_memory_follows_the_unit() {
+        let mut readings = readings(None);
+        let gigabytes = look(vec![Section::Gpu, Section::VideoMemory]);
+        let percent = Look { video_memory: VideoMemoryUnit::Percent, ..gigabytes.clone() };
+        assert_eq!(texts(&readings, &gigabytes), [["34 %", "3,0 GB"]]);
+        assert_eq!(texts(&readings, &percent), [["34 %", "19 %"]]);
+        readings.gpus = vec![Gpu::default()];
+        assert_eq!(texts(&readings, &gigabytes), [["– %", "– GB"]]);
+        assert_eq!(texts(&readings, &percent), [["– %", "– %"]]);
     }
 
     #[test]
@@ -668,7 +692,9 @@ mod tests {
         let power = Some(Power::OnBattery(Some(8.4)));
         for temperature in [TemperatureUnit::Celsius, TemperatureUnit::Fahrenheit] {
             for colors in [Colors::Automatic, Colors::BlueOrange] {
-                looks.push((Look { temperature, colors, ..everything.clone() }, power));
+                let video_memory =
+                    if temperature == TemperatureUnit::Celsius { VideoMemoryUnit::Gigabytes } else { VideoMemoryUnit::Percent };
+                looks.push((Look { temperature, video_memory, colors, ..everything.clone() }, power));
             }
             looks.extend((1..=3).map(|count| (Look { temperature, ..look(temperatures[..count].to_vec()) }, None)));
         }
@@ -751,7 +777,8 @@ mod tests {
                 let all: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();
                 let largest = Look { size: Size::Largest, weight: Weight::Bold, ..look(all.clone()) };
                 let single = all.iter().map(|section| look(vec![*section]));
-                for look in single.chain([look(all.clone()), largest]) {
+                let percent = Look { video_memory: VideoMemoryUnit::Percent, ..look(all.clone()) };
+                for look in single.chain([look(all.clone()), largest, percent]) {
                     let look = Look { graph: Graph::Off, font: *font, temperature: *temperature, ..look };
                     let width = |readings: &Readings| artist.display(readings, &look, &formatter, 1.0, true, false).unwrap().width;
                     assert_eq!(width(&idle), width(&readings(None)), "{title}, {temperature:?}, {:?}, {:?}", look.size, look.sections);
