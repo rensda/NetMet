@@ -261,6 +261,18 @@ impl Choice for TemperatureUnit {
         &[(Self::Celsius, "celsius", "Celsius (°C)"), (Self::Fahrenheit, "fahrenheit", "Fahrenheit (°F)")];
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VideoMemoryUnit {
+    Gigabytes,
+    Percent,
+}
+
+impl Choice for VideoMemoryUnit {
+    const KEY: &'static str = "videoMemoryUnit";
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Gigabytes, "gigabytes", "GB"), (Self::Percent, "percent", "Prozent")];
+}
+
 /// What the taskbar shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Section {
@@ -306,6 +318,7 @@ pub struct Look {
     /// As chosen. Not every font has every weight, see `Artist::weight`.
     pub weight: Weight,
     pub temperature: TemperatureUnit,
+    pub video_memory: VideoMemoryUnit,
     pub sections: Vec<Section>,
 }
 
@@ -326,6 +339,7 @@ impl Look {
             size: Size::load(),
             weight: Weight::load(),
             temperature: TemperatureUnit::load(),
+            video_memory: VideoMemoryUnit::load(),
             sections,
         }
     }
@@ -399,6 +413,7 @@ mod tests {
             size: Size::Standard,
             weight: Weight::Standard,
             temperature: TemperatureUnit::Celsius,
+            video_memory: VideoMemoryUnit::Gigabytes,
             sections: vec![Section::Network, Section::Power],
         };
         // Without a battery, power is on but not shown.

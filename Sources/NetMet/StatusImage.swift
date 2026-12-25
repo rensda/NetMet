@@ -14,6 +14,7 @@ struct StatusImage {
     var size = FontSize.standard
     var weight = FontWeight.standard
     var temperatureUnit = TemperatureUnit.standard
+    var videoMemoryUnit = VideoMemoryUnit.standard
 
     private static let height: CGFloat = 22
     private static let graphWidth: CGFloat = 36
@@ -100,7 +101,8 @@ struct StatusImage {
 
         let pairs = [
             pair((.cpu, "CPU", percent(readings.cpu)), (.memory, "RAM", percent(readings.memory?.share)), samples: ["100 %"]),
-            pair((.gpu, "GPU", percent(readings.gpu?.load)), (.videoMemory, "VRAM", percent(readings.gpu?.memory?.share)), samples: ["100 %"]),
+            pair((.gpu, "GPU", percent(readings.gpu?.load)), (.videoMemory, "VRAM", videoMemory),
+                 samples: sections.contains(.videoMemory) && videoMemoryUnit == .gigabytes ? ["100 %", "99,9 GB", "999 GB"] : ["100 %"]),
             pair((.cpuTemperature, "CPU", degrees(readings.temperatures.cpu)), (.gpuTemperature, "GPU", degrees(readings.temperatures.gpu)),
                  samples: temperatureSamples),
         ]
@@ -158,6 +160,14 @@ struct StatusImage {
 
     private func percent(_ share: Double?) -> String {
         share.map { PercentFormatter.string($0) } ?? "– %"
+    }
+
+    private var videoMemory: String {
+        let memory = readings.gpu?.memory
+        switch videoMemoryUnit {
+        case .gigabytes: return memory.map { GigabyteFormatter.string($0.used) } ?? "– GB"
+        case .percent: return percent(memory?.share)
+        }
     }
 
     private func degrees(_ celsius: Double?) -> String {

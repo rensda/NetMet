@@ -108,7 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private func updateImage() {
         let image = StatusImage(
             readings: readings, sections: Section.visible(), badge: pendingUpdate != nil,
-            layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current, temperatureUnit: .current
+            layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current, temperatureUnit: .current,
+            videoMemoryUnit: .current
         )
         statusItem.button?.image = image.make()
         updateDetails()
@@ -159,6 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
             item.state = choice == font.available(.current) ? .on : .off
         })
         menu.addItem(submenu("Temperatur", action: #selector(chooseTemperatureUnit)) { (_: TemperatureUnit, _) in })
+        menu.addItem(submenu("VRAM", action: #selector(chooseVideoMemoryUnit)) { (_: VideoMemoryUnit, _) in })
         menu.addItem(submenu("Aktualisierung", action: #selector(chooseRefreshRate)) { (_: RefreshRate, _) in })
         menu.addItem(.separator())
 
@@ -258,6 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     @objc private func chooseFontSize(_ sender: NSMenuItem) { choose(FontSize.self, from: sender) }
     @objc private func chooseFontWeight(_ sender: NSMenuItem) { choose(FontWeight.self, from: sender) }
     @objc private func chooseTemperatureUnit(_ sender: NSMenuItem) { choose(TemperatureUnit.self, from: sender) }
+    @objc private func chooseVideoMemoryUnit(_ sender: NSMenuItem) { choose(VideoMemoryUnit.self, from: sender) }
 
     private func choose<Choice: MenuChoice>(_: Choice.Type, from item: NSMenuItem) {
         guard let choice = (item.representedObject as? String).flatMap(Choice.init) else { return }

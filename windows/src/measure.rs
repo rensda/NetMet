@@ -209,8 +209,10 @@ impl Formatter {
         format!("{} W", self.number(value, if value.abs() >= 99.95 { 0 } else { 1 }))
     }
 
+    /// One decimal below 100 GB, for example "3.4 GB". Counts 1024 MB per GB, like Windows.
     pub fn gigabytes(&self, bytes: u64) -> String {
-        format!("{} GB", self.number(bytes as f64 / (1u64 << 30) as f64, 1))
+        let value = bytes as f64 / (1u64 << 30) as f64;
+        format!("{} GB", self.number(value, if value >= 99.95 { 0 } else { 1 }))
     }
 }
 
@@ -364,6 +366,9 @@ mod tests {
     fn watts_are_rounded() {
         for (watts, expected) in [(8.44, "8.4 W"), (0.0, "0.0 W"), (-0.01, "0.0 W"), (99.94, "99.9 W"), (99.96, "100 W")] {
             assert_eq!(english().watts(watts), expected);
+        }
+        for (megabytes, expected) in [(0, "0.0 GB"), (512, "0.5 GB"), (3_482, "3.4 GB"), (102_348, "99.9 GB"), (102_349, "100 GB")] {
+            assert_eq!(english().gigabytes(megabytes << 20), expected);
         }
     }
 }

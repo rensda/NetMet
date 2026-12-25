@@ -159,6 +159,15 @@ final class WattFormatterTests: XCTestCase {
     }
 }
 
+final class GigabyteFormatterTests: XCTestCase {
+    func testRounding() {
+        let locale = Locale(identifier: "de_DE")
+        for (megabytes, expected) in [(0, "0,0 GB"), (512, "0,5 GB"), (3_482, "3,4 GB"), (102_348, "99,9 GB"), (102_349, "100 GB"), (131_072, "128 GB")] as [(UInt64, String)] {
+            XCTAssertEqual(GigabyteFormatter.string(megabytes << 20, locale: locale), expected)
+        }
+    }
+}
+
 final class RefreshIntervalTests: XCTestCase {
     func testUnitLooksBackTheSameTimeAtEveryRate() {
         for (interval, readings) in [(0.5, 20), (1, 10), (5, 2), (10, 1)] {

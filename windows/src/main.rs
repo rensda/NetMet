@@ -14,7 +14,7 @@ mod update;
 
 use draw::{Artist, Readings};
 use gpu::{Gpu, GpuReader};
-use look::{Choice, Colors, Font, Graph, Layout, List, Look, Refresh, Section, Size, Weight};
+use look::{Choice, Colors, Font, Graph, Layout, List, Look, Refresh, Section, Size, VideoMemoryUnit, Weight};
 use measure::{CpuMeter, Formatter, Memory, Power, RateHistory, RateMeter, TemperatureUnit, percent};
 use sensors::Service;
 use std::cell::RefCell;
@@ -79,6 +79,7 @@ enum Action {
     Weight(Weight),
     Refresh(Refresh),
     TemperatureUnit(TemperatureUnit),
+    VideoMemoryUnit(VideoMemoryUnit),
     /// Asks the user something, so the app must not be borrowed meanwhile. See `open_menu`.
     Ask(fn(HWND)),
     Startup,
@@ -438,6 +439,9 @@ impl App {
             }
             Service::Current => menu.item(temperature, "CPU und Mainboard messen …", true, Action::Ask(sensors::remove))?,
         }
+        if self.readings.has(Section::VideoMemory) {
+            menu.choices(root, "VRAM", self.look.video_memory, Action::VideoMemoryUnit)?;
+        }
         menu.choices(root, "Aktualisierung", self.refresh, Action::Refresh)?;
         menu.separator(root)?;
 
@@ -479,6 +483,7 @@ impl App {
                 self.start_timer();
             }
             Action::TemperatureUnit(choice) => choose(&mut self.look.temperature, choice),
+            Action::VideoMemoryUnit(choice) => choose(&mut self.look.video_memory, choice),
             Action::Ask(_) => return,
             Action::Startup => match startup::status() {
                 startup::Status::Blocked => {
