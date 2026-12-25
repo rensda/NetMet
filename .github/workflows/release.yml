@@ -32,6 +32,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Publish
-        run: gh release create "v$VERSION" dist/release/NetMet.zip dist/release/appcast.xml --target main --title "NetMet $VERSION" --generate-notes
+        run: gh release create "v$VERSION" dist/release/NetMet.dmg dist/release/NetMet.zip dist/release/appcast.xml --target main --title "NetMet $VERSION" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
