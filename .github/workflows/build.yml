@@ -50,6 +50,13 @@ jobs:
           ditto -c -k --keepParent dist/NetMet.app NetMet.zip
       - name: Check that the app can update itself
         run: scripts/test-update.sh
+      - name: Check the disk image
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" dist/release/NetMet.dmg
+          ls -l "$RUNNER_TEMP/dmg"
+          test "$(readlink "$RUNNER_TEMP/dmg/Applications")" = /Applications
+          codesign --verify --strict "$RUNNER_TEMP/dmg/NetMet.app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
