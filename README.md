@@ -1,10 +1,12 @@
 # NetMet
 
-Zeigt Netzwerkbandbreite, CPU, RAM und Stromverbrauch live in der macOS-Menüleiste.
+Zeigt Netzwerkbandbreite, CPU, RAM und Stromverbrauch live in der macOS-Menüleiste und in der Taskleiste von Windows 11.
 
-Nur für Apple Silicon, ab macOS 13.
+Auf dem Mac nur für Apple Silicon, ab macOS 13.
 
 ## Installieren
+
+### macOS
 
 **[NetMet.dmg herunterladen](https://github.com/rensda/NetMet/releases/latest/download/NetMet.dmg)** (immer die neueste Version)
 
@@ -13,7 +15,17 @@ Nur für Apple Silicon, ab macOS 13.
 
 Die App ist nicht von Apple notarisiert. macOS kann den ersten Start deshalb blockieren; freigeben lässt sie sich in den Systemeinstellungen unter „Datenschutz & Sicherheit“.
 
-Zu jeder neuen Version gibt es eine DMG. Alle Versionen stehen unter [Releases](https://github.com/rensda/NetMet/releases).
+### Windows 11
+
+**[NetMet.msi herunterladen](https://github.com/rensda/NetMet/releases/latest/download/NetMet.msi)** (immer die neueste Version)
+
+Ein Doppelklick auf die MSI installiert NetMet und startet es danach. Administratorrechte sind nicht nötig, installiert wird nur für den angemeldeten Benutzer.
+
+Die MSI ist nicht mit einem von Microsoft anerkannten Zertifikat signiert. SmartScreen kann deshalb warnen; dann „Weitere Informationen“ und „Trotzdem ausführen“ wählen. Ist Smart App Control eingeschaltet, kann Windows NetMet ganz blockieren.
+
+### Alle Versionen
+
+Zu jeder neuen Version gibt es eine DMG und eine MSI. Alle Versionen stehen unter [Releases](https://github.com/rensda/NetMet/releases).
 
 ## Bedienung
 
@@ -27,9 +39,19 @@ Unter „Upload und Download“ lassen sich Upload und Download getrennt oder zu
 
 Aus dem Programme-Ordner geöffnet, startet NetMet künftig bei der Anmeldung automatisch mit. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
 
+### Unterschiede unter Windows
+
+Die Anzeige sitzt in der Taskleiste, normalerweise links neben dem Infobereich mit der Uhr. Ein Klick mit der linken oder rechten Maustaste öffnet das Menü. Es erscheint auch, wenn NetMet noch einmal geöffnet wird.
+
+- NetMet erscheint nur in der Taskleiste des Hauptbildschirms.
+- Windows 11 kann in der Taskleiste keinen Platz reservieren. Reicht er neben dem Infobereich nicht, weicht die Anzeige in eine freie Lücke weiter links aus. Ist die Taskleiste ganz voll, verdeckt sie Symbole.
+- Neuere Windows-Versionen erlauben die Taskleiste am linken oder rechten Bildschirmrand. Dort zeigt NetMet nichts an.
+
 ## Updates
 
 Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Installation an ([Sparkle](https://sparkle-project.org)). Ein Punkt neben den Zahlen zeigt ein gefundenes Update an, installiert wird es über das Menü. Jedes Update ist signiert; die App prüft die Signatur vor dem Entpacken und lehnt andere ab. Selbst gebaute Versionen haben keine Update-Funktion.
+
+Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls täglich und mit demselben Schlüssel signiert. Ein gefundenes Update meldet es in einem eigenen Fenster statt mit einem Punkt.
 
 ## Was gemessen wird
 
@@ -41,6 +63,12 @@ Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Insta
 
 **Strom:** Der Blitz zeigt, was der ganze Mac gerade verbraucht. Der Stecker erscheint, sobald ein Netzteil angeschlossen ist, und zeigt, wie viel Watt über das Kabel ankommen. Davon versorgt ein Teil den Mac, der Rest lädt den Akku; diese Ladeleistung steht im Menü. Die Werte kommen aus einer Schnittstelle, die Apple nicht dokumentiert.
 
+Unter Windows gilt abweichend:
+
+- **CPU:** Die Auslastung aller Kerne nach `GetSystemTimes`. Der Task-Manager kann andere Werte zeigen.
+- **RAM:** „In Verwendung“ wie im Task-Manager.
+- **Strom:** Nur auf Geräten mit Akku. Im Akkubetrieb steht dort der Verbrauch des ganzen Geräts, am Netzteil die Ladeleistung. Den Verbrauch am Netzteil misst NetMet unter Windows nicht. Ohne Akku ist der Wert ausgeblendet.
+
 ## Architektur
 
 [![Architektur von NetMet](docs/architecture.drawio.svg)](docs/architecture.drawio.svg)
@@ -48,6 +76,8 @@ Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Insta
 Das Bild lässt sich in [draw.io](https://app.diagrams.net) öffnen und bearbeiten. Es wird bei jeder Änderung am Aufbau mit aktualisiert: `docs/architecture.drawio` ändern, dann mit `docs/render.mjs` neu zeichnen (braucht `mxgraph@4.2.2` und Playwright).
 
 ## Selbst bauen
+
+### macOS
 
 Eine laufende Version vorher beenden. Benötigt die Xcode Command Line Tools (`xcode-select --install`).
 
@@ -57,6 +87,18 @@ rm -rf /Applications/NetMet.app
 ditto dist/NetMet.app /Applications/NetMet.app
 open /Applications/NetMet.app
 ```
+
+### Windows
+
+Gebaut wird unter Ubuntu, auch in WSL. Benötigt [Rust](https://rustup.rs).
+
+```sh
+sudo apt install gcc-mingw-w64-x86-64 wixl
+rustup target add x86_64-pc-windows-gnu
+windows/package.sh 0.0.0
+```
+
+Die MSI liegt danach unter `dist/windows/NetMet.msi`.
 
 ## Neue Version veröffentlichen
 
@@ -69,7 +111,7 @@ Einmalig einrichten:
 
 **Von Hand:** Für einen größeren Versionssprung bei GitHub unter Actions den Workflow „Release“ auf `main` starten und eine höhere Versionsnummer eingeben, zum Beispiel `1.1.0`.
 
-Beide Wege bauen App und DMG, signieren das Update und veröffentlichen alles als Release.
+Beide Wege bauen die Apps für macOS und Windows mit DMG und MSI, signieren die Updates und veröffentlichen alles unter derselben Versionsnummer in einem Release.
 
 ## Sicherheitsprüfung
 
@@ -87,3 +129,5 @@ Ergebnisse stehen bei GitHub unter Actions. In öffentlichen Repositories schalt
 Copyright © 2026 Rene Leitner. NetMet ist Open Source unter der [GNU General Public License, Version 3](LICENSE): Jeder darf es nutzen, ändern und weitergeben. Wer eine geänderte Version weitergibt, muss ihren Quellcode unter derselben Lizenz mitliefern.
 
 Für Updates nutzt NetMet [Sparkle](https://github.com/sparkle-project/Sparkle), ebenfalls Open Source ([Lizenz](https://github.com/sparkle-project/Sparkle/blob/2.x/LICENSE)). Beide Lizenztexte liegen der App bei.
+
+Die Windows-Version nutzt [WinSparkle](https://github.com/vslavik/winsparkle) (MIT) und [windows-rs](https://github.com/microsoft/windows-rs) (MIT oder Apache 2.0). Die MSI entsteht mit [msitools](https://gitlab.gnome.org/GNOME/msitools) (LGPL 2.1 oder neuer).

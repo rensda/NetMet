@@ -1,0 +1,306 @@
+//! Turns raw counters into the numbers on display. Same rules as NetMetCore in the macOS app.
+
+use std::collections::{HashMap, VecDeque};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ByteCounters {
+    pub received: u64,
+    pub sent: u64,
+}
+
+/// Bytes per second.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rate {
+    pub download: f64,
+    pub upload: f64,
+}
+
+impl Rate {
+    pub fn total(&self) -> f64 {
+        self.download + self.upload
+    }
+}
+
+/// Turns successive counter readings into a rate.
+#[derive(Default)]
+pub struct RateMeter {
+    previous: Option<(HashMap<String, ByteCounters>, f64)>,
+}
+
+impl RateMeter {
+    /// `time` is in seconds and must come from a clock that never runs backwards.
+    /// Only the adapters that `is_included` accepts add to the rate. The others are
+    /// remembered too, so that they count from the first moment they get included.
+    pub fn update(&mut self, counters: HashMap<String, ByteCounters>, time: f64, is_included: impl Fn(&str) -> bool) -> Rate {
+        let mut rate = Rate::default();
+        if let Some((before, then)) = &self.previous
+            && time > *then
+        {
+            let (mut received, mut sent) = (0, 0);
+            for (id, now) in counters.iter().filter(|(id, _)| is_included(id)) {
+                // An adapter that just appeared has no baseline yet. A smaller value means the counter was reset.
+                let Some(before) = before.get(id) else { continue };
+                received += now.received.saturating_sub(before.received);
+                sent += now.sent.saturating_sub(before.sent);
+            }
+            rate = Rate { download: received as f64 / (time - then), upload: sent as f64 / (time - then) };
+        }
+        self.previous = Some((counters, time));
+        rate
+    }
+}
+
+/// The most recent rates, oldest first, one per refresh.
+#[derive(Clone)]
+pub struct RateHistory {
+    pub rates: VecDeque<Rate>,
+    unit_window: usize,
+}
+
+impl RateHistory {
+    pub const CAPACITY: usize = 60;
+    /// How many seconds the choice of unit looks back.
+    const UNIT_SECONDS: f64 = 10.0;
+
+    /// `interval` is the time between two rates in seconds.
+    pub fn new(interval: f64) -> Self {
+        let unit_window = (Self::UNIT_SECONDS / interval).round().max(1.0) as usize;
+        Self { rates: VecDeque::new(), unit_window }
+    }
+
+    pub fn push(&mut self, rate: Rate) {
+        self.rates.push_back(rate);
+        if self.rates.len() > Self::CAPACITY {
+            self.rates.pop_front();
+        }
+    }
+
+    pub fn last(&self) -> Rate {
+        self.rates.back().copied().unwrap_or_default()
+    }
+
+    /// Highest recent value. Picking the unit from it keeps the unit steady,
+    /// and drops back to a smaller one once traffic calms down.
+    pub fn recent_peak(&self, value: impl Fn(&Rate) -> f64) -> f64 {
+        self.rates.iter().rev().take(self.unit_window).map(value).fold(0.0, f64::max)
+    }
+}
+
+/// Processor time since start, in any unit.
+#[derive(Clone, Copy, Debug)]
+pub struct Ticks {
+    pub busy: u64,
+    pub idle: u64,
+}
+
+/// The processor load between two readings.
+#[derive(Default)]
+pub struct CpuMeter {
+    previous: Option<Ticks>,
+    load: Option<f64>,
+}
+
+impl CpuMeter {
+    /// Share of all cores in use, from 0 to 1. None until there are two readings.
+    pub fn update(&mut self, now: Ticks) -> Option<f64> {
+        if let Some(before) = self.previous {
+            let busy = now.busy.saturating_sub(before.busy) as f64;
+            let idle = now.idle.saturating_sub(before.idle) as f64;
+            // No new ticks yet: keep the last value.
+            if busy + idle > 0.0 {
+                self.load = Some(busy / (busy + idle));
+            }
+        }
+        self.previous = Some(now);
+        self.load
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Memory {
+    /// In bytes.
+    pub used: u64,
+    pub total: u64,
+}
+
+/// Windows only measures the flow into and out of the battery, not what the device
+/// takes from the cable. On battery, though, the outflow is the use of the whole device.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Power {
+    /// Watts the whole device is using.
+    OnBattery(Option<f64>),
+    /// Watts that flow into the battery. Negative if the power supply is too weak.
+    PluggedIn(Option<f64>),
+}
+
+impl Power {
+    /// `rate` in milliwatts as Windows reports it: negative while the battery is being drained.
+    pub fn new(plugged_in: bool, rate: i32) -> Self {
+        // BATTERY_UNKNOWN_RATE is 0x80000000.
+        let watts = (rate != i32::MIN).then(|| f64::from(rate) / 1000.0);
+        if plugged_in {
+            Self::PluggedIn(watts)
+        } else {
+            // Right after unplugging, Windows still reports the old value or zero.
+            Self::OnBattery(watts.filter(|watts| *watts < 0.0).map(|watts| -watts))
+        }
+    }
+}
+
+/// Writes numbers with the decimal separator set in Windows.
+#[derive(Clone)]
+pub struct Formatter {
+    pub decimal: String,
+}
+
+impl Formatter {
+    fn number(&self, value: f64, decimals: usize) -> String {
+        format!("{value:.decimals$}").replace('.', &self.decimal)
+    }
+
+    /// Formats a rate given in bytes per second as bits, for example "12.3 Mbit/s".
+    /// The unit fits `peak`, the highest recent rate, rather than the momentary value.
+    pub fn rate(&self, bytes_per_second: f64, peak: f64) -> String {
+        let bits = bytes_per_second * 8.0;
+        // The limits sit just below 1000 so that rounding never shows "1000 kbit/s".
+        let (value, unit) = match peak.max(bytes_per_second) * 8.0 {
+            peak if peak < 999_500.0 => (bits / 1e3, "kbit/s"),
+            peak if peak < 999_500_000.0 => (bits / 1e6, "Mbit/s"),
+            _ => (bits / 1e9, "Gbit/s"),
+        };
+        let decimals = if unit == "kbit/s" || value >= 99.95 { 0 } else { 1 };
+        format!("{} {unit}", self.number(value, decimals))
+    }
+
+    /// One decimal below 100 watts, for example "8.4 W".
+    pub fn watts(&self, watts: f64) -> String {
+        // Avoids "-0.0 W" for tiny negative values.
+        let value = if watts.abs() < 0.05 { 0.0 } else { watts };
+        format!("{} W", self.number(value, if value.abs() >= 99.95 { 0 } else { 1 }))
+    }
+
+    pub fn gigabytes(&self, bytes: u64) -> String {
+        format!("{} GB", self.number(bytes as f64 / (1u64 << 30) as f64, 1))
+    }
+}
+
+pub fn percent(share: f64) -> String {
+    format!("{} %", (share * 100.0).round())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn counters(list: &[(&str, u64, u64)]) -> HashMap<String, ByteCounters> {
+        list.iter().map(|&(id, received, sent)| (id.to_string(), ByteCounters { received, sent })).collect()
+    }
+
+    fn english() -> Formatter {
+        Formatter { decimal: ".".into() }
+    }
+
+    #[test]
+    fn first_reading_is_zero() {
+        assert_eq!(RateMeter::default().update(counters(&[("a", 500, 500)]), 0.0, |_| true), Rate::default());
+    }
+
+    #[test]
+    fn sums_adapters_and_divides_by_elapsed_time() {
+        let mut meter = RateMeter::default();
+        meter.update(counters(&[("a", 100, 10), ("b", 0, 0)]), 10.0, |_| true);
+        let rate = meter.update(counters(&[("a", 300, 30), ("b", 200, 0)]), 12.0, |_| true);
+        assert_eq!(rate, Rate { download: 200.0, upload: 10.0 });
+    }
+
+    #[test]
+    fn new_adapter_and_reset_counter_cause_no_spike() {
+        let mut meter = RateMeter::default();
+        meter.update(counters(&[("a", 9_000, 9_000)]), 0.0, |_| true);
+        let rate = meter.update(counters(&[("a", 5, 5), ("b", 1_000_000, 1_000_000)]), 1.0, |_| true);
+        assert_eq!(rate, Rate::default());
+    }
+
+    #[test]
+    fn adapter_counts_from_the_moment_it_is_checked() {
+        let mut meter = RateMeter::default();
+        meter.update(counters(&[("a", 0, 0)]), 0.0, |_| false);
+        assert_eq!(meter.update(counters(&[("a", 5_000, 0)]), 1.0, |_| false), Rate::default());
+        assert_eq!(meter.update(counters(&[("a", 5_200, 0)]), 2.0, |_| true).download, 200.0);
+    }
+
+    #[test]
+    fn units_and_rounding() {
+        for (bits, expected) in [
+            (0.0, "0 kbit/s"),
+            (340_000.0, "340 kbit/s"),
+            (999_499.0, "999 kbit/s"),
+            (999_500.0, "1.0 Mbit/s"),
+            (12_340_000.0, "12.3 Mbit/s"),
+            (99_960_000.0, "100 Mbit/s"),
+            (999_500_000.0, "1.0 Gbit/s"),
+        ] {
+            assert_eq!(english().rate(bits / 8.0, 0.0), expected);
+        }
+        assert_eq!(Formatter { decimal: ",".into() }.rate(1_500_000.0 / 8.0, 0.0), "1,5 Mbit/s");
+    }
+
+    #[test]
+    fn unit_follows_recent_peak_and_drops_back_once_traffic_calms_down() {
+        let mut history = RateHistory::new(1.0);
+        let mut shown = |download: f64| {
+            history.push(Rate { download, upload: 0.0 });
+            english().rate(download, history.recent_peak(|rate| rate.download))
+        };
+        assert_eq!(shown(10_000.0), "80 kbit/s");
+        assert_eq!(shown(5_000_000.0), "40.0 Mbit/s");
+        for _ in 1..10 {
+            assert_eq!(shown(25_000.0), "0.2 Mbit/s");
+        }
+        assert_eq!(shown(25_000.0), "200 kbit/s");
+    }
+
+    #[test]
+    fn unit_looks_back_the_same_time_at_every_rate() {
+        for (interval, readings) in [(0.5, 20), (1.0, 10), (5.0, 2), (10.0, 1)] {
+            let mut history = RateHistory::new(interval);
+            history.push(Rate { download: 100.0, upload: 0.0 });
+            (1..readings).for_each(|_| history.push(Rate::default()));
+            assert_eq!(history.recent_peak(|rate| rate.download), 100.0);
+            history.push(Rate::default());
+            assert_eq!(history.recent_peak(|rate| rate.download), 0.0);
+        }
+    }
+
+    #[test]
+    fn history_keeps_only_the_newest_rates() {
+        let mut history = RateHistory::new(1.0);
+        (0..=RateHistory::CAPACITY).for_each(|second| history.push(Rate { download: second as f64, upload: 0.0 }));
+        assert_eq!(history.rates.len(), RateHistory::CAPACITY);
+        assert_eq!(history.rates[0].download, 1.0);
+    }
+
+    #[test]
+    fn cpu_share_comes_from_the_ticks_in_between() {
+        let mut meter = CpuMeter::default();
+        assert_eq!(meter.update(Ticks { busy: 100, idle: 100 }), None);
+        assert_eq!(meter.update(Ticks { busy: 125, idle: 175 }), Some(0.25));
+        assert_eq!(meter.update(Ticks { busy: 125, idle: 175 }), Some(0.25), "no new ticks keep the last value");
+    }
+
+    #[test]
+    fn power_depends_on_the_cable() {
+        assert_eq!(Power::new(false, -8_400), Power::OnBattery(Some(8.4)));
+        assert_eq!(Power::new(false, 36_000), Power::OnBattery(None));
+        assert_eq!(Power::new(true, 36_000), Power::PluggedIn(Some(36.0)));
+        assert_eq!(Power::new(true, -5_000), Power::PluggedIn(Some(-5.0)));
+        assert_eq!(Power::new(true, i32::MIN), Power::PluggedIn(None));
+    }
+
+    #[test]
+    fn watts_are_rounded() {
+        for (watts, expected) in [(8.44, "8.4 W"), (0.0, "0.0 W"), (-0.01, "0.0 W"), (99.94, "99.9 W"), (99.96, "100 W")] {
+            assert_eq!(english().watts(watts), expected);
+        }
+    }
+}

@@ -1,6 +1,6 @@
 <mxfile host="app.diagrams.net">
   <diagram id="netmet-architektur" name="Architektur">
-    <mxGraphModel dx="900" dy="970" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="900" pageHeight="970" math="0" shadow="0" background="#ffffff" adaptiveColors="none">
+    <mxGraphModel dx="900" dy="1690" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="900" pageHeight="1690" math="0" shadow="0" background="#ffffff" adaptiveColors="none">
       <root>
         <mxCell id="0"/>
         <mxCell id="1" parent="0"/>
@@ -14,7 +14,7 @@
           <mxGeometry x="10" y="534" width="660" height="110" as="geometry"/>
         </mxCell>
         <mxCell id="del" value="Auslieferung über GitHub" style="rounded=1;absoluteArcSize=1;arcSize=16;container=1;collapsible=0;pointerEvents=0;fillColor=#FFF6EC;strokeColor=#C2570C;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#C2570C;" vertex="1" parent="1">
-          <mxGeometry x="10" y="672" width="880" height="288" as="geometry"/>
+          <mxGeometry x="10" y="672" width="880" height="372" as="geometry"/>
         </mxCell>
         <mxCell id="nic" value="Netzwerkadapter" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=9;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="src">
           <mxGeometry x="20" y="36" width="180" height="62" as="geometry"/>
@@ -94,11 +94,11 @@
         <mxCell id="bar-text" value="NSStatusItem: Anzeige und Menü" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="bar">
           <mxGeometry x="0" y="32" width="400" height="15" as="geometry"/>
         </mxCell>
-        <mxCell id="repo" value="GitHub-Repo" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=81;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
-          <mxGeometry x="20" y="36" width="180" height="236" as="geometry"/>
+        <mxCell id="repo" value="GitHub-Repo" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=115;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
+          <mxGeometry x="20" y="36" width="180" height="320" as="geometry"/>
         </mxCell>
-        <mxCell id="repo-text" value="Sources/, Tests/,&#xa;build.sh, scripts/,&#xa;.github/workflows/" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="repo">
-          <mxGeometry x="0" y="106" width="180" height="45" as="geometry"/>
+        <mxCell id="repo-text" value="Sources/, Tests/,&#xa;build.sh, scripts/,&#xa;windows/,&#xa;.github/workflows/" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="repo">
+          <mxGeometry x="0" y="140" width="180" height="60" as="geometry"/>
         </mxCell>
         <mxCell id="build" value="GitHub Actions: Build" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=4;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
           <mxGeometry x="240" y="36" width="400" height="68" as="geometry"/>
@@ -107,22 +107,22 @@
           <mxGeometry x="0" y="29" width="400" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="daily" value="GitHub Actions: Daily" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=4;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
-          <mxGeometry x="240" y="120" width="400" height="68" as="geometry"/>
+          <mxGeometry x="240" y="204" width="400" height="68" as="geometry"/>
         </mxCell>
-        <mxCell id="daily-text" value="täglich: OSV-Scanner, Gitleaks, zizmor, Clang-Analyse;&#xa;bei neuem Stand: Build-Prüfung, dann Release" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="daily">
+        <mxCell id="daily-text" value="täglich: OSV-Scanner, Gitleaks, zizmor, Clang-Analyse;&#xa;bei neuem Stand: beide Builds, dann Release" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="daily">
           <mxGeometry x="0" y="29" width="400" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="release" value="GitHub Actions: Release" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=4;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
-          <mxGeometry x="240" y="204" width="400" height="68" as="geometry"/>
+          <mxGeometry x="240" y="288" width="400" height="68" as="geometry"/>
         </mxCell>
-        <mxCell id="release-text" value="vom täglichen Lauf oder manuell: Tests, package.sh mit build.sh,&#xa;EdDSA-Signatur, gh release create" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="release">
+        <mxCell id="release-text" value="vom täglichen Lauf oder manuell: baut beide Systeme,&#xa;EdDSA-Signatur mit einem Schlüssel, gh release create" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="release">
           <mxGeometry x="0" y="29" width="400" height="30" as="geometry"/>
         </mxCell>
-        <mxCell id="rel" value="GitHub Releases" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=73;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
-          <mxGeometry x="680" y="36" width="180" height="236" as="geometry"/>
+        <mxCell id="rel" value="GitHub Releases" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=80;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
+          <mxGeometry x="680" y="36" width="180" height="320" as="geometry"/>
         </mxCell>
-        <mxCell id="rel-text" value="NetMet.dmg&#xa;zum Installieren,&#xa;NetMet.zip, appcast.xml&#xa;für Updates" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="rel">
-          <mxGeometry x="0" y="98" width="180" height="60" as="geometry"/>
+        <mxCell id="rel-text" value="zum Installieren:&#xa;NetMet.dmg, NetMet.msi&#xa;&#xa;für Updates:&#xa;NetMet.zip, NetMet.msi,&#xa;appcast.xml,&#xa;appcast-windows.xml" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="rel">
+          <mxGeometry x="0" y="108" width="180" height="105" as="geometry"/>
         </mxCell>
         <mxCell id="e-nic" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="nic" target="cnet">
           <mxGeometry relative="1" as="geometry"></mxGeometry>
@@ -163,22 +163,151 @@
         <mxCell id="e-login" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.05;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="delegate" target="login">
           <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="270" y="520"/><mxPoint x="120" y="520"/></Array></mxGeometry>
         </mxCell>
-        <mxCell id="e-build" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.14407;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="repo" target="build">
+        <mxCell id="e-build" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.10625;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="repo" target="build">
           <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
-        <mxCell id="e-daily" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.5;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="repo" target="daily">
+        <mxCell id="e-daily" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.63125;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="repo" target="daily">
           <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
         <mxCell id="e-auto" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="daily" target="release">
           <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
-        <mxCell id="e-release" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.85593;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="repo" target="release">
+        <mxCell id="e-release" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.89375;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="repo" target="release">
           <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
-        <mxCell id="e-publish" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.5;entryX=0;entryY=0.85593;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="release" target="rel">
+        <mxCell id="e-publish" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.5;entryX=0;entryY=0.89375;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="release" target="rel">
           <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
         <mxCell id="e-update" value="appcast.xml,&#xa;NetMet.zip" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=0;entryX=0.5;entryY=1;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="rel" target="sparkle">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="8" y="0" as="offset"/></mxGeometry>
+        </mxCell>
+        <mxCell id="winbuild" value="GitHub Actions: Windows" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=2;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
+          <mxGeometry x="240" y="120" width="400" height="68" as="geometry"/>
+        </mxCell>
+        <mxCell id="winbuild-text" value="baut und prüft NetMet.msi (Rust):&#xa;Tests auf Windows 11 (Arm) und Windows Server 2025" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="winbuild">
+          <mxGeometry x="0" y="28" width="400" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-winbuild" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.36875;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="repo" target="winbuild">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="wsrc" value="Quellen in Windows" style="rounded=1;absoluteArcSize=1;arcSize=16;container=1;collapsible=0;pointerEvents=0;fillColor=#F5F6F8;strokeColor=#64748B;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#64748B;" vertex="1" parent="1">
+          <mxGeometry x="10" y="1084" width="660" height="112" as="geometry"/>
+        </mxCell>
+        <mxCell id="wnic" value="Netzwerkadapter" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wsrc">
+          <mxGeometry x="20" y="36" width="140" height="62" as="geometry"/>
+        </mxCell>
+        <mxCell id="wnic-text" value="GetIfTable2" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wnic">
+          <mxGeometry x="0" y="33" width="140" height="15" as="geometry"/>
+        </mxCell>
+        <mxCell id="wcpu" value="CPU" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wsrc">
+          <mxGeometry x="180" y="36" width="140" height="62" as="geometry"/>
+        </mxCell>
+        <mxCell id="wcpu-text" value="GetSystemTimes" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wcpu">
+          <mxGeometry x="0" y="33" width="140" height="15" as="geometry"/>
+        </mxCell>
+        <mxCell id="wram" value="RAM" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wsrc">
+          <mxGeometry x="340" y="36" width="140" height="62" as="geometry"/>
+        </mxCell>
+        <mxCell id="wram-text" value="GlobalMemoryStatusEx" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wram">
+          <mxGeometry x="0" y="33" width="140" height="15" as="geometry"/>
+        </mxCell>
+        <mxCell id="wbat" value="Akku" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wsrc">
+          <mxGeometry x="500" y="36" width="140" height="62" as="geometry"/>
+        </mxCell>
+        <mxCell id="wbat-text" value="CallNtPowerInformation" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wbat">
+          <mxGeometry x="0" y="33" width="140" height="15" as="geometry"/>
+        </mxCell>
+        <mxCell id="wapp" value="NetMet.exe" style="rounded=1;absoluteArcSize=1;arcSize=16;container=1;collapsible=0;pointerEvents=0;fillColor=#EFF5FF;strokeColor=#2563EB;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#2563EB;" vertex="1" parent="1">
+          <mxGeometry x="10" y="1218" width="880" height="282" as="geometry"/>
+        </mxCell>
+        <mxCell id="wcore" value="Messen und Aufbereiten" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
+          <mxGeometry x="20" y="36" width="620" height="66" as="geometry"/>
+        </mxCell>
+        <mxCell id="wcore-text" value="Zähler und Auslastung lesen, Raten, Verlauf,&#xa;Einheiten und Watt berechnen" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wcore">
+          <mxGeometry x="0" y="27" width="620" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="wlook" value="Look" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=21;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
+          <mxGeometry x="20" y="130" width="180" height="136" as="geometry"/>
+        </mxCell>
+        <mxCell id="wlook-text" value="Darstellung,&#xa;Aktualisierungsrate und&#xa;sichtbare Werte, in der&#xa;Registry gespeichert" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wlook">
+          <mxGeometry x="0" y="47" width="180" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="wmain" value="App" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
+          <mxGeometry x="240" y="130" width="400" height="54" as="geometry"/>
+        </mxCell>
+        <mxCell id="wmain-text" value="Timer (0,5 bis 10 s), Menü, Anmeldestart" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wmain">
+          <mxGeometry x="0" y="29" width="400" height="15" as="geometry"/>
+        </mxCell>
+        <mxCell id="wdraw" value="Zeichnen" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
+          <mxGeometry x="290" y="212" width="160" height="54" as="geometry"/>
+        </mxCell>
+        <mxCell id="wdraw-text" value="Direct2D, DirectWrite" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wdraw">
+          <mxGeometry x="0" y="29" width="160" height="15" as="geometry"/>
+        </mxCell>
+        <mxCell id="wbar" value="Fenster" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
+          <mxGeometry x="480" y="212" width="160" height="54" as="geometry"/>
+        </mxCell>
+        <mxCell id="wbar-text" value="sucht freien Platz,&#xa;Kind von Shell_TrayWnd" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wbar">
+          <mxGeometry x="0" y="22" width="160" height="28" as="geometry"/>
+        </mxCell>
+        <mxCell id="wspark" value="WinSparkle" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=68;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
+          <mxGeometry x="680" y="36" width="180" height="230" as="geometry"/>
+        </mxCell>
+        <mxCell id="wspark-text" value="sucht täglich Updates,&#xa;prüft die EdDSA-Signatur,&#xa;startet NetMet.msi&#xa;(nur in Releases aktiv)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wspark">
+          <mxGeometry x="0" y="94" width="180" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="wout" value="Ausgabe" style="rounded=1;absoluteArcSize=1;arcSize=16;container=1;collapsible=0;pointerEvents=0;fillColor=#EEF9F1;strokeColor=#15803D;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#15803D;" vertex="1" parent="1">
+          <mxGeometry x="10" y="1528" width="660" height="110" as="geometry"/>
+        </mxCell>
+        <mxCell id="wrun" value="Anmeldestart" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wout">
+          <mxGeometry x="20" y="36" width="180" height="58" as="geometry"/>
+        </mxCell>
+        <mxCell id="wrun-text" value="Registry: Run-Schlüssel" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wrun">
+          <mxGeometry x="0" y="31" width="180" height="15" as="geometry"/>
+        </mxCell>
+        <mxCell id="wtask" value="Taskleiste" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wout">
+          <mxGeometry x="240" y="36" width="400" height="58" as="geometry"/>
+        </mxCell>
+        <mxCell id="wtask-text" value="links neben Infobereich und Uhr: Anzeige und Menü" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wtask">
+          <mxGeometry x="0" y="31" width="400" height="15" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-wnic" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.75;exitY=1;entryX=0.16935;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wnic" target="wcore">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="e-wcpu" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=1;entryX=0.37097;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wcpu" target="wcore">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="e-wram" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=1;entryX=0.62903;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wram" target="wcore">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="e-wbat" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=1;entryX=0.8871;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wbat" target="wcore">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="e-wcore" value="Messwerte" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.67742;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="wapp" source="wcore" target="wmain">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="8" y="0" as="offset"/></mxGeometry>
+        </mxCell>
+        <mxCell id="e-wlook" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=block;startFill=1;startSize=6;exitX=1;exitY=0.19853;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="wapp" source="wlook" target="wmain">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="e-wspark" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=block;startFill=1;startSize=6;exitX=1;exitY=0.5;entryX=0;entryY=0.52609;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="wapp" source="wmain" target="wspark">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="e-wdraw" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.325;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="wapp" source="wmain" target="wdraw">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="e-wshow" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.5;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="wapp" source="wdraw" target="wbar">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="e-wclick" value="Klick" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=0;entryX=0.8;entryY=1;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="wapp" source="wbar" target="wmain">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="8" y="0" as="offset"/></mxGeometry>
+        </mxCell>
+        <mxCell id="e-wbar" value="Anzeige, Klick" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=block;startFill=1;startSize=6;exitX=0.5;exitY=1;entryX=0.8;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wbar" target="wtask">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="8" y="-10" as="offset"/></mxGeometry>
+        </mxCell>
+        <mxCell id="e-wrun" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.05;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wmain" target="wrun">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="270" y="1514"/><mxPoint x="120" y="1514"/></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="e-wupdate" value="appcast-&#xa;windows.xml,&#xa;NetMet.msi" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="rel" target="wspark">
           <mxGeometry relative="1" as="geometry"><mxPoint x="8" y="0" as="offset"/></mxGeometry>
         </mxCell>
       </root>

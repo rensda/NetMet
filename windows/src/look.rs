@@ -1,0 +1,302 @@
+//! What the display looks like. Every choice is stored in the registry and shown as a submenu.
+
+use windows_registry::CURRENT_USER;
+
+pub const SETTINGS: &str = r"Software\NetMet";
+
+/// One of a fixed set of choices. The first one is the default.
+pub trait Choice: Copy + PartialEq + 'static {
+    const KEY: &'static str;
+    /// Every choice with the name it is stored under and its title.
+    const ALL: &'static [(Self, &'static str, &'static str)];
+
+    fn load() -> Self {
+        let stored = CURRENT_USER.open(SETTINGS).and_then(|key| key.get_string(Self::KEY)).unwrap_or_default();
+        Self::ALL.iter().find(|choice| choice.1 == stored).unwrap_or(&Self::ALL[0]).0
+    }
+
+    fn save(self) {
+        if let Some(choice) = Self::ALL.iter().find(|choice| choice.0 == self) {
+            // If the registry refuses, the choice still holds until NetMet quits.
+            let _ = CURRENT_USER.create(SETTINGS).and_then(|key| key.set_string(Self::KEY, choice.1));
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Layout {
+    Separate,
+    Combined,
+}
+
+impl Choice for Layout {
+    const KEY: &'static str = "layout";
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Separate, "separate", "Upload und Download getrennt"), (Self::Combined, "combined", "Zusammen als Summe")];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Graph {
+    Off,
+    Area,
+    Line,
+    Bars,
+    Mirrored,
+}
+
+impl Choice for Graph {
+    const KEY: &'static str = "graphStyle";
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Off, "off", "Aus (nur Zahlen)"),
+        (Self::Area, "area", "Fläche"),
+        (Self::Line, "line", "Linien"),
+        (Self::Bars, "bars", "Balken"),
+        (Self::Mirrored, "mirrored", "Gespiegelt"),
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Colors {
+    Automatic,
+    Blue,
+    Green,
+    Orange,
+    Pink,
+    Purple,
+    BlueOrange,
+    GreenPurple,
+    TealPink,
+    RedBlue,
+    IndigoGreen,
+    OrangePurple,
+}
+
+impl Choice for Colors {
+    const KEY: &'static str = "colorScheme";
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Automatic, "automatic", "Automatisch (wie die Taskleiste)"),
+        (Self::Blue, "blue", "Blau"),
+        (Self::Green, "green", "Grün"),
+        (Self::Orange, "orange", "Orange"),
+        (Self::Pink, "pink", "Pink"),
+        (Self::Purple, "purple", "Lila"),
+        (Self::BlueOrange, "blueOrange", "Blau und Orange"),
+        (Self::GreenPurple, "greenPurple", "Grün und Lila"),
+        (Self::TealPink, "tealPink", "Türkis und Pink"),
+        (Self::RedBlue, "redBlue", "Rot und Blau"),
+        (Self::IndigoGreen, "indigoGreen", "Indigo und Grün"),
+        (Self::OrangePurple, "orangePurple", "Orange und Lila"),
+    ];
+}
+
+impl Colors {
+    /// As 0xRRGGBB: first for downloads and every lower line, then for uploads and every upper line.
+    pub fn pair(self, dark: bool) -> (u32, u32) {
+        let pick = |on_light, on_dark| if dark { on_dark } else { on_light };
+        let blue = pick(0x0067C0, 0x4CC2FF);
+        let green = pick(0x0F7B0F, 0x4CD964);
+        let orange = pick(0xC74E00, 0xFF9F2E);
+        let pink = pick(0xD0005F, 0xFF5C93);
+        let purple = pick(0x8A2BC2, 0xCF7DFF);
+        let teal = pick(0x007D8A, 0x3FD9E0);
+        let red = pick(0xC42B1C, 0xFF6B60);
+        let indigo = pick(0x4F4BD9, 0x9A97FF);
+        match self {
+            Self::Automatic => (pick(0x1A1A1A, 0xFFFFFF), pick(0x1A1A1A, 0xFFFFFF)),
+            Self::Blue => (blue, blue),
+            Self::Green => (green, green),
+            Self::Orange => (orange, orange),
+            Self::Pink => (pink, pink),
+            Self::Purple => (purple, purple),
+            Self::BlueOrange => (blue, orange),
+            Self::GreenPurple => (green, purple),
+            Self::TealPink => (teal, pink),
+            Self::RedBlue => (red, blue),
+            Self::IndigoGreen => (indigo, green),
+            Self::OrangePurple => (orange, purple),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Font {
+    System,
+    Din,
+    Monospaced,
+    Serif,
+    Calibri,
+    Verdana,
+    Trebuchet,
+    Typewriter,
+}
+
+impl Choice for Font {
+    const KEY: &'static str = "fontStyle";
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::System, "system", "Standard"),
+        (Self::Din, "din", "Bahnschrift (DIN)"),
+        (Self::Monospaced, "monospaced", "Feste Breite"),
+        (Self::Serif, "serif", "Serifen"),
+        (Self::Calibri, "calibri", "Calibri"),
+        (Self::Verdana, "verdana", "Verdana"),
+        (Self::Trebuchet, "trebuchet", "Trebuchet MS"),
+        (Self::Typewriter, "typewriter", "Schreibmaschine"),
+    ];
+}
+
+impl Font {
+    /// Fonts that come with Windows 11.
+    pub fn family(self) -> &'static str {
+        match self {
+            Self::System => "Segoe UI Variable Text",
+            Self::Din => "Bahnschrift",
+            Self::Monospaced => "Consolas",
+            Self::Serif => "Cambria",
+            Self::Calibri => "Calibri",
+            Self::Verdana => "Verdana",
+            Self::Trebuchet => "Trebuchet MS",
+            Self::Typewriter => "Courier New",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Refresh {
+    One,
+    Half,
+    Two,
+    Five,
+    Ten,
+}
+
+impl Choice for Refresh {
+    const KEY: &'static str = "refreshInterval";
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::One, "1", "Jede Sekunde"),
+        (Self::Half, "0.5", "Zweimal pro Sekunde"),
+        (Self::Two, "2", "Alle 2 Sekunden"),
+        (Self::Five, "5", "Alle 5 Sekunden"),
+        (Self::Ten, "10", "Alle 10 Sekunden"),
+    ];
+}
+
+impl Refresh {
+    pub fn seconds(self) -> f64 {
+        match self {
+            Self::Half => 0.5,
+            Self::One => 1.0,
+            Self::Two => 2.0,
+            Self::Five => 5.0,
+            Self::Ten => 10.0,
+        }
+    }
+}
+
+/// What the taskbar shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Section {
+    Network,
+    Cpu,
+    Memory,
+    Power,
+}
+
+impl Section {
+    pub const ALL: [(Self, &'static str, &'static str); 4] = [
+        (Self::Network, "network", "Bandbreite"),
+        (Self::Cpu, "cpu", "CPU"),
+        (Self::Memory, "memory", "RAM"),
+        (Self::Power, "power", "Strom in Watt"),
+    ];
+}
+
+#[derive(Clone)]
+pub struct Look {
+    pub layout: Layout,
+    pub graph: Graph,
+    pub colors: Colors,
+    pub font: Font,
+    pub sections: Vec<Section>,
+}
+
+impl Look {
+    pub fn load() -> Self {
+        let hidden = Hidden::load("hiddenSections");
+        let mut sections: Vec<_> = Section::ALL.iter().filter(|section| !hidden.contains(section.1)).map(|section| section.0).collect();
+        if sections.is_empty() {
+            sections.push(Section::Network);
+        }
+        Self { layout: Layout::load(), graph: Graph::load(), colors: Colors::load(), font: Font::load(), sections }
+    }
+
+    pub fn shows(&self, section: Section) -> bool {
+        self.sections.contains(&section)
+    }
+
+    /// Hides or shows a section. `present` are the sections this device can show; at least
+    /// one of them stays on, or there would be nothing left to click.
+    pub fn toggle(&mut self, section: Section, present: &[Section]) {
+        let mut sections: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();
+        sections.retain(|other| self.shows(*other) != (*other == section));
+        if !sections.iter().any(|section| present.contains(section)) {
+            return;
+        }
+        self.sections = sections;
+        let hidden = Section::ALL.iter().filter(|section| !self.shows(section.0)).map(|section| section.1.to_string());
+        Hidden(hidden.collect()).save("hiddenSections");
+    }
+}
+
+/// A stored list of what the user unchecked. Storing the unchecked ones means that
+/// a newly connected adapter counts by default.
+#[derive(Clone, Default)]
+pub struct Hidden(Vec<String>);
+
+impl Hidden {
+    pub fn load(name: &str) -> Self {
+        Self(CURRENT_USER.open(SETTINGS).and_then(|key| key.get_multi_string(name)).unwrap_or_default())
+    }
+
+    fn save(&self, name: &str) {
+        let _ = CURRENT_USER.create(SETTINGS).and_then(|key| {
+            if self.0.is_empty() {
+                // An empty list cannot be stored.
+                key.remove_value(name)
+            } else {
+                key.set_multi_string(name, &self.0.iter().map(String::as_str).collect::<Vec<_>>())
+            }
+        });
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.0.iter().any(|hidden| hidden == id)
+    }
+
+    pub fn toggle(&mut self, id: &str, name: &str) {
+        if self.contains(id) {
+            self.0.retain(|hidden| hidden != id);
+        } else {
+            self.0.push(id.to_string());
+        }
+        self.save(name);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_visible_section_stays_on() {
+        let mut look = Look {
+            layout: Layout::Separate,
+            graph: Graph::Off,
+            colors: Colors::Automatic,
+            font: Font::System,
+            sections: vec![Section::Network, Section::Power],
+        };
+        // Without a battery, power is on but not shown.
+        look.toggle(Section::Network, &[Section::Network, Section::Cpu, Section::Memory]);
+        assert!(look.shows(Section::Network));
+    }
+}

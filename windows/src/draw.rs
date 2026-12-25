@@ -1,0 +1,522 @@
+//! Draws the display: an optional graph, then up to three columns of one or two lines.
+
+use crate::look::{Colors, Font, Graph, Layout, Look, Section};
+use crate::measure::{Formatter, Memory, Power, Rate, RateHistory, percent};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::*;
+use windows::core::{HSTRING, Result, w};
+use windows_numerics::{Matrix3x2, Vector2};
+
+/// Everything measured in one refresh.
+pub struct Readings {
+    pub history: RateHistory,
+    pub cpu: Option<f64>,
+    pub memory: Option<Memory>,
+    /// None on a device without a battery.
+    pub power: Option<Power>,
+}
+
+// All sizes are in units of 1/96 inch, as in the rest of Windows.
+/// The height the drawing needs. On a lower taskbar everything shrinks.
+pub const HEIGHT: f32 = 36.0;
+const LINE_HEIGHT: f32 = 16.0;
+const SMALL: f32 = 12.0;
+const LARGE: f32 = 15.0;
+const MARGIN: f32 = 8.0;
+const GRAPH_WIDTH: f32 = 48.0;
+const GAP: f32 = 8.0;
+const COLUMN_GAP: f32 = 14.0;
+const BAR_PITCH: f32 = 3.0;
+const SYMBOL: f32 = 12.0;
+/// Below this peak (100 kbit/s) the graph stops scaling up, so idle traffic stays flat.
+const MINIMUM_SCALE: f64 = 12_500.0;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Label {
+    Text(&'static str),
+    Bolt,
+    Plug,
+}
+
+struct Line {
+    label: Label,
+    text: String,
+    color: u32,
+}
+
+struct Column {
+    lines: Vec<Line>,
+    /// The longest texts that can appear, so that the width never changes.
+    samples: &'static [&'static str],
+    size: f32,
+}
+
+/// An image with transparency, ready for a layered window or a menu.
+pub struct Image {
+    pub dc: HDC,
+    pub bitmap: HBITMAP,
+    pub width: i32,
+    pub height: i32,
+    bits: *mut u32,
+    previous: HGDIOBJ,
+}
+
+impl Image {
+    fn new(width: i32, height: i32) -> Result<Self> {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height, // Top row first.
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        // SAFETY: `info` describes the bitmap, which lives as long as `Image`.
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).inspect_err(|_| {
+                let _ = DeleteDC(dc);
+            })?;
+            let previous = SelectObject(dc, bitmap.into());
+            Ok(Self { dc, bitmap, width, height, bits: bits.cast(), previous })
+        }
+    }
+
+    pub fn pixels(&mut self) -> &mut [u32] {
+        // SAFETY: The bitmap has 32 bits per pixel and is not used elsewhere while `self` is borrowed.
+        unsafe {
+            let _ = GdiFlush();
+            std::slice::from_raw_parts_mut(self.bits, (self.width * self.height) as usize)
+        }
+    }
+
+    /// Hands over the bitmap, which the caller then has to delete.
+    pub fn into_bitmap(mut self) -> HBITMAP {
+        let _ = self.pixels();
+        std::mem::take(&mut self.bitmap)
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        // SAFETY: Both were created in `new`. The bitmap is empty after `into_bitmap`.
+        unsafe {
+            SelectObject(self.dc, self.previous);
+            if !self.bitmap.is_invalid() {
+                let _ = DeleteObject(self.bitmap.into());
+            }
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+pub struct Artist {
+    factory: ID2D1Factory,
+    text: IDWriteFactory,
+    target: ID2D1DCRenderTarget,
+    typography: IDWriteTypography,
+}
+
+impl Artist {
+    pub fn new() -> Result<Self> {
+        let properties = D2D1_RENDER_TARGET_PROPERTIES {
+            // The processor draws this small image faster than the graphics card, and no driver gets loaded.
+            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        // SAFETY: Plain calls with valid arguments. All objects stay on this thread.
+        unsafe {
+            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let text: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let target = factory.CreateDCRenderTarget(&properties)?;
+            let typography = text.CreateTypography()?;
+            // Digits of equal width keep the numbers from jittering.
+            typography.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
+            Ok(Self { factory, text, target, typography })
+        }
+    }
+
+    /// `scale` is the number of pixels per unit, `dark` the color of the taskbar.
+    /// A `solid` background keeps the text readable in front of buttons.
+    pub fn display(&self, readings: &Readings, look: &Look, formatter: &Formatter, scale: f32, dark: bool, solid: bool) -> Result<Image> {
+        let columns = columns(readings, look, formatter, dark);
+        let graph = look.graph != Graph::Off && look.shows(Section::Network);
+        let mut x = MARGIN + if graph { GRAPH_WIDTH + GAP } else { 0.0 };
+        let mut placed = Vec::new();
+        for column in &columns {
+            let width = self.column_width(column, look.font)?;
+            placed.push((column, x, width));
+            x += width + COLUMN_GAP;
+        }
+        let width = x - COLUMN_GAP + MARGIN;
+
+        self.image(width, HEIGHT, scale, || {
+            if solid {
+                let area = D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, width, HEIGHT), radiusX: 4.0, radiusY: 4.0 };
+                // SAFETY: Drawing call between BeginDraw and EndDraw.
+                unsafe { self.target.FillRoundedRectangle(&area, &self.brush(if dark { 0x202020 } else { 0xEEEEEE }, 1.0)?) };
+            }
+            if graph {
+                self.graph(readings, look, dark)?;
+            }
+            for (column, x, width) in &placed {
+                let top = (HEIGHT - LINE_HEIGHT * column.lines.len() as f32) / 2.0;
+                for (index, line) in column.lines.iter().enumerate() {
+                    self.line(line, look.font, column.size, *x, x + width, top + LINE_HEIGHT * (index as f32 + 0.5))?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// A dot in both colors for the menu.
+    pub fn dot(&self, colors: Colors, size: i32, dark: bool) -> Result<Image> {
+        let (primary, secondary) = colors.pair(dark);
+        self.image(16.0, 16.0, size as f32 / 16.0, || {
+            // SAFETY: Drawing calls between BeginDraw and EndDraw.
+            unsafe {
+                let circle = D2D1_ELLIPSE { point: Vector2 { x: 8.0, y: 8.0 }, radiusX: 6.0, radiusY: 6.0 };
+                for (color, left, right) in [(primary, 0.0, 8.0), (secondary, 8.0, 16.0)] {
+                    self.target.PushAxisAlignedClip(&rect(left, 0.0, right, 16.0), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    self.target.FillEllipse(&circle, &self.brush(color, 1.0)?);
+                    self.target.PopAxisAlignedClip();
+                }
+                Ok(())
+            }
+        })
+    }
+
+    fn image(&self, width: f32, height: f32, scale: f32, draw: impl FnOnce() -> Result<()>) -> Result<Image> {
+        let image = Image::new((width * scale).ceil() as i32, (height * scale).round() as i32)?;
+        // SAFETY: The DC belongs to `image`, which outlives the drawing.
+        unsafe {
+            self.target.BindDC(image.dc, &RECT { left: 0, top: 0, right: image.width, bottom: image.height })?;
+            self.target.BeginDraw();
+            self.target.Clear(None);
+            self.target.SetTransform(&Matrix3x2 { m11: scale, m12: 0.0, m21: 0.0, m22: scale, m31: 0.0, m32: 0.0 });
+            // ClearType needs an opaque background.
+            self.target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let result = draw();
+            self.target.EndDraw(None, None)?;
+            result?;
+        }
+        Ok(image)
+    }
+
+    fn brush(&self, color: u32, alpha: f32) -> Result<ID2D1SolidColorBrush> {
+        let channel = |shift: u32| (color >> shift & 0xFF) as f32 / 255.0;
+        let color = D2D1_COLOR_F { r: channel(16), g: channel(8), b: channel(0), a: alpha };
+        // SAFETY: Plain call with valid arguments.
+        unsafe { self.target.CreateSolidColorBrush(&color, None) }
+    }
+
+    // MARK: Text
+
+    fn text_layout(&self, text: &str, font: Font, size: f32) -> Result<(IDWriteTextLayout, f32, f32)> {
+        let text: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: Plain calls with valid arguments.
+        unsafe {
+            let format = self.text.CreateTextFormat(
+                &HSTRING::from(font.family()),
+                None,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size,
+                w!("de-DE"),
+            )?;
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let layout = self.text.CreateTextLayout(&text, &format, 1000.0, 100.0)?;
+            layout.SetTypography(&self.typography, DWRITE_TEXT_RANGE { startPosition: 0, length: text.len() as u32 })?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            Ok((layout, metrics.width, metrics.height))
+        }
+    }
+
+    fn column_width(&self, column: &Column, font: Font) -> Result<f32> {
+        let mut label = 0f32;
+        let mut text = 0f32;
+        for line in &column.lines {
+            label = label.max(match line.label {
+                Label::Text(text) => self.text_layout(text, font, column.size)?.1,
+                Label::Bolt | Label::Plug => SYMBOL,
+            });
+            text = text.max(self.text_layout(&line.text, font, column.size)?.1);
+        }
+        for sample in column.samples {
+            text = text.max(self.text_layout(sample, font, column.size)?.1);
+        }
+        Ok((label + column.size / 2.0 + text).ceil())
+    }
+
+    fn line(&self, line: &Line, font: Font, size: f32, left: f32, right: f32, middle: f32) -> Result<()> {
+        let brush = self.brush(line.color, 1.0)?;
+        // Fonts differ in line height. Centering keeps all of them in place.
+        let draw = |text: &str, x: &dyn Fn(f32) -> f32| -> Result<()> {
+            let (layout, width, height) = self.text_layout(text, font, size)?;
+            let origin = Vector2 { x: x(width), y: middle - height / 2.0 };
+            // SAFETY: Drawing call between BeginDraw and EndDraw.
+            unsafe { self.target.DrawTextLayout(origin, &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE) };
+            Ok(())
+        };
+        draw(&line.text, &|width| right - width)?;
+        let top = middle - SYMBOL / 2.0;
+        let place = |points: &[(f32, f32)]| points.iter().map(|(x, y)| (left + x * SYMBOL, top + y * SYMBOL)).collect::<Vec<_>>();
+        match line.label {
+            Label::Text(text) => draw(text, &|_| left),
+            Label::Bolt => self.polygon(&place(&[(0.62, 0.0), (0.16, 0.57), (0.46, 0.57), (0.36, 1.0), (0.84, 0.4), (0.53, 0.4)]), &brush),
+            Label::Plug => {
+                for (x, y, width, height) in [(0.28, 0.0, 0.12, 0.32), (0.6, 0.0, 0.12, 0.32), (0.44, 0.66, 0.12, 0.34)] {
+                    self.polygon(&place(&[(x, y), (x + width, y), (x + width, y + height), (x, y + height)]), &brush)?;
+                }
+                self.polygon(&place(&[(0.14, 0.28), (0.86, 0.28), (0.86, 0.5), (0.68, 0.7), (0.32, 0.7), (0.14, 0.5)]), &brush)
+            }
+        }
+    }
+
+    // MARK: Graph, newest value on the right
+
+    fn path(&self, points: &[(f32, f32)], closed: bool) -> Result<ID2D1PathGeometry> {
+        let points: Vec<_> = points.iter().map(|&(x, y)| Vector2 { x, y }).collect();
+        // SAFETY: Plain calls with valid arguments. The callers never pass an empty list.
+        unsafe {
+            let path = self.factory.CreatePathGeometry()?;
+            let sink = path.Open()?;
+            sink.BeginFigure(points[0], if closed { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+            sink.AddLines(&points[1..]);
+            sink.EndFigure(if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+            sink.Close()?;
+            Ok(path)
+        }
+    }
+
+    fn polygon(&self, points: &[(f32, f32)], brush: &ID2D1SolidColorBrush) -> Result<()> {
+        // SAFETY: Drawing call between BeginDraw and EndDraw.
+        unsafe { self.target.FillGeometry(&self.path(points, true)?, brush, None) };
+        Ok(())
+    }
+
+    fn graph(&self, readings: &Readings, look: &Look, dark: bool) -> Result<()> {
+        let (left, right, top, bottom) = (MARGIN, MARGIN + GRAPH_WIDTH, 5.0, HEIGHT - 5.0);
+        let (height, middle) = (bottom - top, (top + bottom) / 2.0);
+        let (primary, secondary) = look.colors.pair(dark);
+        // The sum takes the place of the download. It has no second curve.
+        let combined = look.layout == Layout::Combined;
+        let rates = &readings.history.rates;
+        let downloads: Vec<f64> = rates.iter().map(|rate| if combined { rate.total() } else { rate.download }).collect();
+        let uploads: Vec<f64> = if combined { Vec::new() } else { rates.iter().map(|rate| rate.upload).collect() };
+        let peak = downloads.iter().chain(&uploads).copied().fold(MINIMUM_SCALE, f64::max);
+
+        let points = |values: &[f64], from: f32, height: f32| -> Vec<(f32, f32)> {
+            let step = GRAPH_WIDTH / (RateHistory::CAPACITY - 1) as f32;
+            let start = right - (values.len().max(1) - 1) as f32 * step;
+            values.iter().enumerate().map(|(index, value)| (start + index as f32 * step, from - height * (value / peak) as f32)).collect()
+        };
+        // Upwards from `from`, or downwards with a negative height.
+        let fill = |values: &[f64], from: f32, height: f32, color: u32, alpha: f32| -> Result<()> {
+            let mut points = points(values, from, height);
+            let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) else { return Ok(()) };
+            points.extend([(last.0, from), (first.0, from)]);
+            self.polygon(&points, &self.brush(color, alpha)?)
+        };
+        let stroke = |values: &[f64], color: u32, alpha: f32| -> Result<()> {
+            let points = points(values, bottom, height);
+            if points.len() > 1 {
+                // SAFETY: Drawing call between BeginDraw and EndDraw.
+                unsafe { self.target.DrawGeometry(&self.path(&points, false)?, &self.brush(color, alpha)?, 1.2, None) };
+            }
+            Ok(())
+        };
+        let block = |left: f32, top: f32, right: f32, bottom: f32, color: u32, alpha: f32| -> Result<()> {
+            // SAFETY: Drawing call between BeginDraw and EndDraw.
+            unsafe { self.target.FillRectangle(&rect(left, top, right, bottom), &self.brush(color, alpha)?) };
+            Ok(())
+        };
+
+        let baseline = if look.graph == Graph::Mirrored { middle } else { bottom };
+        block(left, baseline - 0.25, right, baseline + 0.25, primary, 0.4)?;
+        match look.graph {
+            Graph::Off => Ok(()),
+            Graph::Area => {
+                fill(&downloads, bottom, height, primary, 0.5)?;
+                stroke(&uploads, secondary, 1.0)
+            }
+            Graph::Line => {
+                stroke(&uploads, secondary, 0.55)?;
+                stroke(&downloads, primary, 1.0)
+            }
+            Graph::Bars => {
+                // One bar per refresh for as many as fit, upload stacked on download.
+                let count = (GRAPH_WIDTH / BAR_PITCH) as usize;
+                let skip = rates.len().saturating_sub(count);
+                let bars: Vec<_> =
+                    (skip..rates.len()).map(|index| (downloads[index], uploads.get(index).copied().unwrap_or(0.0))).collect();
+                // Stacked bars can be higher than the peak of either direction.
+                let peak = bars.iter().map(|bar| bar.0 + bar.1).fold(peak, f64::max);
+                for (index, (download, upload)) in bars.iter().enumerate() {
+                    let x = right - (bars.len() - index) as f32 * BAR_PITCH;
+                    let split = bottom - height * (download / peak) as f32;
+                    block(x, split, x + BAR_PITCH - 1.0, bottom, primary, 1.0)?;
+                    block(x, split - height * (upload / peak) as f32, x + BAR_PITCH - 1.0, split, secondary, 0.6)?;
+                }
+                Ok(())
+            }
+            Graph::Mirrored => {
+                // Upload grows upwards from the middle, download downwards. The sum grows both ways.
+                if combined {
+                    fill(&downloads, middle, height / 2.0, primary, 1.0)?;
+                } else {
+                    fill(&uploads, middle, height / 2.0, secondary, 0.6)?;
+                }
+                fill(&downloads, middle, -height / 2.0, primary, 1.0)
+            }
+        }
+    }
+}
+
+fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
+    D2D_RECT_F { left, top, right, bottom }
+}
+
+fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) -> Vec<Column> {
+    let (primary, secondary) = look.colors.pair(dark);
+    let mut columns = Vec::new();
+
+    if look.shows(Section::Network) {
+        let line = |label, color, value: fn(&Rate) -> f64| Line {
+            label: Label::Text(label),
+            text: formatter.rate(value(&readings.history.last()), readings.history.recent_peak(value)),
+            color,
+        };
+        let lines = match look.layout {
+            Layout::Separate => vec![line("↑", secondary, |rate| rate.upload), line("↓", primary, |rate| rate.download)],
+            Layout::Combined => vec![line("↕", primary, Rate::total)],
+        };
+        columns.push(column(lines, &["99,9 Mbit/s", "99,9 Gbit/s", "999 kbit/s"]));
+    }
+
+    let mut load = Vec::new();
+    let share = |share: Option<f64>| share.map_or("– %".into(), percent);
+    if look.shows(Section::Cpu) {
+        load.push(Line { label: Label::Text("CPU"), text: share(readings.cpu), color: secondary });
+    }
+    if look.shows(Section::Memory) {
+        let used = readings.memory.map(|memory| memory.used as f64 / memory.total as f64);
+        load.push(Line { label: Label::Text("RAM"), text: share(used), color: primary });
+    }
+    if !load.is_empty() {
+        columns.push(column(load, &["100 %"]));
+    }
+
+    if let Some(power) = readings.power
+        && look.shows(Section::Power)
+    {
+        let (label, watts, color) = match power {
+            Power::OnBattery(watts) => (Label::Bolt, watts, secondary),
+            Power::PluggedIn(watts) => (Label::Plug, watts, primary),
+        };
+        let text = watts.map_or("– W".into(), |watts| formatter.watts(watts));
+        columns.push(column(vec![Line { label, text, color }], &["99,9 W"]));
+    }
+    columns
+}
+
+fn column(lines: Vec<Line>, samples: &'static [&'static str]) -> Column {
+    let size = if lines.len() == 1 { LARGE } else { SMALL };
+    Column { lines, samples, size }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::look::Choice;
+
+    fn readings(power: Option<Power>) -> Readings {
+        let mut history = RateHistory::new(1.0);
+        for index in 0..RateHistory::CAPACITY {
+            let x = index as f64;
+            history.push(Rate {
+                download: 2_500_000.0 * (1.0 + (x / 6.0).sin()) * (0.8 + 0.2 * (x * 1.7).sin()),
+                upload: 700_000.0 * (1.1 + (x / 9.0).cos()),
+            });
+        }
+        Readings { history, cpu: Some(0.12), memory: Some(Memory { used: 10 << 30, total: 16 << 30 }), power }
+    }
+
+    /// Draws every look on a dark and a light taskbar. With NETMET_LOOKS_FILE set, saves them as a BMP.
+    #[test]
+    fn every_look_can_be_drawn() {
+        let artist = Artist::new().unwrap();
+        let formatter = Formatter { decimal: ",".into() };
+        let everything: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();
+        let standard =
+            Look { layout: Layout::Separate, graph: Graph::Area, colors: Colors::Automatic, font: Font::System, sections: everything };
+        let mut looks = Vec::new();
+        for layout in Layout::ALL {
+            looks.extend(Graph::ALL.iter().map(|graph| (Look { layout: layout.0, graph: graph.0, ..standard.clone() }, None)));
+        }
+        looks.extend(Colors::ALL.iter().map(|colors| (Look { colors: colors.0, ..standard.clone() }, Some(Power::OnBattery(Some(8.4))))));
+        looks.extend(Font::ALL.iter().map(|font| (Look { font: font.0, ..standard.clone() }, Some(Power::PluggedIn(Some(36.2))))));
+        looks.push((Look { sections: vec![Section::Cpu], ..standard.clone() }, None));
+
+        let (scale, width, row) = (2.0, 1400, 96);
+        let mut canvas = vec![0u32; width * row * looks.len()];
+        for (index, (look, power)) in looks.iter().enumerate() {
+            for (dark, background, left) in [(true, 0x20, 0), (false, 0xEE, width / 2)] {
+                let mut image = artist.display(&readings(*power), look, &formatter, scale, dark, false).unwrap();
+                let (w, h) = (image.width as usize, image.height as usize);
+                assert!(w < width / 2 && h <= row, "{w}x{h}");
+                let pixels = image.pixels();
+                assert!(pixels.iter().any(|pixel| pixel >> 24 == 255), "nothing drawn");
+                for y in 0..row {
+                    for x in 0..width / 2 {
+                        let top = (row - h) / 2;
+                        let pixel = if y >= top && y < top + h && x < w { pixels[(y - top) * w + x] } else { 0 };
+                        let blend = |shift: u32| (pixel >> shift & 0xFF) + background * (255 - (pixel >> 24)) / 255;
+                        canvas[(index * row + y) * width + left + x] = blend(16) << 16 | blend(8) << 8 | blend(0);
+                    }
+                }
+            }
+        }
+        if let Ok(file) = std::env::var("NETMET_LOOKS_FILE") {
+            let size = canvas.len() as u32 * 4;
+            let mut data = b"BM".to_vec();
+            for value in [size + 54, 0, 54, 40, width as u32, (-((row * looks.len()) as i32)) as u32, 0x0020_0001, 0, size, 0, 0, 0, 0] {
+                data.extend(value.to_le_bytes());
+            }
+            canvas.iter().for_each(|pixel| data.extend(pixel.to_le_bytes()));
+            std::fs::write(file, data).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_width_does_not_depend_on_the_values() {
+        let artist = Artist::new().unwrap();
+        let formatter = Formatter { decimal: ",".into() };
+        let look = Look {
+            layout: Layout::Separate,
+            graph: Graph::Off,
+            colors: Colors::Automatic,
+            font: Font::System,
+            sections: vec![Section::Network, Section::Cpu],
+        };
+        let mut idle = readings(None);
+        idle.history = RateHistory::new(1.0);
+        idle.cpu = None;
+        let width = |readings: &Readings| artist.display(readings, &look, &formatter, 1.0, true, false).unwrap().width;
+        assert_eq!(width(&idle), width(&readings(None)));
+    }
+}

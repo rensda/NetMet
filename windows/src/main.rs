@@ -1,0 +1,552 @@
+//! NetMet for Windows 11: shows network throughput, CPU, RAM and power live in the taskbar.
+#![windows_subsystem = "windows"]
+
+mod draw;
+mod look;
+mod measure;
+mod sources;
+mod space;
+mod startup;
+mod taskbar;
+mod update;
+
+use draw::{Artist, Readings};
+use look::{Choice, Colors, Font, Graph, Hidden, Layout, Look, Refresh, Section};
+use measure::{CpuMeter, Formatter, Power, RateHistory, RateMeter, percent};
+use std::cell::RefCell;
+use std::time::Instant;
+use taskbar::Taskbar;
+use windows::Win32::Foundation::*;
+use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SDECIMAL};
+use windows::Win32::Graphics::Gdi::{DeleteObject, HBITMAP};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{HSTRING, PCSTR, PCWSTR, Result, w};
+use windows_registry::CURRENT_USER;
+
+pub const VERSION: &str = match option_env!("NETMET_VERSION") {
+    Some(version) => version,
+    None => "0.0.0",
+};
+const MAIN_CLASS: PCWSTR = w!("NetMetMain");
+/// Sent by a second NetMet, which then quits: open the menu.
+const OPEN_MENU: u32 = WM_APP + 1;
+/// Sent when a button in the taskbar has moved.
+const BUTTONS_MOVED: u32 = WM_APP + 2;
+const TIMER: usize = 1;
+const FIRST_TIMER: usize = 2;
+const HIDDEN_ADAPTERS: &str = "hiddenAdapters";
+
+struct App {
+    window: HWND,
+    artist: Artist,
+    formatter: Formatter,
+    taskbar: Option<Taskbar>,
+    hook: HWINEVENTHOOK,
+    look: Look,
+    refresh: Refresh,
+    hidden_adapters: Hidden,
+    dark: bool,
+    can_update: bool,
+    start: Instant,
+    last_refresh: f64,
+    rate_meter: RateMeter,
+    cpu_meter: CpuMeter,
+    readings: Readings,
+    menu_is_open: bool,
+}
+
+/// What a menu item does.
+#[derive(Clone)]
+enum Action {
+    Adapter(String),
+    Section(Section),
+    Layout(Layout),
+    Graph(Graph),
+    Colors(Colors),
+    Font(Font),
+    Refresh(Refresh),
+    Startup,
+    Update,
+    Quit,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// Runs `action` unless the app is busy: window functions can be called while another one is still running.
+fn with_app<T>(action: impl FnOnce(&mut App) -> T) -> Option<T> {
+    APP.with(|app| app.try_borrow_mut().ok().and_then(|mut app| app.as_mut().map(action)))
+}
+
+fn main() -> Result<()> {
+    // SAFETY: Plain calls with valid arguments, all on the main thread.
+    unsafe {
+        // Windows releases the mutex when NetMet quits.
+        let _mutex = CreateMutexW(None, false, w!("NetMet-3a5b7c1e"))?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            if let Ok(window) = FindWindowW(MAIN_CLASS, None) {
+                let mut process = 0;
+                GetWindowThreadProcessId(window, Some(&mut process));
+                let _ = AllowSetForegroundWindow(process);
+                let _ = PostMessageW(Some(window), OPEN_MENU, WPARAM(0), LPARAM(0));
+            }
+            return Ok(());
+        }
+        allow_dark_menus();
+
+        let instance = GetModuleHandleW(None)?.into();
+        for (class, procedure) in [(MAIN_CLASS, main_procedure as WindowProcedure), (taskbar::CLASS, taskbar_procedure)] {
+            RegisterClassW(&WNDCLASSW {
+                hInstance: instance,
+                lpszClassName: class,
+                lpfnWndProc: Some(procedure),
+                hCursor: LoadCursorW(None, IDC_ARROW)?,
+                ..Default::default()
+            });
+        }
+        // Never shown. It gets the messages that Windows only sends to windows outside of others.
+        let window = CreateWindowExW(WS_EX_TOOLWINDOW, MAIN_CLASS, w!("NetMet"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)?;
+        startup::register_if_wanted();
+
+        let refresh = Refresh::load();
+        let mut app = App {
+            window,
+            artist: Artist::new()?,
+            formatter: Formatter { decimal: decimal_separator() },
+            taskbar: None,
+            hook: HWINEVENTHOOK::default(),
+            look: Look::load(),
+            refresh,
+            hidden_adapters: Hidden::load(HIDDEN_ADAPTERS),
+            dark: taskbar_is_dark(),
+            can_update: update::start(window),
+            start: Instant::now(),
+            last_refresh: 0.0,
+            rate_meter: RateMeter::default(),
+            cpu_meter: CpuMeter::default(),
+            readings: Readings { history: RateHistory::new(refresh.seconds()), cpu: None, memory: None, power: None },
+            menu_is_open: false,
+        };
+        app.measure();
+        app.start_timer();
+        APP.set(Some(app));
+        space::watch(window, BUTTONS_MOVED);
+
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        APP.set(None);
+        update::stop();
+    }
+    Ok(())
+}
+
+type WindowProcedure = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+
+unsafe extern "system" fn main_procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match message {
+        WM_TIMER => {
+            with_app(|app| {
+                if wparam.0 == FIRST_TIMER {
+                    // SAFETY: The timer belongs to this window.
+                    let _ = unsafe { KillTimer(Some(window), FIRST_TIMER) };
+                }
+                app.measure();
+            });
+        }
+        OPEN_MENU => open_menu(),
+        BUTTONS_MOVED => {
+            with_app(App::draw);
+        }
+        // A plugged in cable shows at once, even at a slow refresh rate.
+        WM_POWERBROADCAST if wparam.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
+            with_app(|app| {
+                app.readings.power = sources::power();
+                app.draw();
+            });
+            return LRESULT(1);
+        }
+        WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED => {
+            with_app(|app| {
+                app.dark = taskbar_is_dark();
+                app.formatter.decimal = decimal_separator();
+                app.draw();
+            });
+        }
+        WM_CLOSE => {
+            // SAFETY: Both belong to this thread. An open menu would otherwise keep NetMet running.
+            unsafe {
+                let _ = EndMenu();
+                let _ = DestroyWindow(window);
+            }
+            return LRESULT(0);
+        }
+        // Windows shuts down, or an installer needs NetMet closed.
+        WM_ENDSESSION if wparam.0 != 0 => {
+            // SAFETY: The window belongs to this thread.
+            let _ = unsafe { DestroyWindow(window) };
+            return LRESULT(0);
+        }
+        // SAFETY: Ends the message loop of this thread.
+        WM_DESTROY => unsafe { PostQuitMessage(0) },
+        _ => {}
+    }
+    // SAFETY: Passes on what Windows sent.
+    unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+unsafe extern "system" fn taskbar_procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match message {
+        WM_LBUTTONUP | WM_RBUTTONUP => {
+            open_menu();
+            return LRESULT(0);
+        }
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        _ => {}
+    }
+    // SAFETY: Passes on what Windows sent.
+    unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+/// Called when a window of the taskbar moves, for example because an icon appears next to the clock.
+unsafe extern "system" fn taskbar_moved(_: HWINEVENTHOOK, _: u32, window: HWND, object: i32, _: i32, _: u32, _: u32) {
+    if object == OBJID_WINDOW.0 {
+        with_app(|app| {
+            if let Some(taskbar) = &app.taskbar
+                && window != taskbar.window
+            {
+                app.draw();
+            }
+        });
+    }
+}
+
+impl App {
+    fn start_timer(&mut self) {
+        let seconds = self.refresh.seconds();
+        // Readings taken at another rate would distort the graph.
+        self.readings.history = RateHistory::new(seconds);
+        // SAFETY: The window belongs to this thread.
+        unsafe {
+            SetTimer(Some(self.window), TIMER, (seconds * 1000.0) as u32, None);
+            // The first reading comes early so that slow rates do not start with an empty display.
+            if seconds > 1.0 {
+                SetTimer(Some(self.window), FIRST_TIMER, 1000, None);
+            }
+        }
+    }
+
+    fn measure(&mut self) {
+        let time = self.start.elapsed().as_secs_f64();
+        let counters = sources::adapters().into_iter().map(|adapter| (adapter.id, adapter.counters)).collect();
+        let rate = self.rate_meter.update(counters, time, |id| !self.hidden_adapters.contains(id));
+        // After sleep the old values no longer lead up to the new ones.
+        let interval = self.refresh.seconds();
+        if time - self.last_refresh > (3.0 * interval).max(5.0) {
+            self.readings.history = RateHistory::new(interval);
+        }
+        self.last_refresh = time;
+        self.readings.history.push(rate);
+        self.readings.cpu = sources::cpu_ticks().and_then(|ticks| self.cpu_meter.update(ticks));
+        self.readings.memory = sources::memory();
+        self.readings.power = sources::power();
+        self.draw();
+    }
+
+    fn draw(&mut self) {
+        if !self.taskbar.as_ref().is_some_and(Taskbar::is_alive) {
+            self.join_taskbar();
+        }
+        let Some(taskbar) = &self.taskbar else { return };
+        let Some(scale) = taskbar.scale() else { return taskbar.hide() };
+        let display = |solid| self.artist.display(&self.readings, &self.look, &self.formatter, scale, self.dark, solid);
+        // If Windows is short of memory, the old image stays until the next refresh.
+        let Ok(mut image) = display(false) else { return };
+        let Some((x, covers_buttons)) = taskbar.find_place(image.width) else { return };
+        if covers_buttons && let Ok(solid) = display(true) {
+            image = solid;
+        }
+        let _ = taskbar.show(&mut image, x);
+    }
+
+    /// At start, and again after the Explorer has been restarted.
+    fn join_taskbar(&mut self) {
+        self.taskbar = Taskbar::new().ok();
+        // SAFETY: The callback matches the expected type and only runs in this thread's message loop.
+        unsafe {
+            if !self.hook.is_invalid() {
+                let _ = UnhookWinEvent(self.hook);
+                self.hook = HWINEVENTHOOK::default();
+            }
+            if let Some(taskbar) = &self.taskbar {
+                let mut process = 0;
+                let thread = GetWindowThreadProcessId(taskbar.bar, Some(&mut process));
+                self.hook = SetWinEventHook(
+                    EVENT_OBJECT_LOCATIONCHANGE,
+                    EVENT_OBJECT_LOCATIONCHANGE,
+                    None,
+                    Some(taskbar_moved),
+                    process,
+                    thread,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                );
+            }
+        }
+    }
+
+    /// The sections this device can show.
+    fn present_sections(&self) -> Vec<Section> {
+        let sections = Section::ALL.iter().map(|section| section.0);
+        sections.filter(|section| *section != Section::Power || self.readings.power.is_some()).collect()
+    }
+
+    /// Values that are too long for the taskbar.
+    fn details(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let Some(cpu) = self.readings.cpu {
+            lines.push(format!("CPU: {}", percent(cpu)));
+        }
+        if let Some(memory) = self.readings.memory {
+            lines.push(format!("RAM: {} von {}", self.formatter.gigabytes(memory.used), self.formatter.gigabytes(memory.total)));
+        }
+        lines.push(match self.readings.power {
+            None => "Strom: ohne Akku nicht messbar".into(),
+            Some(Power::OnBattery(None) | Power::PluggedIn(None)) => "Strom: gerade kein Messwert".into(),
+            Some(Power::OnBattery(Some(watts))) => format!("Verbrauch: {}", self.formatter.watts(watts)),
+            Some(Power::PluggedIn(Some(watts))) if watts > 0.05 => format!("Akku lädt mit {}", self.formatter.watts(watts)),
+            Some(Power::PluggedIn(Some(watts))) if watts < -0.05 => format!("Akku gibt {} ab", self.formatter.watts(-watts)),
+            Some(Power::PluggedIn(Some(_))) => "Akku lädt nicht".into(),
+        });
+        lines
+    }
+
+    fn menu(&self) -> Result<Menu> {
+        let mut menu = Menu::new()?;
+        let root = menu.root;
+        for line in self.details() {
+            menu.text(root, &line)?;
+        }
+        menu.separator(root)?;
+
+        menu.text(root, "Netzwerkadapter")?;
+        let mut adapters = sources::adapters();
+        adapters.sort_by_key(|adapter| adapter.name.to_lowercase());
+        for adapter in adapters {
+            let title = format!("{} ({})", adapter.name, adapter.description);
+            let shown = !self.hidden_adapters.contains(&adapter.id);
+            menu.item(root, &title, shown, Action::Adapter(adapter.id))?;
+        }
+        menu.separator(root)?;
+
+        let sections = menu.submenu(root, "In der Taskleiste")?;
+        let present = self.present_sections();
+        for (section, _, title) in Section::ALL.iter().filter(|section| present.contains(&section.0)) {
+            menu.item(sections, title, self.look.shows(*section), Action::Section(*section))?;
+        }
+        menu.choices(root, "Upload und Download", self.look.layout, Action::Layout)?;
+        menu.choices(root, "Graph", self.look.graph, Action::Graph)?;
+        let colors = menu.choices(root, "Farbe", self.look.colors, Action::Colors)?;
+        // SAFETY: Plain call with a valid window.
+        let dot_size = unsafe { GetDpiForWindow(self.taskbar.as_ref().map_or(self.window, |taskbar| taskbar.bar)) }.max(96) as i32 / 6;
+        for (position, (choice, _, _)) in Colors::ALL.iter().enumerate().filter(|(_, choice)| choice.0 != Colors::Automatic) {
+            menu.image(colors, position, self.artist.dot(*choice, dot_size, apps_are_dark())?.into_bitmap())?;
+        }
+        menu.choices(root, "Schrift", self.look.font, Action::Font)?;
+        menu.choices(root, "Aktualisierung", self.refresh, Action::Refresh)?;
+        menu.separator(root)?;
+
+        menu.item(root, "Bei Anmeldung starten", startup::status() == startup::Status::On, Action::Startup)?;
+        if self.can_update {
+            menu.item(root, "Nach Updates suchen …", false, Action::Update)?;
+        }
+        menu.separator(root)?;
+        menu.item(root, "NetMet beenden", false, Action::Quit)?;
+        Ok(menu)
+    }
+
+    fn perform(&mut self, action: Action) {
+        fn choose<C: Choice>(setting: &mut C, choice: C) {
+            *setting = choice;
+            choice.save();
+        }
+        match action {
+            Action::Adapter(id) => {
+                self.hidden_adapters.toggle(&id, HIDDEN_ADAPTERS);
+                // The old values include or lack this adapter's traffic.
+                self.start_timer();
+            }
+            Action::Section(section) => self.look.toggle(section, &self.present_sections()),
+            Action::Layout(choice) => choose(&mut self.look.layout, choice),
+            Action::Graph(choice) => choose(&mut self.look.graph, choice),
+            Action::Colors(choice) => choose(&mut self.look.colors, choice),
+            Action::Font(choice) => choose(&mut self.look.font, choice),
+            Action::Refresh(choice) => {
+                choose(&mut self.refresh, choice);
+                self.start_timer();
+            }
+            Action::Startup => match startup::status() {
+                startup::Status::Blocked => {
+                    // SAFETY: Opens the page of the Windows settings where autostart was switched off.
+                    unsafe { ShellExecuteW(None, w!("open"), w!("ms-settings:startupapps"), None, None, SW_SHOWNORMAL) };
+                }
+                status => {
+                    let _ = startup::choose(status == startup::Status::Off);
+                }
+            },
+            Action::Update => update::check(),
+            Action::Quit => {
+                // SAFETY: The window belongs to this thread.
+                let _ = unsafe { PostMessageW(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            }
+        }
+        self.draw();
+    }
+}
+
+fn open_menu() {
+    let menu = with_app(|app| {
+        if std::mem::replace(&mut app.menu_is_open, true) {
+            return None;
+        }
+        let menu = app.menu().ok();
+        app.menu_is_open = menu.is_some();
+        menu.map(|menu| (app.window, menu))
+    });
+    let Some(Some((window, menu))) = menu else { return };
+    // The app is not borrowed here, so the display stays live while the menu is open.
+    let action = menu.choose(window);
+    with_app(|app| {
+        app.menu_is_open = false;
+        if let Some(action) = action {
+            app.perform(action);
+        }
+    });
+}
+
+/// A menu that knows what its items do.
+struct Menu {
+    root: HMENU,
+    actions: Vec<Action>,
+    images: Vec<HBITMAP>,
+}
+
+// SAFETY of the calls below: all of them use menus that live as long as `Menu`.
+impl Menu {
+    fn new() -> Result<Self> {
+        Ok(Self { root: unsafe { CreatePopupMenu() }?, actions: Vec::new(), images: Vec::new() })
+    }
+
+    fn append(&self, menu: HMENU, flags: MENU_ITEM_FLAGS, id: usize, title: &str) -> Result<()> {
+        // A single & would underline the next letter.
+        unsafe { AppendMenuW(menu, flags, id, &HSTRING::from(title.replace('&', "&&"))) }
+    }
+
+    fn text(&self, menu: HMENU, title: &str) -> Result<()> {
+        self.append(menu, MF_STRING | MF_GRAYED, 0, title)
+    }
+
+    fn separator(&self, menu: HMENU) -> Result<()> {
+        self.append(menu, MF_SEPARATOR, 0, "")
+    }
+
+    fn item(&mut self, menu: HMENU, title: &str, checked: bool, action: Action) -> Result<()> {
+        self.actions.push(action);
+        self.append(menu, MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED }, self.actions.len(), title)
+    }
+
+    fn submenu(&self, menu: HMENU, title: &str) -> Result<HMENU> {
+        let submenu = unsafe { CreatePopupMenu() }?;
+        self.append(menu, MF_POPUP, submenu.0 as usize, title)?;
+        Ok(submenu)
+    }
+
+    fn choices<C: Choice>(&mut self, menu: HMENU, title: &str, current: C, action: fn(C) -> Action) -> Result<HMENU> {
+        let submenu = self.submenu(menu, title)?;
+        for (choice, _, title) in C::ALL {
+            self.item(submenu, title, *choice == current, action(*choice))?;
+        }
+        Ok(submenu)
+    }
+
+    fn image(&mut self, menu: HMENU, position: usize, image: HBITMAP) -> Result<()> {
+        self.images.push(image);
+        let info = MENUITEMINFOW { cbSize: size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_BITMAP, hbmpItem: image, ..Default::default() };
+        unsafe { SetMenuItemInfoW(menu, position as u32, true, &info) }
+    }
+
+    /// Shows the menu at the mouse and waits for the user.
+    fn choose(self, window: HWND) -> Option<Action> {
+        let id = unsafe {
+            let mut mouse = POINT::default();
+            let _ = GetCursorPos(&mut mouse);
+            // Without this, the menu would stay open after a click elsewhere.
+            let _ = SetForegroundWindow(window);
+            TrackPopupMenu(
+                self.root,
+                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+                mouse.x,
+                mouse.y,
+                None,
+                window,
+                None,
+            )
+            .0
+        };
+        self.actions.get((id as usize).checked_sub(1)?).cloned()
+    }
+}
+
+impl Drop for Menu {
+    fn drop(&mut self) {
+        unsafe {
+            // Includes the submenus, but not the images.
+            let _ = DestroyMenu(self.root);
+            for image in &self.images {
+                let _ = DeleteObject((*image).into());
+            }
+        }
+    }
+}
+
+fn decimal_separator() -> String {
+    let mut buffer = [0; 4];
+    // SAFETY: The buffer is as long as Windows allows for this value.
+    let length = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SDECIMAL, Some(&mut buffer)) };
+    // The length includes the final zero.
+    if length > 1 { String::from_utf16_lossy(&buffer[..length as usize - 1]) } else { ".".into() }
+}
+
+fn personalization(name: &str) -> Option<u32> {
+    CURRENT_USER.open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").and_then(|key| key.get_u32(name)).ok()
+}
+
+fn taskbar_is_dark() -> bool {
+    personalization("SystemUsesLightTheme") != Some(1)
+}
+
+fn apps_are_dark() -> bool {
+    personalization("AppsUseLightTheme") == Some(0)
+}
+
+/// Lets menus follow the dark mode of Windows. There is no documented function for it. This one has been
+/// in Windows since 2019 and many programs use it; if it ever goes away, menus are just always light.
+fn allow_dark_menus() {
+    const SET_PREFERRED_APP_MODE: usize = 135;
+    const ALLOW_DARK: i32 = 1;
+    // SAFETY: The function takes and returns a number. Functions without a name are looked up by their number.
+    unsafe {
+        let Ok(library) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else { return };
+        if let Some(function) = GetProcAddress(library, PCSTR(SET_PREFERRED_APP_MODE as *const u8)) {
+            let function: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(function);
+            function(ALLOW_DARK);
+        }
+    }
+}

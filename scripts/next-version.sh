@@ -11,7 +11,8 @@ if [ -z "$latest" ]; then
 fi
 # Everything that ends up in the app or its packages.
 if git diff --quiet "v$latest" HEAD -- \
-    Sources Icon Info.plist LICENSE Package.swift build.sh scripts/package.sh; then
+    Sources Icon Info.plist LICENSE Package.swift build.sh scripts/package.sh \
+    windows ':!windows/test.ps1'; then
     echo "No change to the app since $latest." >&2
 else
     status=$?
