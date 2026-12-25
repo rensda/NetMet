@@ -75,6 +75,10 @@ struct Column {
     size: f32,
 }
 
+/// Not every font has digits of equal width. Up to 199 °C or 299 °F, no temperature is wider than all of these.
+const CELSIUS_SAMPLES: &[&str] = &["100 °C", "111 °C", "122 °C", "133 °C", "144 °C", "155 °C", "166 °C", "177 °C", "188 °C", "199 °C"];
+const FAHRENHEIT_SAMPLES: &[&str] = &["200 °F", "211 °F", "222 °F", "233 °F", "244 °F", "255 °F", "266 °F", "277 °F", "288 °F", "299 °F"];
+
 /// An image with transparency, ready for a layered window or a menu.
 pub struct Image {
     pub dc: HDC,
@@ -461,7 +465,7 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
         Some(celsius) => formatter.temperature(celsius, look.temperature),
         None => format!("– {}", if look.temperature == TemperatureUnit::Celsius { "°C" } else { "°F" }),
     };
-    let samples: &[&str] = if look.temperature == TemperatureUnit::Celsius { &["100 °C"] } else { &["212 °F"] };
+    let samples: &[&str] = if look.temperature == TemperatureUnit::Celsius { CELSIUS_SAMPLES } else { FAHRENHEIT_SAMPLES };
     let sensors = readings.sensors.as_ref();
     let temperatures = [
         line(Section::CpuTemperature, "CPU", degrees(sensors.and_then(|sensors| sensors.cpu)), secondary),
@@ -580,7 +584,7 @@ mod tests {
         }
         looks.push((look(vec![Section::Disk, Section::Gpu]), None));
 
-        let (scale, width, row) = (2.0, 2400, 96);
+        let (scale, width, row) = (2.0, 2800, 96);
         let mut canvas = vec![0u32; width * row * looks.len()];
         for (index, (look, power)) in looks.iter().enumerate() {
             for (dark, background, left) in [(true, 0x20, 0), (false, 0xEE, width / 2)] {
@@ -614,12 +618,19 @@ mod tests {
     fn the_width_does_not_depend_on_the_values() {
         let artist = Artist::new().unwrap();
         let formatter = Formatter { decimal: ",".into() };
-        let look = Look { graph: Graph::Off, ..look(Section::ALL.iter().map(|section| section.0).collect()) };
         let mut idle = readings(None);
         (idle.history, idle.disk) = (RateHistory::new(1.0), RateHistory::new(1.0));
         (idle.cpu, idle.memory, idle.sensors) = (None, None, Some(Sensors::default()));
         idle.gpus = vec![Gpu { name: String::new(), load: None, memory: None, temperature: None }];
-        let width = |readings: &Readings| artist.display(readings, &look, &formatter, 1.0, true, false).unwrap().width;
-        assert_eq!(width(&idle), width(&readings(None)));
+        for (font, _, title) in Font::ALL {
+            for (temperature, _, _) in TemperatureUnit::ALL {
+                let all: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();
+                for sections in all.iter().map(|section| vec![*section]).chain([all.clone()]) {
+                    let look = Look { graph: Graph::Off, font: *font, temperature: *temperature, ..look(sections) };
+                    let width = |readings: &Readings| artist.display(readings, &look, &formatter, 1.0, true, false).unwrap().width;
+                    assert_eq!(width(&idle), width(&readings(None)), "{title}, {temperature:?}, {:?}", look.sections);
+                }
+            }
+        }
     }
 }

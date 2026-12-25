@@ -89,10 +89,10 @@ struct StatusImage {
         }
 
         let pairs = [
-            pair((.cpu, "CPU", percent(readings.cpu)), (.memory, "RAM", percent(readings.memory?.share)), sample: "100 %"),
-            pair((.gpu, "GPU", percent(readings.gpu?.load)), (.videoMemory, "VRAM", percent(readings.gpu?.memory?.share)), sample: "100 %"),
+            pair((.cpu, "CPU", percent(readings.cpu)), (.memory, "RAM", percent(readings.memory?.share)), samples: ["100 %"]),
+            pair((.gpu, "GPU", percent(readings.gpu?.load)), (.videoMemory, "VRAM", percent(readings.gpu?.memory?.share)), samples: ["100 %"]),
             pair((.cpuTemperature, "CPU", degrees(readings.temperatures.cpu)), (.gpuTemperature, "GPU", degrees(readings.temperatures.gpu)),
-                 sample: temperatureUnit == .celsius ? "100 °C" : "212 °F"),
+                 samples: temperatureSamples),
         ]
         columns += pairs.compactMap { $0 }
 
@@ -110,12 +110,18 @@ struct StatusImage {
     private typealias Value = (section: Section, label: String, text: String)
 
     /// Two values that belong together, or just one of them in a larger size. Nil if both are switched off.
-    private func pair(_ upper: Value, _ lower: Value, sample: String) -> Column? {
+    private func pair(_ upper: Value, _ lower: Value, samples: [String]) -> Column? {
         var lines: [Line] = []
         for (value, color) in [(upper, colors.secondary), (lower, colors.primary)] where sections.contains(value.section) {
             lines.append(Line(label: .text(value.label), text: value.text, name: value.section.title, color: color))
         }
-        return lines.isEmpty ? nil : Column(lines: lines, samples: [sample], fontSize: lines.count == 1 ? 12 : 9)
+        return lines.isEmpty ? nil : Column(lines: lines, samples: samples, fontSize: lines.count == 1 ? 12 : 9)
+    }
+
+    /// Not every font has digits of equal width. Up to 199 °C or 299 °F, no text is wider than all of these.
+    private var temperatureSamples: [String] {
+        let first = temperatureUnit == .celsius ? "1" : "2"
+        return (0...9).map { "\(first)\($0)\($0) \(temperatureUnit.symbol)" }
     }
 
     private var networkLines: [Line] {
