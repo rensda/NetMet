@@ -110,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private func updateImage() {
         let image = StatusImage(
             readings: readings, sections: Section.visible(), badge: pendingUpdate != nil,
-            design: .current, layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current, temperatureUnit: .current,
+            design: .current, icons: .current, layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current, temperatureUnit: .current,
             videoMemoryUnit: .current
         )
         statusItem.button?.image = image.make()
@@ -138,9 +138,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
 
         menu.addItem(sectionsItem())
         menu.addItem(submenu("Design", action: #selector(chooseDesign)) { (_: Design, _) in })
+        if Design.current != .text {
+            menu.addItem(submenu("Icons", action: #selector(chooseIcons)) { (_: IconSet, _) in })
+        }
         menu.addItem(submenu("Upload und Download", action: #selector(chooseLayout)) { (_: Layout, _) in })
-        // The tiles have their own curves.
-        if Design.current == .text {
+        // This design has a curve behind every device instead.
+        if Design.current != .tiles {
             menu.addItem(submenu("Graph", action: #selector(chooseGraph)) { (_: GraphStyle, _) in })
         }
         menu.addItem(submenu("Farbe", action: #selector(chooseColors)) { (choice: ColorScheme, item) in
@@ -260,6 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     }
 
     @objc private func chooseDesign(_ sender: NSMenuItem) { choose(Design.self, from: sender) }
+    @objc private func chooseIcons(_ sender: NSMenuItem) { choose(IconSet.self, from: sender) }
     @objc private func chooseLayout(_ sender: NSMenuItem) { choose(Layout.self, from: sender) }
     @objc private func chooseGraph(_ sender: NSMenuItem) { choose(GraphStyle.self, from: sender) }
     @objc private func chooseColors(_ sender: NSMenuItem) { choose(ColorScheme.self, from: sender) }

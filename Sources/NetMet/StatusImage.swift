@@ -1,13 +1,14 @@
 import AppKit
 import NetMetCore
 
-/// The menu bar image. In the text design: an optional graph, then up to six columns of one or two lines.
+/// The menu bar image. `DesignImage` draws most designs. The text design is an optional graph, then up to six columns of one or two lines.
 struct StatusImage {
     var readings: Readings
     var sections = Set(Section.allCases)
     /// Shows a dot at the right edge.
     var badge = false
     var design = Design.standard
+    var icons = IconSet.standard
     var layout = Layout.standard
     var graph = GraphStyle.standard
     var colors = ColorScheme.standard
@@ -21,25 +22,19 @@ struct StatusImage {
     private static let graphWidth: CGFloat = 36
     private static let gap: CGFloat = 5
     private static let columnGap: CGFloat = 9
-    private static let barPitch: CGFloat = 2
-    /// Below this peak (100 kbit/s) the graph stops scaling up, so idle traffic stays flat.
-    private static let minimumScale = 12_500.0
 
     private var showsGraph: Bool { graph != .off && sections.contains(.network) }
 
     /// The font for text that uses the height of one line or, if it `isLarge`, of both.
-    func fittingFont(isLarge: Bool) -> NSFont {
+    func fittingFont(isLarge: Bool, height: CGFloat = StatusImage.height) -> NSFont {
         let wanted = font.font(size: isLarge ? size.oneLine : size.twoLines, weight: weight)
         // At the largest size, a few fonts are too tall for two lines. They get as large as fits.
-        let share = (Self.height / (isLarge ? 1 : 2) - 2 * StatusImage.Line.margin) / wanted.ink.height
+        let share = (height / (isLarge ? 1 : 2) - 2 * StatusImage.Line.margin) / wanted.ink.height
         return share < 1 ? font.font(size: wanted.pointSize * share, weight: weight) : wanted
     }
 
     func make() -> NSImage {
-        switch design {
-        case .tiles: TileImage(look: self).make()
-        case .text: makeText()
-        }
+        design == .text ? makeText() : DesignImage(look: self).make()
     }
 
     private func makeText() -> NSImage {
@@ -54,7 +49,10 @@ struct StatusImage {
         let imageSize = NSSize(width: textEnd + (badge ? 8 : 0), height: Self.height)
 
         let image = NSImage(size: imageSize, flipped: false) { _ in
-            if showsGraph { drawGraph() }
+            if showsGraph {
+                let area = NSRect(x: 0.5, y: 3, width: Self.graphWidth - 1, height: Self.height - 6)
+                NetworkGraph(look: self, area: area, primary: colors.primary, secondary: colors.secondary).draw()
+            }
             for (column, x, width) in placed {
                 let lineHeight = Self.height / CGFloat(column.lines.count)
                 for (index, line) in column.lines.enumerated() {
@@ -186,99 +184,6 @@ struct StatusImage {
 
     func watts(_ value: Double?) -> String {
         value.map { WattFormatter.string($0) } ?? "– W"
-    }
-
-    // MARK: Graph, newest value on the right
-
-    private var area: NSRect {
-        NSRect(x: 0.5, y: 3, width: Self.graphWidth - 1, height: Self.height - 6)
-    }
-
-    private func drawGraph() {
-        // The sum takes the place of the download. It has no second curve.
-        let combined = layout == .combined
-        let rates = readings.history.rates
-        let first = rates.map { combined ? $0.total : $0.download }
-        let second = combined ? [] : rates.map(\.upload)
-        let peak = (first + second).reduce(Self.minimumScale, max)
-        let downloads = first.map { CGFloat($0 / peak) }
-        let uploads = second.map { CGFloat($0 / peak) }
-        switch graph {
-        case .off:
-            return
-        case .area:
-            drawBaseline(y: area.minY)
-            fill(downloads, from: area.minY, height: area.height, color: colors.primary.withAlphaComponent(0.5))
-            stroke(uploads, color: colors.secondary)
-        case .line:
-            drawBaseline(y: area.minY)
-            stroke(uploads, color: colors.secondary.withAlphaComponent(0.5))
-            stroke(downloads, color: colors.primary)
-        case .bars:
-            drawBaseline(y: area.minY)
-            drawBars(downloads: downloads, uploads: combined ? downloads.map { _ in 0 } : uploads)
-        case .mirrored:
-            // Upload grows upwards from the middle, download downwards. The sum grows both ways.
-            if combined {
-                fill(downloads, from: area.midY, height: area.height / 2, color: colors.primary)
-            } else {
-                fill(uploads, from: area.midY, height: area.height / 2, color: colors.secondary.withAlphaComponent(0.6))
-            }
-            fill(downloads, from: area.midY, height: -area.height / 2, color: colors.primary)
-            drawBaseline(y: area.midY)
-        }
-    }
-
-    private func drawBaseline(y: CGFloat) {
-        colors.primary.withAlphaComponent(0.3).setFill()
-        NSRect(x: area.minX, y: y - 0.25, width: area.width, height: 0.5).fill()
-    }
-
-    private func points(_ values: [CGFloat], from y: CGFloat, height: CGFloat) -> [NSPoint] {
-        let step = area.width / CGFloat(RateHistory.capacity - 1)
-        return values.enumerated().map { index, value in
-            NSPoint(x: area.maxX - CGFloat(values.count - 1 - index) * step, y: y + height * value)
-        }
-    }
-
-    private func fill(_ values: [CGFloat], from y: CGFloat, height: CGFloat, color: NSColor) {
-        let points = points(values, from: y, height: height)
-        guard let first = points.first, let last = points.last else { return }
-        let path = NSBezierPath()
-        path.move(to: NSPoint(x: first.x, y: y))
-        points.forEach { path.line(to: $0) }
-        path.line(to: NSPoint(x: last.x, y: y))
-        path.close()
-        color.setFill()
-        path.fill()
-    }
-
-    private func stroke(_ values: [CGFloat], color: NSColor) {
-        let points = points(values, from: area.minY, height: area.height)
-        guard let first = points.first else { return }
-        let path = NSBezierPath()
-        path.lineWidth = 1
-        path.lineJoinStyle = .round
-        path.move(to: first)
-        points.dropFirst().forEach { path.line(to: $0) }
-        color.setStroke()
-        path.stroke()
-    }
-
-    /// One bar per refresh for as many as fit, upload stacked on download.
-    private func drawBars(downloads: [CGFloat], uploads: [CGFloat]) {
-        let count = Int(area.width / Self.barPitch)
-        let bars = Array(zip(downloads, uploads).suffix(count))
-        // Stacked bars can be higher than the peak of either direction.
-        let scale = max(1, bars.map { $0 + $1 }.max() ?? 1)
-        for (index, bar) in bars.enumerated() {
-            let x = area.maxX - CGFloat(bars.count - index) * Self.barPitch
-            let downloadHeight = area.height * bar.0 / scale
-            colors.primary.setFill()
-            NSRect(x: x, y: area.minY, width: Self.barPitch - 0.5, height: downloadHeight).fill()
-            colors.secondary.withAlphaComponent(0.6).setFill()
-            NSRect(x: x, y: area.minY + downloadHeight, width: Self.barPitch - 0.5, height: area.height * bar.1 / scale).fill()
-        }
     }
 }
 

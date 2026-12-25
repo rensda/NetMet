@@ -2,7 +2,7 @@
 
 Zeigt Netzwerkbandbreite, Festplatte, CPU, RAM, GPU, Temperaturen und Stromverbrauch live in der macOS-Menüleiste und in der Taskleiste von Windows 11.
 
-![Die Anzeige von NetMet: farbige Felder mit Icons, Werten und Verlaufskurven für Netzwerk, Festplatte, CPU, GPU, RAM und Mainboard](docs/display.png)
+![Die neun Designs von NetMet mit Icons, jeweils mit Werten für Netzwerk, Festplatte, CPU, GPU, RAM, Mainboard und Strom](docs/display.png)
 
 Auf dem Mac nur für Apple Silicon, ab macOS 13.
 
@@ -37,7 +37,7 @@ Unter „In der Menüleiste“ (Windows: „In der Taskleiste“) lässt sich je
 
 | Wert | In der Anzeige | Anfangs |
 | --- | --- | --- |
-| Bandbreite | ↑ Upload, ↓ Download, ohne Icon | an |
+| Bandbreite | Graph oder Weltkugel, ↑ Upload, ↓ Download | an |
 | Festplatte | Laufwerk-Icon, ↑ Lesen, ↓ Schreiben | aus |
 | CPU | Prozessor-Icon, Prozent | an |
 | RAM | Speicher-Icon, Prozent | an |
@@ -47,7 +47,7 @@ Unter „In der Menüleiste“ (Windows: „In der Taskleiste“) lässt sich je
 | Temperatur des Mainboards (nur Windows) | Platinen-Icon, Grad | aus |
 | Strom | Blitz oder Stecker, Watt | an |
 
-Jedes Gerät hat ein eigenes Feld mit seinen Werten. Die Kurve dahinter zeigt den Verlauf der letzten 60 Messungen: bei Bandbreite und Festplatte beide Richtungen zusammen, bei CPU, GPU und RAM die Auslastung. Mainboard und Strom haben keine Kurve. Temperaturen werden ab 80 °C orange und ab 90 °C rot.
+Temperaturen werden ab 80 °C orange und ab 90 °C rot.
 
 Neuere Werte sind anfangs aus, damit die Anzeige nach einem Update nicht plötzlich breiter wird. Ganz oben im Menü stehen außer der Bandbreite trotzdem immer alle Werte, die NetMet auf dem Gerät messen kann.
 
@@ -55,9 +55,33 @@ Unter „Temperatur“ lassen sich alle Temperaturen zwischen Celsius und Fahren
 
 Reicht auf dem Mac der Platz in der Menüleiste nicht, blendet macOS die Anzeige aus. Dann NetMet im Programme-Ordner noch einmal öffnen: Das Menü erscheint an der Maus, und einzelne Werte lassen sich ausschalten.
 
-Unter „Design“ lässt sich statt „Felder mit Verlauf“ auch „Nur Text“ wählen, die Anzeige mit Beschriftungen wie „CPU“ und „RAM“ statt der Felder und Icons. Bei der Festplatte steht dort „L“ für Lesen und „S“ für Schreiben.
+### Aussehen
 
-Unter „Upload und Download“ lassen sich Upload und Download getrennt oder zusammen als Summe anzeigen. „Graph“ gibt es nur beim Design „Nur Text“: vier Arten für den Verlauf der letzten 60 Messungen (bei Balken der letzten 17), oder nur die Zahlen. „Schrift“, „Schriftgröße“ und „Schriftdicke“ ändern das Aussehen der Zahlen. „Farbe“ färbt die Felder, bei „Automatisch“ hat jedes Gerät seine eigene Farbe. Beim Design „Nur Text“ färbt sie Zahlen und Graph. Es gibt vier Größen; größere Schrift macht die Anzeige breiter. Dicken, die eine Schrift nicht hat, sind im Menü ausgegraut.
+Unter „Design“ stehen zehn Gestaltungen zur Wahl, umschalten lässt sich jederzeit:
+
+| Design | So sieht es aus |
+| --- | --- |
+| Verlaufskurven (Voreinstellung) | ein farbiges Feld pro Gerät, dahinter der Verlauf der letzten 60 Messungen |
+| Ein Icon pro Gerät | schlicht, ohne Felder |
+| Unterlinie | Auslastung als Balken unter den Werten, bei CPU und GPU ab 90 % rot |
+| Segmentanzeige | Auslastung als Säule aus acht Segmenten |
+| Icon im Ring | Auslastung als Ring um das Icon |
+| Icon oben | Icon oder Graph oben, alle Werte in einer Zeile darunter |
+| Glasleiste | eine gemeinsame Fläche mit Trennlinien, Auslastung als Linie am unteren Rand |
+| Farbige Felder | ein farbiges Feld pro Gerät mit farbigen Icons |
+| Ringe mit Zahl | Auslastung als Ring mit der Zahl darin |
+| Nur Text | Beschriftungen wie „CPU“ und „RAM“ statt Icons, bei der Festplatte „L“ für Lesen und „S“ für Schreiben |
+
+„Icon im Ring“ und „Glasleiste“ kürzen die Einheiten der Raten ab (Mbit statt Mbit/s), „Icon oben“ zeigt nur k, M oder G.
+
+Unter „Icons“ gibt es sechs Sätze: Linien mit SSD, Gefüllt, Zweifarbig, Lucide, Phosphor fein und Phosphor gefüllt.
+
+Weitere Einstellungen im Menü:
+
+- **Upload und Download:** getrennt oder zusammen als Summe.
+- **Graph:** vier Arten für den Verlauf der Bandbreite, oder keiner. Verlaufskurven hat seine eigenen Kurven, dort fehlt der Menüpunkt.
+- **Farbe:** Bei „Automatisch“ hat jedes Gerät seine eigene Farbe, die Glasleiste ist blau. Ein anderes Farbschema färbt auch die Icons, außer bei Verlaufskurven. Bei „Nur Text“ färbt es Zahlen und Graph.
+- **Schrift, Schriftgröße und Schriftdicke:** Größere Schrift macht die Anzeige breiter. Dicken, die eine Schrift nicht hat, sind im Menü ausgegraut.
 
 Auf dem Mac startet NetMet künftig bei der Anmeldung automatisch mit, sobald es aus dem Programme-Ordner geöffnet wurde, unter Windows nach der Installation mit der MSI. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
 
@@ -184,6 +208,6 @@ Für Updates nutzt NetMet [Sparkle](https://github.com/sparkle-project/Sparkle),
 
 Die Windows-Version nutzt [WinSparkle](https://github.com/vslavik/winsparkle) (MIT) und [windows-rs](https://github.com/microsoft/windows-rs) (MIT oder Apache 2.0). Der Dienst für CPU- und Mainboard-Temperatur nutzt [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL 2.0) und den Treiber [PawnIO](https://github.com/namazso/PawnIO) (GPL 2 oder neuer), dessen Installationsprogramm NetMet als eigene Datei unverändert mitliefert. Der Treiber ist Open Source. Zum Installationsprogramm liegt in [seinem Repository](https://github.com/namazso/PawnIO.Setup) kein Quellcode, weitergeben darf man es unverändert. Die Lizenzhinweise liegen der MSI bei.
 
-Die Icons für CPU und GPU stammen von [Tabler Icons](https://github.com/tabler/tabler-icons) (MIT), die für RAM, Mainboard und Strom von [Lucide](https://github.com/lucide-icons/lucide) (ISC). Festplatte und Pfeile sind selbst gezeichnet. Die Lizenztexte liegen beiden Apps bei.
+Die Icons stammen von [Lucide](https://github.com/lucide-icons/lucide) (ISC), [Tabler Icons](https://github.com/tabler/tabler-icons) (MIT), [Phosphor](https://github.com/phosphor-icons/core) (MIT) und [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0). Die Pfeile, die SSD und die Gerätesymbole der Sätze „Gefüllt“ und „Zweifarbig“ sind selbst gezeichnet. Die Lizenztexte liegen beiden Apps bei.
 
 Die MSI entsteht mit [msitools](https://gitlab.gnome.org/GNOME/msitools) (LGPL 2.1 oder neuer).
