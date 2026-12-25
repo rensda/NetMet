@@ -14,6 +14,9 @@ cp Info.plist "$app/Contents/"
 # The PNGs up to 64 pixels are drawn from Icon/icon-small.svg, the others from Icon/icon.svg.
 # There is no 16x16 or 32x32 at 1x: macOS 26 puts a gray frame around the icon if there is.
 iconutil --convert icns --output "$app/Contents/Resources/AppIcon.icns" Icon/AppIcon.iconset
+# Sparkle's license requires its text to come with every copy.
+cp LICENSE "$app/Contents/Resources/LICENSE.txt"
+cp .build/checkouts/Sparkle/LICENSE "$app/Contents/Resources/LICENSE-Sparkle.txt"
 ditto --arch arm64 "$bin/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 
 plist="$app/Contents/Info.plist"

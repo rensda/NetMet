@@ -21,9 +21,4 @@ public struct AdapterSelection {
     public func toggle(_ name: String) {
         defaults.set(hidden.symmetricDifference([name]).sorted(), forKey: Self.key)
     }
-
-    public func filter(_ counters: [String: ByteCounters]) -> [String: ByteCounters] {
-        let hidden = hidden
-        return counters.filter { !hidden.contains($0.key) }
-    }
 }

@@ -24,7 +24,7 @@ jobs:
           test "$(lipo -archs dist/NetMet.app/Contents/MacOS/NetMet)" = arm64
           codesign --verify --strict dist/NetMet.app
           defaults write io.github.rensda.netmet graphStyle mirrored
-          defaults write io.github.rensda.netmet colorScheme twoTone
+          defaults write io.github.rensda.netmet colorScheme tealPink
           open dist/NetMet.app
           for _ in 1 2 3 4; do
             sleep 3

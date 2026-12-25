@@ -46,7 +46,10 @@ enum GraphStyle: String, MenuChoice {
 }
 
 enum ColorScheme: String, MenuChoice {
-    case automatic, blue, green, orange, pink, purple, twoTone
+    case automatic, blue, green, orange, pink, purple
+    // The first color is for downloads, the second for uploads. "twoTone" is the name version 1.0 stored.
+    case blueOrange = "twoTone"
+    case greenPurple, tealPink, redBlue, indigoGreen, orangePurple
 
     static let defaultsKey = "colorScheme"
     static let standard = automatic
@@ -59,28 +62,40 @@ enum ColorScheme: String, MenuChoice {
         case .orange: "Orange"
         case .pink: "Pink"
         case .purple: "Lila"
-        case .twoTone: "Zweifarbig (↓ Blau, ↑ Orange)"
+        case .blueOrange: "Blau und Orange"
+        case .greenPurple: "Grün und Lila"
+        case .tealPink: "Türkis und Pink"
+        case .redBlue: "Rot und Blau"
+        case .indigoGreen: "Indigo und Grün"
+        case .orangePurple: "Orange und Lila"
         }
     }
 
-    var download: NSColor {
+    /// For downloads and every lower line.
+    var primary: NSColor { pair.0 }
+    /// For uploads and every upper line.
+    var secondary: NSColor { pair.1 }
+
+    private var pair: (NSColor, NSColor) {
         switch self {
-        case .automatic: .black // Drawn as a template, so macOS picks the real color.
-        case .blue, .twoTone: .systemBlue
-        case .green: .systemGreen
-        case .orange: .systemOrange
-        case .pink: .systemPink
-        case .purple: .systemPurple
+        case .automatic: (.black, .black) // Drawn as a template, so macOS picks the real color.
+        case .blue: (.systemBlue, .systemBlue)
+        case .green: (.systemGreen, .systemGreen)
+        case .orange: (.systemOrange, .systemOrange)
+        case .pink: (.systemPink, .systemPink)
+        case .purple: (.systemPurple, .systemPurple)
+        case .blueOrange: (.systemBlue, .systemOrange)
+        case .greenPurple: (.systemGreen, .systemPurple)
+        case .tealPink: (.systemTeal, .systemPink)
+        case .redBlue: (.systemRed, .systemBlue)
+        case .indigoGreen: (.systemIndigo, .systemGreen)
+        case .orangePurple: (.systemOrange, .systemPurple)
         }
-    }
-
-    var upload: NSColor {
-        self == .twoTone ? .systemOrange : download
     }
 }
 
 enum FontStyle: String, MenuChoice {
-    case system, rounded, condensed, monospaced, serif
+    case system, rounded, monospaced, serif, avenir, helvetica, futura, din, optima, typewriter
 
     static let defaultsKey = "fontStyle"
     static let standard = system
@@ -89,20 +104,37 @@ enum FontStyle: String, MenuChoice {
         switch self {
         case .system: "Standard"
         case .rounded: "Rund"
-        case .condensed: "Schmal"
-        case .monospaced: "Schreibmaschine"
+        case .monospaced: "Feste Breite"
         case .serif: "Serifen"
+        case .avenir: "Avenir Next"
+        case .helvetica: "Helvetica Neue"
+        case .futura: "Futura"
+        case .din: "DIN"
+        case .optima: "Optima"
+        case .typewriter: "American Typewriter"
+        }
+    }
+
+    /// Fonts that come with macOS. Nil for the variants of the system font.
+    var fontName: String? {
+        switch self {
+        case .system, .rounded, .monospaced, .serif: nil
+        case .avenir: "AvenirNext-Medium"
+        case .helvetica: "HelveticaNeue-Medium"
+        case .futura: "Futura-Medium"
+        case .din: "DINAlternate-Bold"
+        case .optima: "Optima-Bold"
+        case .typewriter: "AmericanTypewriter"
         }
     }
 
     func font(size: CGFloat) -> NSFont {
         let system = NSFont.systemFont(ofSize: size, weight: .medium)
         let descriptor: NSFontDescriptor? = switch self {
-        case .system: system.fontDescriptor
         case .rounded: system.fontDescriptor.withDesign(.rounded)
-        case .condensed: NSFont.systemFont(ofSize: size, weight: .medium, width: .condensed).fontDescriptor
         case .monospaced: system.fontDescriptor.withDesign(.monospaced)
         case .serif: system.fontDescriptor.withDesign(.serif)
+        default: fontName.flatMap { NSFont(name: $0, size: size) }?.fontDescriptor
         }
         // Digits of equal width keep the numbers from jittering.
         let fixedDigits = (descriptor ?? system.fontDescriptor).addingAttributes([
@@ -112,5 +144,52 @@ enum FontStyle: String, MenuChoice {
             ]],
         ])
         return NSFont(descriptor: fixedDigits, size: size) ?? system
+    }
+}
+
+enum RefreshRate: String, MenuChoice {
+    case half = "0.5", one = "1", two = "2", five = "5", ten = "10"
+
+    static let defaultsKey = "refreshInterval"
+    static let standard = one
+
+    var seconds: Double { Double(rawValue)! }
+
+    var title: String {
+        switch self {
+        case .half: "Zweimal pro Sekunde"
+        case .one: "Jede Sekunde"
+        case .two: "Alle 2 Sekunden"
+        case .five: "Alle 5 Sekunden"
+        case .ten: "Alle 10 Sekunden"
+        }
+    }
+}
+
+/// What the menu bar shows. At least one stays on, or there would be nothing left to click.
+enum Section: String, CaseIterable {
+    case network, cpu, memory, power
+
+    private static let defaultsKey = "hiddenSections"
+
+    var title: String {
+        switch self {
+        case .network: "Bandbreite"
+        case .cpu: "CPU"
+        case .memory: "RAM"
+        case .power: "Strom in Watt"
+        }
+    }
+
+    static var visible: Set<Section> {
+        let hidden = UserDefaults.standard.stringArray(forKey: defaultsKey) ?? []
+        let visible = Set(allCases.filter { !hidden.contains($0.rawValue) })
+        return visible.isEmpty ? [.network] : visible
+    }
+
+    static func toggle(_ section: Section) {
+        let visible = visible.symmetricDifference([section])
+        guard !visible.isEmpty else { return }
+        UserDefaults.standard.set(allCases.filter { !visible.contains($0) }.map(\.rawValue), forKey: defaultsKey)
     }
 }
