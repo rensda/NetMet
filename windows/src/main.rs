@@ -1,6 +1,8 @@
 //! NetMet for Windows 11: shows network throughput, disks, load, temperatures and power live in the taskbar.
 #![windows_subsystem = "windows"]
 
+mod canvas;
+mod designs;
 mod draw;
 mod gpu;
 mod icons;
@@ -11,11 +13,11 @@ mod sources;
 mod space;
 mod startup;
 mod taskbar;
-mod tiles;
 mod update;
 
 use draw::{Artist, Loads, Readings};
 use gpu::{Gpu, GpuReader};
+use icons::IconSet;
 use look::{Choice, Colors, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, VideoMemoryUnit, Weight};
 use measure::{CpuMeter, Formatter, Memory, Power, RateHistory, RateMeter, TemperatureUnit, percent};
 use sensors::Service;
@@ -74,6 +76,7 @@ enum Action {
     Adapter(String),
     Section(Section),
     Design(Design),
+    IconSet(IconSet),
     Layout(Layout),
     Graph(Graph),
     Colors(Colors),
@@ -416,9 +419,12 @@ impl App {
             menu.item(sections, title, self.look.shows(*section), Action::Section(*section))?;
         }
         menu.choices(root, "Design", self.look.design, Action::Design)?;
+        if self.look.design != Design::Text {
+            menu.choices(root, "Icons", self.look.icon_set, Action::IconSet)?;
+        }
         menu.choices(root, "Upload und Download", self.look.layout, Action::Layout)?;
-        // The tiles have curves of their own.
-        if self.look.design == Design::Text {
+        // This one has curves of its own.
+        if self.look.design != Design::Tiles {
             menu.choices(root, "Graph", self.look.graph, Action::Graph)?;
         }
         let colors = menu.choices(root, "Farbe", self.look.colors, Action::Colors)?;
@@ -483,6 +489,7 @@ impl App {
                 }
             }
             Action::Design(choice) => choose(&mut self.look.design, choice),
+            Action::IconSet(choice) => choose(&mut self.look.icon_set, choice),
             Action::Layout(choice) => choose(&mut self.look.layout, choice),
             Action::Graph(choice) => choose(&mut self.look.graph, choice),
             Action::Colors(choice) => choose(&mut self.look.colors, choice),

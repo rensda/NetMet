@@ -1,5 +1,6 @@
 //! What the display looks like. Every choice is stored in the registry and shown as a submenu.
 
+use crate::icons::IconSet;
 use crate::measure::TemperatureUnit;
 use windows_registry::CURRENT_USER;
 
@@ -28,16 +29,33 @@ pub trait Choice: Copy + PartialEq + 'static {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Design {
-    /// One tile per device with an icon and a curve behind the numbers.
     Tiles,
+    Icons,
+    Underline,
+    Segments,
+    IconRings,
+    IconsAbove,
+    Glass,
+    ColorTiles,
+    Rings,
     /// Columns of text, with an optional graph.
     Text,
 }
 
 impl Choice for Design {
     const KEY: &'static str = "design";
-    const ALL: &'static [(Self, &'static str, &'static str)] =
-        &[(Self::Tiles, "tiles", "Felder mit Verlauf"), (Self::Text, "text", "Nur Text")];
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Tiles, "tiles", "Verlaufskurven"),
+        (Self::Icons, "icons", "Ein Icon pro Gerät"),
+        (Self::Underline, "underline", "Unterlinie"),
+        (Self::Segments, "segments", "Segmentanzeige"),
+        (Self::IconRings, "iconRings", "Icon im Ring"),
+        (Self::IconsAbove, "iconsAbove", "Icon oben"),
+        (Self::Glass, "glass", "Glasleiste"),
+        (Self::ColorTiles, "colorTiles", "Farbige Felder"),
+        (Self::Rings, "rings", "Ringe mit Zahl"),
+        (Self::Text, "text", "Nur Text"),
+    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -322,9 +340,10 @@ impl Section {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Look {
     pub design: Design,
+    pub icon_set: IconSet,
     pub layout: Layout,
     pub graph: Graph,
     pub colors: Colors,
@@ -348,6 +367,7 @@ impl Look {
         }
         Self {
             design: Design::load(),
+            icon_set: IconSet::load(),
             layout: Layout::load(),
             graph: Graph::load(),
             colors: Colors::load(),
@@ -423,6 +443,7 @@ mod tests {
     fn the_last_visible_section_stays_on() {
         let mut look = Look {
             design: Design::Tiles,
+            icon_set: IconSet::Ssd,
             layout: Layout::Separate,
             graph: Graph::Off,
             colors: Colors::Automatic,

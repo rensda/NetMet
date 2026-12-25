@@ -1,4 +1,4 @@
-//! Draws the display: tiles (see tiles.rs), or an optional graph and columns of one or two lines.
+//! Draws the display as text: an optional graph and columns of one or two lines. The designs with icons are in canvas.rs.
 
 use crate::gpu::Gpu;
 use crate::look::{Colors, Design, Font, Graph, Layout, Look, Section, VideoMemoryUnit, Weight};
@@ -66,7 +66,7 @@ impl Readings {
 }
 
 // All sizes are in units of 1/96 inch, as in the rest of Windows.
-/// The height the tiles need. On a lower taskbar everything shrinks.
+/// The height the designs with icons need. On a lower taskbar everything shrinks.
 pub const HEIGHT: f32 = 40.0;
 /// The height of the design with text only.
 const TEXT_HEIGHT: f32 = 36.0;
@@ -211,8 +211,8 @@ impl Artist {
     /// `scale` is the number of pixels per unit, `dark` the color of the taskbar.
     /// A `solid` background keeps the text readable in front of buttons.
     pub fn display(&self, readings: &Readings, look: &Look, formatter: &Formatter, scale: f32, dark: bool, solid: bool) -> Result<Image> {
-        if look.design == Design::Tiles {
-            return self.tiles(readings, look, formatter, scale, dark, solid);
+        if look.design != Design::Text {
+            return self.design(readings, look, formatter, scale, dark, solid);
         }
         let mut columns = columns(readings, look, formatter, dark);
         let small = look.size.units().0;
@@ -234,7 +234,8 @@ impl Artist {
                 self.background(width, TEXT_HEIGHT, dark)?;
             }
             if graph {
-                self.graph(readings, look, dark)?;
+                let area = rect(MARGIN, 5.0, MARGIN + GRAPH_WIDTH, TEXT_HEIGHT - 5.0);
+                self.graph(readings, look, area, look.colors.pair(dark))?;
             }
             for (column, x, width) in &placed {
                 let top = (TEXT_HEIGHT - line_height * column.lines.len() as f32) / 2.0;
@@ -438,10 +439,10 @@ impl Artist {
         Ok(())
     }
 
-    fn graph(&self, readings: &Readings, look: &Look, dark: bool) -> Result<()> {
-        let (left, right, top, bottom) = (MARGIN, MARGIN + GRAPH_WIDTH, 5.0, TEXT_HEIGHT - 5.0);
-        let (height, middle) = (bottom - top, (top + bottom) / 2.0);
-        let (primary, secondary) = look.colors.pair(dark);
+    /// The colors are those of download and upload.
+    pub fn graph(&self, readings: &Readings, look: &Look, area: D2D_RECT_F, (primary, secondary): (u32, u32)) -> Result<()> {
+        let D2D_RECT_F { left, top, right, bottom } = area;
+        let (width, height, middle) = (right - left, bottom - top, (top + bottom) / 2.0);
         // The sum takes the place of the download. It has no second curve.
         let combined = look.layout == Layout::Combined;
         let rates = &readings.history.rates;
@@ -450,7 +451,7 @@ impl Artist {
         let peak = downloads.iter().chain(&uploads).copied().fold(MINIMUM_SCALE, f64::max);
 
         let points = |values: &[f64], from: f32, height: f32| -> Vec<(f32, f32)> {
-            let step = GRAPH_WIDTH / (RateHistory::CAPACITY - 1) as f32;
+            let step = width / (RateHistory::CAPACITY - 1) as f32;
             let start = right - (values.len().max(1) - 1) as f32 * step;
             values.iter().enumerate().map(|(index, value)| (start + index as f32 * step, from - height * (value / peak) as f32)).collect()
         };
@@ -489,7 +490,7 @@ impl Artist {
             }
             Graph::Bars => {
                 // One bar per refresh for as many as fit, upload stacked on download.
-                let count = (GRAPH_WIDTH / BAR_PITCH) as usize;
+                let count = (width / BAR_PITCH) as usize;
                 let skip = rates.len().saturating_sub(count);
                 let bars: Vec<_> =
                     (skip..rates.len()).map(|index| (downloads[index], uploads.get(index).copied().unwrap_or(0.0))).collect();
@@ -621,6 +622,7 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::icons::IconSet;
     use crate::look::{Choice, Size};
 
     pub fn readings(power: Option<Power>) -> Readings {
@@ -665,6 +667,7 @@ pub mod tests {
     pub fn look(sections: Vec<Section>) -> Look {
         Look {
             design: Design::Text,
+            icon_set: IconSet::Ssd,
             layout: Layout::Separate,
             graph: Graph::Area,
             colors: Colors::Automatic,
@@ -717,6 +720,28 @@ pub mod tests {
         assert_eq!(texts(&readings, &look(vec![Section::CpuTemperature])), texts(&readings, &look(vec![Section::Network])));
     }
 
+    /// Nothing but thin lines may touch the upper and lower edge.
+    fn edges_are_clear(width: i32, pixels: &[u32]) -> bool {
+        let width = width as usize;
+        pixels[..width].iter().chain(&pixels[pixels.len() - width..]).all(|pixel| pixel >> 24 < 128)
+    }
+
+    #[test]
+    fn no_font_is_cut_off_in_any_design() {
+        let artist = Artist::new().unwrap();
+        let formatter = Formatter { decimal: ",".into() };
+        let readings = readings(Some(Power::PluggedIn(Some(36.2))));
+        let sections: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();
+        for (design, _, _) in Design::ALL {
+            for (font, _, _) in Font::ALL {
+                let look = Look { design: *design, font: *font, size: Size::Largest, weight: Weight::Bold, ..look(sections.clone()) };
+                let mut image = artist.display(&readings, &look, &formatter, 1.0, true, false).unwrap();
+                let width = image.width;
+                assert!(edges_are_clear(width, image.pixels()), "{look:?}");
+            }
+        }
+    }
+
     /// Draws every look on a dark and a light taskbar. With NETMET_LOOKS_FILE set, saves them as a BMP.
     #[test]
     fn every_look_can_be_drawn() {
@@ -744,13 +769,21 @@ pub mod tests {
         looks.push((look(vec![Section::Disk, Section::Gpu]), None));
         looks.extend(Size::ALL.iter().map(|size| (Look { size: size.0, ..everything.clone() }, power)));
         looks.extend(Weight::ALL.iter().map(|weight| (Look { weight: weight.0, ..everything.clone() }, power)));
-        let largest = Look { size: Size::Largest, weight: Weight::Bold, ..everything };
+        let largest = Look { size: Size::Largest, weight: Weight::Bold, ..everything.clone() };
         looks.extend(Font::ALL.iter().map(|font| (Look { font: font.0, ..largest.clone() }, power)));
-        looks.push((Look { layout: Layout::Combined, ..largest }, power));
+        looks.push((Look { layout: Layout::Combined, ..largest.clone() }, power));
         looks.push((look(vec![Section::Cpu]), None));
 
-        let tiles: Vec<_> = looks[graphs..].iter().map(|(look, power)| (Look { design: Design::Tiles, ..look.clone() }, *power)).collect();
-        looks.extend(tiles);
+        // The designs with icons: the first one like the text, then all with their own colors, a chosen scheme and every graph.
+        let texts = looks[graphs..].to_vec();
+        looks.extend(texts.into_iter().map(|(look, power)| (Look { design: Design::Tiles, ..look }, power)));
+        for (design, _, _) in Design::ALL.iter().filter(|design| design.0 != Design::Text) {
+            let look = Look { design: *design, ..everything.clone() };
+            looks.push((Look { colors: Colors::BlueOrange, ..look.clone() }, power));
+            looks.push((Look { layout: Layout::Combined, size: Size::Large, ..look.clone() }, power));
+            looks.extend(Graph::ALL.iter().map(|graph| (Look { graph: graph.0, ..look.clone() }, power)));
+        }
+        looks.extend(IconSet::ALL.iter().map(|set| (Look { design: Design::Icons, icon_set: set.0, ..everything.clone() }, power)));
 
         let (scale, row) = (2.0, 96);
         let mut images = Vec::new();
@@ -766,16 +799,7 @@ pub mod tests {
                 assert!(h <= row, "{h}");
                 let pixels = image.pixels();
                 assert!(pixels.iter().any(|pixel| pixel >> 24 == 255), "nothing drawn");
-                let mut edges = pixels[..w].iter().chain(&pixels[w * (h - 1)..]);
-                assert!(
-                    edges.all(|pixel| pixel >> 24 < 128),
-                    "cut off: {:?} {:?} {:?} {:?} {:?}",
-                    look.design,
-                    look.font,
-                    look.size,
-                    look.weight,
-                    look.layout
-                );
+                assert!(edges_are_clear(w as i32, pixels), "cut off: {look:?}");
                 for y in 0..row {
                     for x in 0..width / 2 {
                         let top = (row - h) / 2;
@@ -826,8 +850,8 @@ pub mod tests {
                 let single = all.iter().map(|section| look(vec![*section]));
                 let percent = Look { video_memory: VideoMemoryUnit::Percent, ..look(all.clone()) };
                 let looks: Vec<_> = single.chain([look(all.clone()), largest, percent]).collect();
-                let tiles = looks.clone().into_iter().map(|look| Look { design: Design::Tiles, ..look });
-                for look in looks.iter().cloned().chain(tiles) {
+                let designs = Design::ALL.iter().flat_map(|design| looks.iter().map(|look| Look { design: design.0, ..look.clone() }));
+                for look in designs {
                     let look = Look { graph: Graph::Off, font: *font, temperature: *temperature, ..look };
                     let width = |readings: &Readings| artist.display(readings, &look, &formatter, 1.0, true, false).unwrap().width;
                     assert_eq!(
