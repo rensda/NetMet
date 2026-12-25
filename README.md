@@ -29,7 +29,7 @@ Aus dem Programme-Ordner geöffnet, startet NetMet künftig bei der Anmeldung au
 
 ## Updates
 
-Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Installation an ([Sparkle](https://sparkle-project.org)). Ein Punkt neben den Zahlen zeigt ein gefundenes Update an, installiert wird es über das Menü. Jedes Update ist signiert, die App lehnt andere ab. Selbst gebaute Versionen haben keine Update-Funktion.
+Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Installation an ([Sparkle](https://sparkle-project.org)). Ein Punkt neben den Zahlen zeigt ein gefundenes Update an, installiert wird es über das Menü. Jedes Update ist signiert; die App prüft die Signatur vor dem Entpacken und lehnt andere ab. Selbst gebaute Versionen haben keine Update-Funktion.
 
 ## Was gemessen wird
 
