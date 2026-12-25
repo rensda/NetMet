@@ -75,6 +75,8 @@ $exe = "$folder\NetMet.exe"
 $shortcut = "$([Environment]::GetFolderPath('Programs'))\NetMet.lnk"
 $settings = 'HKCU:\Software\NetMet'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$sensorEntry = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\NetMetSensors'
+$driverEntry = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO'
 $approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 
 function Step($text) { Write-Host "== $text" }
@@ -158,7 +160,9 @@ function Screenshot($name) {
 function TaskbarScreenshot($name) {
     $bar = Bounds (Taskbar)
     $width = [Math]::Min(600, $bar.Width)
-    $part = Capture ([Drawing.Rectangle]::new($bar.Right - $width, $bar.Top, $width, $bar.Height))
+    # NetMet moves to the left if there is no room next to the clock.
+    $left = [Math]::Max($bar.Left, [Math]::Min($bar.Right - $width, (Bounds (Display)).Left - 20))
+    $part = Capture ([Drawing.Rectangle]::new($left, $bar.Top, $width, $bar.Height))
     $large = New-Object Drawing.Bitmap (2 * $part.Width), (2 * $part.Height)
     $graphics = [Drawing.Graphics]::FromImage($large)
     $graphics.InterpolationMode = 'NearestNeighbor'
@@ -168,8 +172,8 @@ function TaskbarScreenshot($name) {
     $large.Save("$Output\$name.png", [Drawing.Imaging.ImageFormat]::Png)
     Show "$Output\$name.png"
 }
-function Msiexec($name, [string[]]$arguments) {
-    $process = Start-Process msiexec.exe -PassThru -ArgumentList ($arguments + @('/passive', '/norestart', '/l*v', "`"$Output\$name.log`""))
+function Msiexec($name, [string[]]$arguments, $look = '/passive') {
+    $process = Start-Process msiexec.exe -PassThru -ArgumentList ($arguments + @($look, '/norestart', '/l*v', "`"$Output\$name.log`""))
     [void]$process.Handle # Keeps the exit code available.
     if (-not $process.WaitForExit(180000)) { throw "Failed: msiexec ($name) does not finish" }
     Assert ($process.ExitCode -eq 0) "msiexec ($name) reports success (exit code $($process.ExitCode))"
@@ -181,23 +185,38 @@ function Products {
 }
 function InstalledVersion { (Products | ForEach-Object DisplayVersion) -join ', ' }
 function Running { @(Get-Process NetMet -ErrorAction Ignore).Count -gt 0 }
+function SensorsAreGone {
+    Assert (-not (Get-Service NetMetSensors -ErrorAction Ignore)) 'The sensor service is gone'
+    Assert (-not (Test-Path $sensorEntry)) 'The sensor service is no longer listed among the installed apps'
+    Assert (-not (Test-Path 'HKLM:\SOFTWARE\NetMet')) 'The measured values are gone'
+    Assert (-not (Test-Path "$env:ProgramFiles\NetMet Sensoren")) "The folder of the sensor service is gone $(Get-ChildItem "$env:ProgramFiles\NetMet Sensoren" -ErrorAction Ignore)"
+}
+function Sensors($program, [string[]]$arguments) {
+    $log = "$Output\sensors.log"
+    $process = Start-Process $program -ArgumentList $arguments -PassThru -RedirectStandardError $log -RedirectStandardOutput "$Output\sensors.txt"
+    [void]$process.Handle
+    if (-not $process.WaitForExit(120000)) { throw "Failed: NetMetSensors $arguments does not finish" }
+    Get-Content $log, "$Output\sensors.txt" | Write-Host
+    Assert ($process.ExitCode -eq 0) "NetMetSensors $arguments reports success (exit code $($process.ExitCode))"
+}
 function Uninstall($name) {
     $products = @(Products)
     Assert ($products.Count -eq 1) 'NetMet is listed once among the installed apps'
     # As if the user had switched autostart off in the Task Manager.
     New-Item $approved -Force | Out-Null
     Set-ItemProperty $approved NetMet ([byte[]](3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)) -Type Binary
-    Msiexec $name @('/x', $products[0].PSChildName)
+    Msiexec $name @('/x', $products[0].PSChildName) '/quiet' # Otherwise the sensor service asks before it goes.
     Assert (-not (Running)) 'NetMet was closed'
     Assert (-not (Test-Path $folder)) 'The program folder is gone'
     Assert (-not (Test-Path $shortcut)) 'The start menu entry is gone'
     Assert (-not (Test-Path $settings)) 'The settings are gone'
     Assert ($null -eq (Value $run NetMet)) 'The autostart entry is gone'
     Assert ($null -eq (Value $approved NetMet)) 'The autostart switch is gone'
+    SensorsAreGone
     Assert (@(Products).Count -eq 0) 'NetMet is no longer listed among the installed apps'
 }
 
-$server = $null
+$server = $driver = $null
 try {
     Step 'Taskbar'
     # The runner's screen is small. Without the search box there is room for NetMet.
@@ -272,6 +291,55 @@ try {
     CloseMenu
     Assert (@(Get-Process NetMet).Count -eq 1 -and (Get-Process NetMet).Id -eq $id) 'The second NetMet has quit'
 
+    Step 'All values'
+    function CloseNetMet {
+        [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
+        foreach ($i in 1..20) { if (Running) { Start-Sleep -Milliseconds 500 } }
+        Get-Process NetMet -ErrorAction Ignore | Stop-Process -Force
+    }
+    Assert ($null -eq (Get-Service NetMetSensors -ErrorAction Ignore)) 'Nobody gets the sensor service without asking for it'
+    # The driver has to match the processor, and the app offers it only there.
+    if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'X64') {
+        $installed = "$env:ProgramFiles\NetMet Sensoren\NetMetSensors.exe"
+        Sensors "$folder\NetMetSensors.exe" install, silent
+        Assert (Test-Path $driverEntry) 'The driver is there'
+        $driver = & sc.exe query PawnIO | Out-String
+        Write-Host $driver
+        Assert ($driver -match 'RUNNING') 'The driver is running'
+        Sensors $installed uninstall, silent, driver
+        SensorsAreGone
+        Assert (-not (Test-Path $driverEntry)) 'The driver is gone'
+        Sensors "$folder\NetMetSensors.exe" install, silent
+        # As if an older version was there that someone had switched off. It gets replaced while it runs.
+        Set-ItemProperty $sensorEntry DisplayVersion 0.9.0
+        Set-Service NetMetSensors -StartupType Disabled
+        Sensors "$folder\NetMetSensors.exe" install, silent
+        Assert ((Value $sensorEntry DisplayVersion) -eq (Get-Content "$PSScriptRoot\sensors\version.txt")) 'The sensor service was updated'
+        Assert ((Get-Service NetMetSensors).StartType -eq 'Automatic') 'The sensor service starts with Windows again'
+        $values = 'HKLM:\SOFTWARE\NetMet\Sensors'
+        $first = Value $values Updated
+        WaitFor 'The sensor service keeps measuring' 20 { (Value $values Updated) -gt $first }
+        Get-ItemProperty $values | Out-String | Write-Host # A virtual machine has no sensors.
+        & sc.exe qc NetMetSensors | Write-Host
+        & sc.exe qprivs NetMetSensors | Write-Host
+        $user = (Get-Acl $values).Access | Where-Object { $_.IdentityReference -match 'Users|Everyone|Authenticated' }
+        Assert (@($user | Where-Object { $_.RegistryRights -match 'SetValue|FullControl|WriteKey' }).Count -eq 0) 'Users cannot change the values'
+    }
+    CloseNetMet
+    Set-ItemProperty $settings shownSections ([string[]]('disk', 'gpu', 'videoMemory', 'cpuTemperature', 'gpuTemperature', 'boardTemperature')) -Type MultiString
+    Set-ItemProperty $settings temperatureUnit fahrenheit
+    Start-Process $exe
+    WaitFor 'NetMet is visible with all values' 30 { DisplayIsVisible }
+    $id = (Get-Process NetMet).Id
+    Start-Sleep 3
+    Assert ((Bounds (Display)).Width -gt $display.Width) "The display is wider now ($((Bounds (Display)).Width) instead of $($display.Width) pixels)"
+    TaskbarScreenshot taskbar-all-values
+    [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
+    WaitFor 'A click opens the menu' 10 { MenuIsOpen }
+    Start-Sleep 1
+    Screenshot menu-all-values
+    CloseMenu
+
     Step 'Restart of the taskbar'
     $old = Taskbar
     Get-Process explorer | Stop-Process -Force
@@ -288,6 +356,7 @@ try {
 
     Step 'Uninstall'
     Uninstall uninstall
+    if ($driver) { Assert (Test-Path $driverEntry) 'The driver stays, as other programs may need it' }
 
     Step 'Update with a wrong signature'
     Copy-Item "$UpdateFiles\wrong.xml" "$UpdateFiles\site\appcast-windows.xml"
@@ -305,9 +374,7 @@ try {
     Assert (Running) 'NetMet still runs'
 
     Step 'Update'
-    [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero), 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
-    foreach ($i in 1..20) { if (Running) { Start-Sleep -Milliseconds 500 } }
-    Get-Process NetMet -ErrorAction Ignore | Stop-Process -Force
+    CloseNetMet
     Set-ItemProperty $settings TestSetting 'kept'
     Copy-Item "$UpdateFiles\right.xml" "$UpdateFiles\site\appcast-windows.xml"
     Start-Process $exe
@@ -335,7 +402,7 @@ try {
     try { Buttons | Format-Table | Out-String | Write-Host } catch { Write-Host "No buttons: $_" }
     if (Test-Path $settings) { Get-ItemProperty $settings | Out-String | Write-Host }
     Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction Ignore |
-        Where-Object { $_.ProviderName -in 'Application Error', 'MsiInstaller', 'Windows Error Reporting' } |
+        Where-Object { $_.ProviderName -in 'Application Error', '.NET Runtime', 'MsiInstaller', 'Windows Error Reporting' } |
         Select-Object -First 15 | ForEach-Object { Write-Host "$($_.TimeCreated) $($_.ProviderName): $($_.Message)" }
     if (Test-Path "$Output\server.log") { Get-Content "$Output\server.log" | Write-Host }
     foreach ($file in Get-ChildItem $Output -Filter *install*.log) {

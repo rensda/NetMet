@@ -1,8 +1,11 @@
 //! What the display looks like. Every choice is stored in the registry and shown as a submenu.
 
+use crate::measure::TemperatureUnit;
 use windows_registry::CURRENT_USER;
 
 pub const SETTINGS: &str = r"Software\NetMet";
+const HIDDEN_SECTIONS: &str = "hiddenSections";
+const SHOWN_SECTIONS: &str = "shownSections";
 
 /// One of a fixed set of choices. The first one is the default.
 pub trait Choice: Copy + PartialEq + 'static {
@@ -252,22 +255,45 @@ impl Refresh {
     }
 }
 
+impl Choice for TemperatureUnit {
+    const KEY: &'static str = "temperatureUnit";
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Celsius, "celsius", "Celsius (°C)"), (Self::Fahrenheit, "fahrenheit", "Fahrenheit (°F)")];
+}
+
 /// What the taskbar shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Section {
     Network,
+    Disk,
     Cpu,
     Memory,
+    Gpu,
+    VideoMemory,
+    CpuTemperature,
+    GpuTemperature,
+    BoardTemperature,
     Power,
 }
 
 impl Section {
-    pub const ALL: [(Self, &'static str, &'static str); 4] = [
+    pub const ALL: [(Self, &'static str, &'static str); 10] = [
         (Self::Network, "network", "Bandbreite"),
+        (Self::Disk, "disk", "Festplatte"),
         (Self::Cpu, "cpu", "CPU"),
         (Self::Memory, "memory", "RAM"),
+        (Self::Gpu, "gpu", "GPU"),
+        (Self::VideoMemory, "videoMemory", "VRAM"),
+        (Self::CpuTemperature, "cpuTemperature", "CPU-Temperatur"),
+        (Self::GpuTemperature, "gpuTemperature", "GPU-Temperatur"),
+        (Self::BoardTemperature, "boardTemperature", "Mainboard-Temperatur"),
         (Self::Power, "power", "Strom in Watt"),
     ];
+
+    /// The others came later. They start switched off, so that an update does not suddenly fill the taskbar.
+    fn is_on_by_default(self) -> bool {
+        matches!(self, Self::Network | Self::Cpu | Self::Memory | Self::Power)
+    }
 }
 
 #[derive(Clone)]
@@ -279,13 +305,16 @@ pub struct Look {
     pub size: Size,
     /// As chosen. Not every font has every weight, see `Artist::weight`.
     pub weight: Weight,
+    pub temperature: TemperatureUnit,
     pub sections: Vec<Section>,
 }
 
 impl Look {
     pub fn load() -> Self {
-        let hidden = Hidden::load("hiddenSections");
-        let mut sections: Vec<_> = Section::ALL.iter().filter(|section| !hidden.contains(section.1)).map(|section| section.0).collect();
+        // Only what differs from the default is stored.
+        let (hidden, shown) = (List::load(HIDDEN_SECTIONS), List::load(SHOWN_SECTIONS));
+        let is_on = |section: Section, name| if section.is_on_by_default() { !hidden.contains(name) } else { shown.contains(name) };
+        let mut sections: Vec<_> = Section::ALL.iter().filter(|section| is_on(section.0, section.1)).map(|section| section.0).collect();
         if sections.is_empty() {
             sections.push(Section::Network);
         }
@@ -296,6 +325,7 @@ impl Look {
             font: Font::load(),
             size: Size::load(),
             weight: Weight::load(),
+            temperature: TemperatureUnit::load(),
             sections,
         }
     }
@@ -313,17 +343,19 @@ impl Look {
             return;
         }
         self.sections = sections;
-        let hidden = Section::ALL.iter().filter(|section| !self.shows(section.0)).map(|section| section.1.to_string());
-        Hidden(hidden.collect()).save("hiddenSections");
+        for (name, by_default) in [(HIDDEN_SECTIONS, true), (SHOWN_SECTIONS, false)] {
+            let changed =
+                Section::ALL.iter().filter(|section| section.0.is_on_by_default() == by_default && self.shows(section.0) != by_default);
+            List(changed.map(|section| section.1.to_string()).collect()).save(name);
+        }
     }
 }
 
-/// A stored list of what the user unchecked. Storing the unchecked ones means that
-/// a newly connected adapter counts by default.
+/// A stored list. For adapters it holds what the user unchecked, so that a newly connected one counts by default.
 #[derive(Clone, Default)]
-pub struct Hidden(Vec<String>);
+pub struct List(Vec<String>);
 
-impl Hidden {
+impl List {
     pub fn load(name: &str) -> Self {
         Self(CURRENT_USER.open(SETTINGS).and_then(|key| key.get_multi_string(name)).unwrap_or_default())
     }
@@ -340,12 +372,12 @@ impl Hidden {
     }
 
     pub fn contains(&self, id: &str) -> bool {
-        self.0.iter().any(|hidden| hidden == id)
+        self.0.iter().any(|other| other == id)
     }
 
     pub fn toggle(&mut self, id: &str, name: &str) {
         if self.contains(id) {
-            self.0.retain(|hidden| hidden != id);
+            self.0.retain(|other| other != id);
         } else {
             self.0.push(id.to_string());
         }
@@ -366,6 +398,7 @@ mod tests {
             font: Font::System,
             size: Size::Standard,
             weight: Weight::Standard,
+            temperature: TemperatureUnit::Celsius,
             sections: vec![Section::Network, Section::Power],
         };
         // Without a battery, power is on but not shown.

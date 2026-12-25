@@ -1,0 +1,119 @@
+//! CPU and mainboard temperature. Windows only hands them to a driver, so they come from a service with admin rights,
+//! windows/sensors, which the user sets up from the menu. The service writes to the registry, where NetMet reads.
+
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::SystemInformation::{GetTickCount64, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_UNKNOWN};
+use windows::Win32::System::Threading::{GetCurrentProcess, IsWow64Process2};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_ICONINFORMATION, MB_OKCANCEL, MB_SETFOREGROUND, MessageBoxW, SW_SHOWNORMAL};
+use windows::core::{HSTRING, PCWSTR, w};
+use windows_registry::LOCAL_MACHINE;
+
+/// The version of the service that comes with this NetMet. It only changes when the service does, because replacing it needs admin rights.
+const VERSION: &str = include_str!("../sensors/version.txt");
+const PROGRAM: &str = "NetMetSensors.exe";
+const VALUES: &str = r"SOFTWARE\NetMet\Sensors";
+const INSTALLED: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\NetMetSensors";
+/// In milliseconds. The service writes every two seconds.
+const MAXIMUM_AGE: u64 = 10_000;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sensors {
+    /// In °C.
+    pub cpu: Option<f64>,
+    pub board: Option<f64>,
+    /// Set if the mainboard does not say which of its sensors is the right one.
+    pub board_sensor: Option<String>,
+}
+
+/// None if the service is not set up. Without a recent reading, the values are missing.
+pub fn read() -> Option<Sensors> {
+    LOCAL_MACHINE.open(INSTALLED).ok()?;
+    Some(values().unwrap_or_default())
+}
+
+fn values() -> Option<Sensors> {
+    let key = LOCAL_MACHINE.open(VALUES).ok()?;
+    // SAFETY: Plain call without arguments.
+    let age = unsafe { GetTickCount64() }.checked_sub(key.get_u64("Updated").ok()?)?;
+    if age > MAXIMUM_AGE {
+        return None;
+    }
+    // In tenths of a degree.
+    let degrees = |name| key.get_u32(name).ok().map(|value| f64::from(value) / 10.0);
+    Some(Sensors { cpu: degrees("Cpu"), board: degrees("Mainboard"), board_sensor: key.get_string("MainboardSensor").ok() })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Service {
+    /// This copy of NetMet cannot set it up.
+    Unavailable,
+    Missing,
+    Outdated,
+    Current,
+}
+
+pub fn service() -> Service {
+    let installed = LOCAL_MACHINE.open(INSTALLED).and_then(|key| key.get_string("DisplayVersion"));
+    match installed {
+        // Another user of this PC may have a newer NetMet and with it a newer service.
+        Ok(version) if numbers(&version) >= numbers(VERSION) => Service::Current,
+        _ if !is_x64() || !setup().exists() => Service::Unavailable,
+        Ok(_) => Service::Outdated,
+        Err(_) => Service::Missing,
+    }
+}
+
+fn numbers(version: &str) -> Vec<u32> {
+    version.trim().split('.').map(|part| part.parse().unwrap_or(0)).collect()
+}
+
+/// The driver has to match the processor. On Arm, NetMet itself runs emulated.
+fn is_x64() -> bool {
+    let (mut process, mut machine) = (IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_FILE_MACHINE_UNKNOWN);
+    // SAFETY: Both pointers are valid.
+    unsafe { IsWow64Process2(GetCurrentProcess(), &mut process, Some(&mut machine)) }.is_ok() && machine == IMAGE_FILE_MACHINE_AMD64
+}
+
+fn setup() -> PathBuf {
+    std::env::current_exe().unwrap_or_default().with_file_name(PROGRAM)
+}
+
+/// Asks first, then hands over to NetMetSensors.exe, for which Windows asks for admin rights.
+pub fn set_up(window: HWND) {
+    let text = w!("Die Temperatur von CPU und Mainboard gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein:\n\n\
+         • den Treiber PawnIO (Open Source)\n\
+         • den Dienst „NetMet Sensoren“, der mit Systemrechten läuft\n\n\
+         Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit wieder.");
+    // SAFETY: Plain call with valid texts.
+    if unsafe { MessageBoxW(Some(window), text, w!("NetMet"), MB_OKCANCEL | MB_ICONINFORMATION | MB_SETFOREGROUND) } == IDOK {
+        run(window, &setup(), w!("install"));
+    }
+}
+
+/// Runs the installed copy, which only an administrator can have changed. It asks before it removes anything.
+pub fn remove(window: HWND) {
+    if let Ok(folder) = LOCAL_MACHINE.open(INSTALLED).and_then(|key| key.get_string("InstallLocation")) {
+        run(window, &PathBuf::from(folder).join(PROGRAM), w!("uninstall"));
+    }
+}
+
+fn run(window: HWND, program: &Path, argument: PCWSTR) {
+    let file: Vec<u16> = program.as_os_str().encode_wide().collect();
+    // SAFETY: Plain call with valid texts. If the user says no to Windows, nothing happens.
+    unsafe { ShellExecuteW(Some(window), w!("runas"), &HSTRING::from_wide(&file), argument, None, SW_SHOWNORMAL) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_are_compared_as_numbers() {
+        assert!(numbers("1.10.0") > numbers("1.9.0"));
+        assert!(numbers(VERSION) >= numbers("1.0.0"));
+        assert_eq!(numbers(VERSION).len(), 3);
+    }
+}

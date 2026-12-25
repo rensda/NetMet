@@ -11,8 +11,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private lazy var start = clock.now
     private static let startAtLoginKey = "startAtLogin"
     private var meter = RateMeter()
+    private var diskMeter = RateMeter()
     private var cpuMeter = CPUMeter()
     private let memoryReader = MemoryReader()
+    private let gpuReader = GPUReader()
+    private let temperatureReader = TemperatureReader()
     private let powerReader = PowerReader()
     private var readings = Readings()
     private var timer: Timer?
@@ -68,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         timer?.invalidate()
         let interval = RefreshRate.current.seconds
         // Readings taken at another rate would distort the graph.
-        readings.history = RateHistory(interval: interval)
+        resetHistories()
         // The first reading comes early so that slow rates do not start with an empty display.
         let timer = Timer(fireAt: Date() + min(1, interval), interval: interval, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
         timer.tolerance = interval / 10
@@ -77,26 +80,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         RunLoop.main.add(timer, forMode: .common)
     }
 
+    private func resetHistories() {
+        let interval = RefreshRate.current.seconds
+        readings.history = RateHistory(interval: interval)
+        readings.diskHistory = RateHistory(interval: interval)
+    }
+
     @objc private func refresh() {
         let elapsed = start.duration(to: clock.now).components
         let time = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
         let rate = meter.update(counters: NetworkCounters.read(), time: time, isIncluded: selection.includes)
         // After sleep the old values no longer lead up to the new ones.
-        let interval = RefreshRate.current.seconds
-        if time - lastRefresh > max(5, 3 * interval) { readings.history = RateHistory(interval: interval) }
+        if time - lastRefresh > max(5, 3 * RefreshRate.current.seconds) { resetHistories() }
         lastRefresh = time
         readings.history.append(rate)
+        let disks = DiskCounters.read()
+        if !disks.isEmpty { readings.diskHistory.append(diskMeter.update(counters: disks, time: time)) }
 
         readings.cpu = cpuMeter.update()
         readings.memory = memoryReader.read()
+        readings.gpu = gpuReader.read()
+        readings.temperatures = temperatureReader.read()
         readings.power = powerReader.read()
         updateImage()
     }
 
     private func updateImage() {
         let image = StatusImage(
-            readings: readings, sections: Section.visible, badge: pendingUpdate != nil,
-            layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current
+            readings: readings, sections: Section.visible(), badge: pendingUpdate != nil,
+            layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current, temperatureUnit: .current
         )
         statusItem.button?.image = image.make()
         updateDetails()
@@ -146,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
             item.isEnabled = font.has(choice)
             item.state = choice == font.available(.current) ? .on : .off
         })
+        menu.addItem(submenu("Temperatur", action: #selector(chooseTemperatureUnit)) { (_: TemperatureUnit, _) in })
         menu.addItem(submenu("Aktualisierung", action: #selector(chooseRefreshRate)) { (_: RefreshRate, _) in })
         menu.addItem(.separator())
 
@@ -162,28 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
 
     /// Values that are too long for the menu bar.
     private var details: [String] {
-        var lines: [String] = []
-        if let cpu = readings.cpu {
-            lines.append("CPU: \(Int((cpu * 100).rounded())) %")
-        }
-        if let memory = readings.memory {
-            let used = ByteCountFormatter.string(fromByteCount: Int64(memory.used), countStyle: .memory)
-            let total = ByteCountFormatter.string(fromByteCount: Int64(memory.total), countStyle: .memory)
-            lines.append("RAM: \(used) von \(total)")
-        }
-        guard let power = readings.power else { return lines + ["Strom: auf diesem Mac nicht messbar"] }
-        if let system = power.system {
-            lines.append("Verbrauch: \(WattFormatter.string(system))")
-        }
-        if power.isConnected {
-            let input = power.input.map { WattFormatter.string($0) } ?? "angeschlossen"
-            lines.append("Netzteil: \(input)" + (power.adapterRating.map { " von maximal \($0) W" } ?? ""))
-        }
-        if let battery = power.battery {
-            lines.append(battery > 0.05 ? "Akku lädt mit \(WattFormatter.string(battery))"
-                : battery < -0.05 ? "Akku gibt \(WattFormatter.string(-battery)) ab" : "Akku lädt nicht")
-        }
-        return lines
+        readings.details(temperatureUnit: .current)
     }
 
     /// Keeps the values at the top of the menu live while it is open.
@@ -207,11 +199,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
 
     private func sectionsItem() -> NSMenuItem {
         let menu = NSMenu()
+        let visible = Section.visible()
         for section in Section.allCases {
             let item = menu.addItem(withTitle: section.title, action: #selector(toggleSection), keyEquivalent: "")
             item.target = self
             item.representedObject = section.rawValue
-            item.state = Section.visible.contains(section) ? .on : .off
+            item.state = visible.contains(section) ? .on : .off
         }
         let parent = NSMenuItem(title: "In der Menüleiste", action: nil, keyEquivalent: "")
         parent.submenu = menu
@@ -264,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     @objc private func chooseFont(_ sender: NSMenuItem) { choose(FontStyle.self, from: sender) }
     @objc private func chooseFontSize(_ sender: NSMenuItem) { choose(FontSize.self, from: sender) }
     @objc private func chooseFontWeight(_ sender: NSMenuItem) { choose(FontWeight.self, from: sender) }
+    @objc private func chooseTemperatureUnit(_ sender: NSMenuItem) { choose(TemperatureUnit.self, from: sender) }
 
     private func choose<Choice: MenuChoice>(_: Choice.Type, from item: NSMenuItem) {
         guard let choice = (item.representedObject as? String).flatMap(Choice.init) else { return }

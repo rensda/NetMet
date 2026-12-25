@@ -1,0 +1,229 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.ServiceProcess;
+using System.Threading;
+using Microsoft.Win32;
+
+/// Sets up and removes the service and its driver.
+static class Setup {
+    public const string ServiceName = "NetMetSensors";
+    const string Uninstalls = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\";
+    const string Entry = Uninstalls + ServiceName;
+    const string DriverEntry = Uninstalls + "PawnIO";
+    const string DriverSetup = "PawnIO_setup.exe";
+    const string DriverMark = "InstalledPawnIO";
+    const int RestartRequired = 3010;
+    const int DelayUntilRestart = 4;
+
+    // Only administrators can write here, so nobody else can swap the program that runs with all rights.
+    static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetMet Sensoren");
+    static readonly string Exe = Path.Combine(Folder, "NetMetSensors.exe");
+    static readonly string System32 = Environment.SystemDirectory;
+
+    /// Whether the driver came with NetMet. Another version means that someone else has replaced it since.
+    public static bool InstalledDriver {
+        get {
+            using var entry = Registry.LocalMachine.OpenSubKey(Entry);
+            return Parse(entry?.GetValue(DriverMark) as string) is Version own && own == VersionOf(DriverEntry);
+        }
+    }
+
+    /// Returns what the user should know, or null.
+    public static string? Install() {
+        using var entry = Registry.LocalMachine.CreateSubKey(Entry);
+        var own = Assembly.GetExecutingAssembly().GetName().Version;
+        // Every user of this PC has their own NetMet, perhaps an older one.
+        if (VersionOf(Entry) is Version installed && installed > own) throw new InvalidOperationException("Eine neuere Version ist bereits eingerichtet.");
+
+        // Written first, so that whatever comes next can be removed again.
+        entry.SetValue("DisplayName", "NetMet Sensoren");
+        entry.SetValue("Publisher", "Rene Leitner");
+        entry.SetValue("DisplayIcon", Exe);
+        entry.SetValue("InstallLocation", Folder);
+        entry.SetValue("UninstallString", $"\"{Exe}\" uninstall");
+        entry.SetValue("QuietUninstallString", $"\"{Exe}\" uninstall silent");
+        entry.SetValue("NoModify", 1);
+        entry.SetValue("NoRepair", 1);
+        // Set again at the end, so that NetMet offers the setup again after a failure.
+        entry.DeleteValue("DisplayVersion", throwOnMissingValue: false);
+
+        Stop();
+        try {
+            return SetUp(entry, own);
+        } catch {
+            // Better an older service than none.
+            StartAgain();
+            throw;
+        }
+    }
+
+    static string? SetUp(RegistryKey entry, Version own) {
+        // A service that crashed leaves its last values behind.
+        SensorService.RemoveValues();
+        Directory.CreateDirectory(Folder);
+        var self = Assembly.GetExecutingAssembly().Location;
+        if (!string.Equals(self, Exe, StringComparison.OrdinalIgnoreCase)) {
+            Discard(Exe);
+            File.Copy(self, Exe);
+        }
+        var restart = InstallDriver(entry, Path.Combine(Path.GetDirectoryName(self), DriverSetup));
+
+        // It starts with Windows, even if someone had switched it off. The driver only answers to the system and to
+        // administrators, so no smaller account will do.
+        Run("sc.exe", $"{(ServiceExists ? "config" : "create")} {ServiceName} binPath= \"\\\"{Exe}\\\" service\" start= auto DisplayName= \"NetMet Sensoren\"");
+        Run("sc.exe", $"description {ServiceName} \"Misst die Temperatur von CPU und Mainboard für NetMet.\"");
+        Run("sc.exe", $"failure {ServiceName} reset= 86400 actions= restart/60000/restart/60000//");
+        // Of all the rights of the system account, the service keeps only the one that every program has.
+        Run("sc.exe", $"privs {ServiceName} SeChangeNotifyPrivilege");
+        using (var service = new ServiceController(ServiceName)) {
+            service.Start();
+            service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
+            // Running only means that it has started to look for sensors.
+            if (!Wait(30, () => SensorService.HasMeasured || !IsRunning(service)) || !IsRunning(service)) {
+                throw new InvalidOperationException("Der Dienst wurde eingerichtet, misst aber nicht. Näheres steht in der Ereignisanzeige von Windows unter „Anwendung“.");
+            }
+        }
+        entry.SetValue("DisplayVersion", own.ToString(3));
+        if (restart) return "Der Treiber PawnIO ist eingerichtet. Die Messung beginnt nach einem Neustart von Windows.";
+        // Some sensors only answer the second time.
+        if (Wait(5, () => SensorService.HasFoundSensors)) return null;
+        return "Der Dienst läuft, findet auf diesem PC aber keine Temperatur von CPU oder Mainboard.";
+    }
+
+    /// Returns what the user should know, or null.
+    public static string? Uninstall(bool withDriver) {
+        Stop();
+        if (ServiceExists) Run("sc.exe", $"delete {ServiceName}");
+        SensorService.RemoveValues();
+        Registry.LocalMachine.DeleteSubKeyTree(Entry, throwOnMissingSubKey: false);
+        Discard(Exe);
+        Wait(10, () => !Directory.Exists(Folder) || Try(() => Directory.Delete(Folder, recursive: true)));
+        // Last, because the driver has its own entry among the installed apps, where it can be removed too.
+        if (!withDriver || VersionOf(DriverEntry) == null) return null;
+        try {
+            RemoveDriver();
+            return null;
+        } catch (Exception error) {
+            return $"Der Dienst ist entfernt, der Treiber PawnIO aber nicht: {error.Message}\n\nEr steht in den Windows-Einstellungen unter den installierten Apps.";
+        }
+    }
+
+    /// Windows lets nobody delete or overwrite a program that is still running, not even itself, but it can be moved.
+    static void Discard(string program) {
+        if (!File.Exists(program)) return;
+        var target = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp", $"NetMetSensors-{Guid.NewGuid():N}.tmp");
+        // A virus scanner may hold it for a moment.
+        Wait(10, () => Try(() => File.Move(program, target)));
+        if (!Try(() => File.Delete(target))) MoveFileEx(target, null, DelayUntilRestart);
+    }
+
+    static bool Try(Action action) {
+        try {
+            action();
+            return true;
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+            return false;
+        }
+    }
+
+    /// Returns whether Windows has to be restarted before the driver works.
+    static bool InstallDriver(RegistryKey entry, string source) {
+        // Checked and run where only administrators can change it.
+        var setup = Path.Combine(Folder, DriverSetup);
+        File.Copy(source, setup, overwrite: true);
+        try {
+            if (Hash(setup) != ExpectedHash) throw new InvalidOperationException($"{DriverSetup} ist beschädigt. Bitte NetMet neu installieren.");
+            var own = Parse(FileVersionInfo.GetVersionInfo(setup).FileVersion) ?? throw new InvalidOperationException($"{DriverSetup} nennt keine Version.");
+            var restart = false;
+            if (VersionOf(DriverEntry) is Version installed) {
+                if (installed >= own) return false;
+                // Another program's driver is none of our business unless it is too old for LibreHardwareMonitor.
+                if (!InstalledDriver) {
+                    if (installed.Major >= 2) return false;
+                    throw new InvalidOperationException($"Der vorhandene Treiber PawnIO {installed} ist zu alt. Bitte erst in den Windows-Einstellungen entfernen und dann noch einmal versuchen.");
+                }
+                // Its setup does not replace every older version.
+                restart = RemoveDriver();
+            }
+            // Written first, so that the driver is not forgotten if anything goes wrong.
+            entry.SetValue(DriverMark, own.ToString());
+            return Run(setup, "-install -silent", RestartRequired) == RestartRequired || restart;
+        } finally {
+            if (VersionOf(DriverEntry) == null) entry.DeleteValue(DriverMark, throwOnMissingValue: false);
+            Discard(setup);
+        }
+    }
+
+    static string ExpectedHash => Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().Single(data => data.Key == "DriverSetup").Value;
+
+    static string Hash(string file) {
+        using var algorithm = SHA256.Create();
+        using var stream = File.OpenRead(file);
+        return string.Concat(algorithm.ComputeHash(stream).Select(value => value.ToString("x2")));
+    }
+
+    static bool RemoveDriver() {
+        using var driver = Registry.LocalMachine.OpenSubKey(DriverEntry);
+        return Run(Path.Combine((string)driver.GetValue("InstallLocation"), "uninstall.exe"), "-uninstall -silent", RestartRequired) == RestartRequired;
+    }
+
+    static Version? VersionOf(string key) {
+        using var entry = Registry.LocalMachine.OpenSubKey(key);
+        return Parse(entry?.GetValue("DisplayVersion") as string);
+    }
+
+    /// Three numbers. Otherwise 2.2.0.0 would be newer than 2.2.0.
+    static Version? Parse(string? text) =>
+        Version.TryParse(text, out var version) ? new Version(version.Major, version.Minor, Math.Max(version.Build, 0)) : null;
+
+    static bool Wait(int seconds, Func<bool> condition) {
+        for (var end = DateTime.UtcNow.AddSeconds(seconds); DateTime.UtcNow < end; Thread.Sleep(250)) {
+            if (condition()) return true;
+        }
+        return condition();
+    }
+
+    static bool IsRunning(ServiceController service) {
+        service.Refresh();
+        return service.Status == ServiceControllerStatus.Running;
+    }
+
+    static bool ServiceExists => Array.Exists(ServiceController.GetServices(), service => service.ServiceName == ServiceName);
+
+    static void StartAgain() {
+        if (!File.Exists(Exe) || !ServiceExists) return;
+        using var service = new ServiceController(ServiceName);
+        try {
+            if (service.Status == ServiceControllerStatus.Stopped) service.Start();
+        } catch (InvalidOperationException) {
+            // The user already gets to see the first error.
+        }
+    }
+
+    static void Stop() {
+        if (!ServiceExists) return;
+        using var service = new ServiceController(ServiceName);
+        if (service.Status == ServiceControllerStatus.Stopped) return;
+        if (service.Status != ServiceControllerStatus.StopPending) service.Stop();
+        service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+    }
+
+    /// Runs a program and waits for it. A name without a folder means one that belongs to Windows.
+    static int Run(string program, string arguments, int alsoFine = 0) {
+        var path = Path.Combine(System32, program);
+        using var process = Process.Start(new ProcessStartInfo(path, arguments) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = System32 });
+        process.WaitForExit();
+        if (process.ExitCode != 0 && process.ExitCode != alsoFine) {
+            throw new InvalidOperationException($"{Path.GetFileName(program)} {arguments.Split(' ')[0]}: Fehler {process.ExitCode}");
+        }
+        return process.ExitCode;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern bool MoveFileEx(string source, string? target, int flags);
+}

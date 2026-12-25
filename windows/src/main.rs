@@ -1,9 +1,11 @@
-//! NetMet for Windows 11: shows network throughput, CPU, RAM and power live in the taskbar.
+//! NetMet for Windows 11: shows network throughput, disks, load, temperatures and power live in the taskbar.
 #![windows_subsystem = "windows"]
 
 mod draw;
+mod gpu;
 mod look;
 mod measure;
+mod sensors;
 mod sources;
 mod space;
 mod startup;
@@ -11,8 +13,10 @@ mod taskbar;
 mod update;
 
 use draw::{Artist, Readings};
-use look::{Choice, Colors, Font, Graph, Hidden, Layout, Look, Refresh, Section, Size, Weight};
-use measure::{CpuMeter, Formatter, Power, RateHistory, RateMeter, percent};
+use gpu::{Gpu, GpuReader};
+use look::{Choice, Colors, Font, Graph, Layout, List, Look, Refresh, Section, Size, Weight};
+use measure::{CpuMeter, Formatter, Memory, Power, RateHistory, RateMeter, TemperatureUnit, percent};
+use sensors::Service;
 use std::cell::RefCell;
 use std::time::Instant;
 use taskbar::Taskbar;
@@ -49,13 +53,15 @@ struct App {
     hook: HWINEVENTHOOK,
     look: Look,
     refresh: Refresh,
-    hidden_adapters: Hidden,
+    hidden_adapters: List,
     dark: bool,
     can_update: bool,
     start: Instant,
     last_refresh: f64,
     rate_meter: RateMeter,
+    disk_meter: RateMeter,
     cpu_meter: CpuMeter,
+    gpu_reader: GpuReader,
     readings: Readings,
     menu_is_open: bool,
 }
@@ -72,6 +78,9 @@ enum Action {
     Size(Size),
     Weight(Weight),
     Refresh(Refresh),
+    TemperatureUnit(TemperatureUnit),
+    /// Asks the user something, so the app must not be borrowed meanwhile. See `open_menu`.
+    Ask(fn(HWND)),
     Startup,
     Update,
     Quit,
@@ -125,14 +134,26 @@ fn main() -> Result<()> {
             hook: HWINEVENTHOOK::default(),
             look: Look::load(),
             refresh,
-            hidden_adapters: Hidden::load(HIDDEN_ADAPTERS),
+            hidden_adapters: List::load(HIDDEN_ADAPTERS),
             dark: taskbar_is_dark(),
             can_update: update::start(window),
             start: Instant::now(),
             last_refresh: 0.0,
             rate_meter: RateMeter::default(),
+            disk_meter: RateMeter::default(),
             cpu_meter: CpuMeter::default(),
-            readings: Readings { history: RateHistory::new(refresh.seconds()), cpu: None, memory: None, power: None },
+            gpu_reader: GpuReader::default(),
+            readings: Readings {
+                history: RateHistory::new(refresh.seconds()),
+                disk: RateHistory::new(refresh.seconds()),
+                has_disk: false,
+                cpu: None,
+                memory: None,
+                gpus: Vec::new(),
+                has_gpu_temperature: false,
+                sensors: None,
+                power: None,
+            },
             menu_is_open: false,
         };
         app.measure();
@@ -235,7 +256,7 @@ impl App {
     fn start_timer(&mut self) {
         let seconds = self.refresh.seconds();
         // Readings taken at another rate would distort the graph.
-        self.readings.history = RateHistory::new(seconds);
+        self.forget_rates();
         // SAFETY: The window belongs to this thread.
         unsafe {
             SetTimer(Some(self.window), TIMER, (seconds * 1000.0) as u32, None);
@@ -246,21 +267,38 @@ impl App {
         }
     }
 
+    fn forget_rates(&mut self) {
+        let empty = RateHistory::new(self.refresh.seconds());
+        (self.readings.history, self.readings.disk) = (empty.clone(), empty);
+    }
+
     fn measure(&mut self) {
         let time = self.start.elapsed().as_secs_f64();
         let counters = sources::adapters().into_iter().map(|adapter| (adapter.id, adapter.counters)).collect();
         let rate = self.rate_meter.update(counters, time, |id| !self.hidden_adapters.contains(id));
         // After sleep the old values no longer lead up to the new ones.
-        let interval = self.refresh.seconds();
-        if time - self.last_refresh > (3.0 * interval).max(5.0) {
-            self.readings.history = RateHistory::new(interval);
+        if time - self.last_refresh > (3.0 * self.refresh.seconds()).max(5.0) {
+            self.forget_rates();
         }
         self.last_refresh = time;
         self.readings.history.push(rate);
+        let disks = sources::disks();
+        self.readings.has_disk = !disks.is_empty();
+        self.readings.disk.push(self.disk_meter.update(disks, time, |_| true));
         self.readings.cpu = sources::cpu_ticks().and_then(|ticks| self.cpu_meter.update(ticks));
         self.readings.memory = sources::memory();
+        self.readings.gpus = self.gpu_reader.read(time);
+        if self.look.shows(Section::GpuTemperature) {
+            self.read_gpu_temperatures();
+        }
+        self.readings.sensors = sensors::read();
         self.readings.power = sources::power();
         self.draw();
+    }
+
+    fn read_gpu_temperatures(&mut self) {
+        self.gpu_reader.read_temperatures(&mut self.readings.gpus);
+        self.readings.has_gpu_temperature = self.readings.gpus.first().is_some_and(|gpu| self.gpu_reader.has_thermometer(gpu));
     }
 
     fn draw(&mut self) {
@@ -306,18 +344,35 @@ impl App {
 
     /// The sections this device can show.
     fn present_sections(&self) -> Vec<Section> {
-        let sections = Section::ALL.iter().map(|section| section.0);
-        sections.filter(|section| *section != Section::Power || self.readings.power.is_some()).collect()
+        Section::ALL.iter().map(|section| section.0).filter(|section| self.readings.has(*section)).collect()
     }
 
     /// Values that are too long for the taskbar.
     fn details(&self) -> Vec<String> {
         let mut lines = Vec::new();
-        if let Some(cpu) = self.readings.cpu {
-            lines.push(format!("CPU: {}", percent(cpu)));
+        let size = |memory: Memory| format!("{} von {}", self.formatter.gigabytes(memory.used), self.formatter.gigabytes(memory.total));
+        let degrees = |celsius| self.formatter.temperature(celsius, self.look.temperature);
+        let sensors = self.readings.sensors.clone().unwrap_or_default();
+        let cpu: Vec<_> = self.readings.cpu.map(percent).into_iter().chain(sensors.cpu.map(degrees)).collect();
+        if !cpu.is_empty() {
+            lines.push(format!("CPU: {}", cpu.join(", ")));
         }
         if let Some(memory) = self.readings.memory {
-            lines.push(format!("RAM: {} von {}", self.formatter.gigabytes(memory.used), self.formatter.gigabytes(memory.total)));
+            lines.push(format!("RAM: {}", size(memory)));
+        }
+        for Gpu { name, load, memory, temperature, .. } in &self.readings.gpus {
+            let memory = memory.map(|memory| format!("VRAM {}", size(memory)));
+            let values: Vec<_> = [load.map(percent), temperature.map(degrees), memory].into_iter().flatten().collect();
+            lines.push(format!("{name}: {}", values.join(", ")));
+        }
+        if let Some(board) = sensors.board {
+            let sensor = sensors.board_sensor.map_or(String::new(), |name| format!(" (Sensor „{name}“)"));
+            lines.push(format!("Mainboard: {}{sensor}", degrees(board)));
+        }
+        if self.readings.has_disk {
+            let disk = self.readings.disk.last();
+            let rate = |rate| self.formatter.disk_rate(rate, rate);
+            lines.push(format!("Festplatte: liest {}, schreibt {}", rate(disk.download), rate(disk.upload)));
         }
         lines.push(match self.readings.power {
             None => "Strom: ohne Akku nicht messbar".into(),
@@ -370,6 +425,19 @@ impl App {
                 menu.disable(weights, position);
             }
         }
+        let temperature = menu.choices(root, "Temperatur", self.look.temperature, Action::TemperatureUnit)?;
+        let service = sensors::service();
+        if service != Service::Unavailable {
+            menu.separator(temperature)?;
+        }
+        match service {
+            Service::Unavailable => {}
+            Service::Missing => menu.item(temperature, "CPU und Mainboard messen …", false, Action::Ask(sensors::set_up))?,
+            Service::Outdated => {
+                menu.item(temperature, "Dienst für CPU und Mainboard aktualisieren …", false, Action::Ask(sensors::set_up))?
+            }
+            Service::Current => menu.item(temperature, "CPU und Mainboard messen …", true, Action::Ask(sensors::remove))?,
+        }
         menu.choices(root, "Aktualisierung", self.refresh, Action::Refresh)?;
         menu.separator(root)?;
 
@@ -393,7 +461,13 @@ impl App {
                 // The old values include or lack this adapter's traffic.
                 self.start_timer();
             }
-            Action::Section(section) => self.look.toggle(section, &self.present_sections()),
+            Action::Section(section) => {
+                self.look.toggle(section, &self.present_sections());
+                // Otherwise it would only show up with the next refresh.
+                if self.look.shows(Section::GpuTemperature) {
+                    self.read_gpu_temperatures();
+                }
+            }
             Action::Layout(choice) => choose(&mut self.look.layout, choice),
             Action::Graph(choice) => choose(&mut self.look.graph, choice),
             Action::Colors(choice) => choose(&mut self.look.colors, choice),
@@ -404,6 +478,8 @@ impl App {
                 choose(&mut self.refresh, choice);
                 self.start_timer();
             }
+            Action::TemperatureUnit(choice) => choose(&mut self.look.temperature, choice),
+            Action::Ask(_) => return,
             Action::Startup => match startup::status() {
                 startup::Status::Blocked => {
                     // SAFETY: Opens the page of the Windows settings where autostart was switched off.
@@ -428,6 +504,7 @@ fn open_menu() {
         if std::mem::replace(&mut app.menu_is_open, true) {
             return None;
         }
+        app.read_gpu_temperatures();
         let menu = app.menu().ok();
         app.menu_is_open = menu.is_some();
         menu.map(|menu| (app.window, menu))
@@ -435,12 +512,14 @@ fn open_menu() {
     let Some(Some((window, menu))) = menu else { return };
     // The app is not borrowed here, so the display stays live while the menu is open.
     let action = menu.choose(window);
-    with_app(|app| {
-        app.menu_is_open = false;
-        if let Some(action) = action {
-            app.perform(action);
+    with_app(|app| app.menu_is_open = false);
+    match action {
+        Some(Action::Ask(ask)) => ask(window),
+        Some(action) => {
+            with_app(|app| app.perform(action));
         }
-    });
+        None => {}
+    }
 }
 
 /// A menu that knows what its items do.

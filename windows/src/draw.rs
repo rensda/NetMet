@@ -1,7 +1,9 @@
-//! Draws the display: an optional graph, then up to three columns of one or two lines.
+//! Draws the display: an optional graph, then columns of one or two lines.
 
+use crate::gpu::Gpu;
 use crate::look::{Colors, Font, Graph, Layout, Look, Section, Weight};
-use crate::measure::{Formatter, Memory, Power, Rate, RateHistory, percent};
+use crate::measure::{Formatter, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
+use crate::sensors::Sensors;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -14,10 +16,34 @@ use windows_numerics::{Matrix3x2, Vector2};
 /// Everything measured in one refresh.
 pub struct Readings {
     pub history: RateHistory,
+    /// What is read from (download) and written to (upload) all drives.
+    pub disk: RateHistory,
+    /// Whether Windows counts what the drives do.
+    pub has_disk: bool,
     pub cpu: Option<f64>,
     pub memory: Option<Memory>,
+    /// The display shows the first one, the menu all.
+    pub gpus: Vec<Gpu>,
+    /// Whether the first one has ever reported a temperature.
+    pub has_gpu_temperature: bool,
+    /// None if the service for CPU and mainboard temperature is not set up.
+    pub sensors: Option<Sensors>,
     /// None on a device without a battery.
     pub power: Option<Power>,
+}
+
+impl Readings {
+    /// Whether this device can show the section.
+    pub fn has(&self, section: Section) -> bool {
+        match section {
+            Section::Network | Section::Cpu | Section::Memory => true,
+            Section::Disk => self.has_disk,
+            Section::Gpu | Section::VideoMemory => !self.gpus.is_empty(),
+            Section::GpuTemperature => self.has_gpu_temperature,
+            Section::CpuTemperature | Section::BoardTemperature => self.sensors.is_some(),
+            Section::Power => self.power.is_some(),
+        }
+    }
 }
 
 // All sizes are in units of 1/96 inch, as in the rest of Windows.
@@ -54,6 +80,10 @@ struct Column {
     samples: &'static [&'static str],
     size: f32,
 }
+
+/// Not every font has digits of equal width. Up to 199 °C or 299 °F, no temperature is wider than all of these.
+const CELSIUS_SAMPLES: &[&str] = &["100 °C", "111 °C", "122 °C", "133 °C", "144 °C", "155 °C", "166 °C", "177 °C", "188 °C", "199 °C"];
+const FAHRENHEIT_SAMPLES: &[&str] = &["200 °F", "211 °F", "222 °F", "233 °F", "244 °F", "255 °F", "266 °F", "277 °F", "288 °F", "299 °F"];
 
 /// How all texts of one display are set, apart from their size.
 #[derive(Clone, Copy)]
@@ -463,6 +493,7 @@ fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
 
 fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) -> Vec<Column> {
     let (primary, secondary) = look.colors.pair(dark);
+    let shows = |section| look.shows(section) && readings.has(section);
     let mut columns = Vec::new();
     let column = |lines: Vec<Line>, samples| {
         let (small, large) = look.size.units();
@@ -470,7 +501,8 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
         Column { lines, samples, size }
     };
 
-    if look.shows(Section::Network) {
+    // Without any section there would be nothing left to click, for example after the only one shown went away with its service.
+    if shows(Section::Network) || !Section::ALL.iter().any(|section| shows(section.0)) {
         let line = |label, color, value: fn(&Rate) -> f64| Line {
             label: Label::Text(label),
             text: formatter.rate(value(&readings.history.last()), readings.history.recent_peak(value)),
@@ -483,21 +515,58 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
         columns.push(column(lines, &["99,9 Mbit/s", "99,9 Gbit/s", "999 kbit/s"]));
     }
 
-    let mut load = Vec::new();
+    if shows(Section::Disk) {
+        let line = |label, color, value: fn(&Rate) -> f64| Line {
+            label: Label::Text(label),
+            text: formatter.disk_rate(value(&readings.disk.last()), readings.disk.recent_peak(value)),
+            color,
+        };
+        let lines = vec![line("L", secondary, |rate| rate.download), line("S", primary, |rate| rate.upload)];
+        columns.push(column(lines, &["99,9 MB/s", "99,9 GB/s", "999 kB/s"]));
+    }
+
+    let line = |section, label, text, color| shows(section).then_some(Line { label: Label::Text(label), text, color });
     let share = |share: Option<f64>| share.map_or("– %".into(), percent);
-    if look.shows(Section::Cpu) {
-        load.push(Line { label: Label::Text("CPU"), text: share(readings.cpu), color: secondary });
+    let used = |memory: Option<Memory>| share(memory.map(|memory| memory.used as f64 / memory.total as f64));
+    let gpu = readings.gpus.first();
+    for load in [
+        [line(Section::Cpu, "CPU", share(readings.cpu), secondary), line(Section::Memory, "RAM", used(readings.memory), primary)],
+        [
+            line(Section::Gpu, "GPU", share(gpu.and_then(|gpu| gpu.load)), secondary),
+            line(Section::VideoMemory, "VRAM", used(gpu.and_then(|gpu| gpu.memory)), primary),
+        ],
+    ] {
+        let lines: Vec<_> = load.into_iter().flatten().collect();
+        if !lines.is_empty() {
+            columns.push(column(lines, &["100 %"]));
+        }
     }
-    if look.shows(Section::Memory) {
-        let used = readings.memory.map(|memory| memory.used as f64 / memory.total as f64);
-        load.push(Line { label: Label::Text("RAM"), text: share(used), color: primary });
-    }
-    if !load.is_empty() {
-        columns.push(column(load, &["100 %"]));
+
+    let degrees = |value: Option<f64>| match value {
+        Some(celsius) => formatter.temperature(celsius, look.temperature),
+        None => format!("– {}", if look.temperature == TemperatureUnit::Celsius { "°C" } else { "°F" }),
+    };
+    let samples: &[&str] = if look.temperature == TemperatureUnit::Celsius { CELSIUS_SAMPLES } else { FAHRENHEIT_SAMPLES };
+    let sensors = readings.sensors.as_ref();
+    let temperatures = [
+        line(Section::CpuTemperature, "CPU", degrees(sensors.and_then(|sensors| sensors.cpu)), secondary),
+        line(Section::GpuTemperature, "GPU", degrees(gpu.and_then(|gpu| gpu.temperature)), secondary),
+        line(Section::BoardTemperature, "MB", degrees(sensors.and_then(|sensors| sensors.board)), secondary),
+    ];
+    let mut temperatures: Vec<_> = temperatures.into_iter().flatten().collect();
+    // Three fill one column and start another one in the same size.
+    let (small, large) = look.size.units();
+    let size = if temperatures.len() == 1 { large } else { small };
+    while !temperatures.is_empty() {
+        let mut lines: Vec<_> = temperatures.drain(..temperatures.len().min(2)).collect();
+        if let Some(lower) = lines.get_mut(1) {
+            lower.color = primary;
+        }
+        columns.push(Column { lines, samples, size });
     }
 
     if let Some(power) = readings.power
-        && look.shows(Section::Power)
+        && shows(Section::Power)
     {
         let (label, watts, color) = match power {
             Power::OnBattery(watts) => (Label::Bolt, watts, secondary),
@@ -523,7 +592,63 @@ mod tests {
                 upload: 700_000.0 * (1.1 + (x / 9.0).cos()),
             });
         }
-        Readings { history, cpu: Some(0.12), memory: Some(Memory { used: 10 << 30, total: 16 << 30 }), power }
+        let mut disk = RateHistory::new(1.0);
+        disk.push(Rate { download: 12_300_000.0, upload: 4_500_000.0 });
+        let memory = |used: u64, total: u64| Some(Memory { used: used << 30, total: total << 30 });
+        let gpu = Gpu { load: Some(0.34), memory: memory(3, 16), temperature: Some(48.2), ..Default::default() };
+        let sensors = Sensors { cpu: Some(61.5), board: Some(34.0), board_sensor: None };
+        Readings {
+            history,
+            disk,
+            has_disk: true,
+            cpu: Some(0.12),
+            memory: memory(10, 16),
+            gpus: vec![gpu],
+            has_gpu_temperature: true,
+            sensors: Some(sensors),
+            power,
+        }
+    }
+
+    fn look(sections: Vec<Section>) -> Look {
+        Look {
+            layout: Layout::Separate,
+            graph: Graph::Area,
+            colors: Colors::Automatic,
+            font: Font::System,
+            size: Size::Standard,
+            weight: Weight::Standard,
+            temperature: TemperatureUnit::Celsius,
+            sections,
+        }
+    }
+
+    fn texts(readings: &Readings, look: &Look) -> Vec<Vec<String>> {
+        let columns = columns(readings, look, &Formatter { decimal: ",".into() }, true);
+        columns.into_iter().map(|column| column.lines.into_iter().map(|line| line.text).collect()).collect()
+    }
+
+    #[test]
+    fn temperatures_fill_columns_of_two() {
+        use Section::*;
+        let readings = readings(None);
+        assert_eq!(
+            texts(&readings, &look(vec![CpuTemperature, GpuTemperature, BoardTemperature])),
+            [vec!["62 °C", "48 °C"], vec!["34 °C"]]
+        );
+        assert_eq!(texts(&readings, &look(vec![CpuTemperature, BoardTemperature])), [["62 °C", "34 °C"]]);
+        let fahrenheit = Look { temperature: TemperatureUnit::Fahrenheit, ..look(vec![GpuTemperature]) };
+        assert_eq!(texts(&readings, &fahrenheit), [["119 °F"]]);
+    }
+
+    #[test]
+    fn values_this_device_lacks_leave_no_gap_and_never_an_empty_display() {
+        let mut readings = readings(None);
+        (readings.has_gpu_temperature, readings.sensors) = (false, None);
+        assert_eq!(texts(&readings, &look(vec![Section::Gpu, Section::GpuTemperature, Section::CpuTemperature])), [["34 %"]]);
+        (readings.gpus, readings.has_disk) = (Vec::new(), false);
+        assert_eq!(texts(&readings, &look(vec![Section::Cpu, Section::Disk, Section::Gpu])), [["12 %"]]);
+        assert_eq!(texts(&readings, &look(vec![Section::CpuTemperature])), texts(&readings, &look(vec![Section::Network])));
     }
 
     /// Draws every look on a dark and a light taskbar. With NETMET_LOOKS_FILE set, saves them as a BMP.
@@ -531,37 +656,42 @@ mod tests {
     fn every_look_can_be_drawn() {
         let artist = Artist::new().unwrap();
         let formatter = Formatter { decimal: ",".into() };
-        let everything: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();
-        let standard = Look {
-            layout: Layout::Separate,
-            graph: Graph::Area,
-            colors: Colors::Automatic,
-            font: Font::System,
-            size: Size::Standard,
-            weight: Weight::Standard,
-            sections: everything,
-        };
+        let standard = look(vec![Section::Network, Section::Cpu, Section::Memory, Section::Power]);
         let mut looks = Vec::new();
         for layout in Layout::ALL {
             looks.extend(Graph::ALL.iter().map(|graph| (Look { layout: layout.0, graph: graph.0, ..standard.clone() }, None)));
         }
         looks.extend(Colors::ALL.iter().map(|colors| (Look { colors: colors.0, ..standard.clone() }, Some(Power::OnBattery(Some(8.4))))));
         looks.extend(Font::ALL.iter().map(|font| (Look { font: font.0, ..standard.clone() }, Some(Power::PluggedIn(Some(36.2))))));
+        let everything = look(Section::ALL.iter().map(|section| section.0).collect());
+        let temperatures = [Section::CpuTemperature, Section::GpuTemperature, Section::BoardTemperature];
         let power = Some(Power::OnBattery(Some(8.4)));
-        looks.extend(Size::ALL.iter().map(|size| (Look { size: size.0, ..standard.clone() }, power)));
-        looks.extend(Weight::ALL.iter().map(|weight| (Look { weight: weight.0, ..standard.clone() }, power)));
-        let largest = Look { size: Size::Largest, weight: Weight::Bold, ..standard.clone() };
+        for temperature in [TemperatureUnit::Celsius, TemperatureUnit::Fahrenheit] {
+            for colors in [Colors::Automatic, Colors::BlueOrange] {
+                looks.push((Look { temperature, colors, ..everything.clone() }, power));
+            }
+            looks.extend((1..=3).map(|count| (Look { temperature, ..look(temperatures[..count].to_vec()) }, None)));
+        }
+        looks.push((look(vec![Section::Disk, Section::Gpu]), None));
+        looks.extend(Size::ALL.iter().map(|size| (Look { size: size.0, ..everything.clone() }, power)));
+        looks.extend(Weight::ALL.iter().map(|weight| (Look { weight: weight.0, ..everything.clone() }, power)));
+        let largest = Look { size: Size::Largest, weight: Weight::Bold, ..everything };
         looks.extend(Font::ALL.iter().map(|font| (Look { font: font.0, ..largest.clone() }, power)));
         looks.push((Look { layout: Layout::Combined, ..largest }, power));
-        looks.push((Look { sections: vec![Section::Cpu], ..standard.clone() }, None));
+        looks.push((look(vec![Section::Cpu]), None));
 
-        let (scale, width, row) = (2.0, 2400, 96);
+        let (scale, row) = (2.0, 96);
+        let mut images = Vec::new();
+        for (look, power) in &looks {
+            images.push([true, false].map(|dark| artist.display(&readings(*power), look, &formatter, scale, dark, false).unwrap()));
+        }
+        // One half for each taskbar.
+        let width = 2 * images.iter().flatten().map(|image| image.width as usize).max().unwrap();
         let mut canvas = vec![0u32; width * row * looks.len()];
-        for (index, (look, power)) in looks.iter().enumerate() {
-            for (dark, background, left) in [(true, 0x20, 0), (false, 0xEE, width / 2)] {
-                let mut image = artist.display(&readings(*power), look, &formatter, scale, dark, false).unwrap();
+        for (index, ((look, _), images)) in looks.iter().zip(&mut images).enumerate() {
+            for (image, (background, left)) in images.iter_mut().zip([(0x20, 0), (0xEE, width / 2)]) {
                 let (w, h) = (image.width as usize, image.height as usize);
-                assert!(w < width / 2 && h <= row, "{w}x{h}");
+                assert!(h <= row, "{h}");
                 let pixels = image.pixels();
                 assert!(pixels.iter().any(|pixel| pixel >> 24 == 255), "nothing drawn");
                 let mut edges = pixels[..w].iter().chain(&pixels[w * (h - 1)..]);
@@ -612,19 +742,21 @@ mod tests {
     fn the_width_does_not_depend_on_the_values() {
         let artist = Artist::new().unwrap();
         let formatter = Formatter { decimal: ",".into() };
-        let look = Look {
-            layout: Layout::Separate,
-            graph: Graph::Off,
-            colors: Colors::Automatic,
-            font: Font::System,
-            size: Size::Standard,
-            weight: Weight::Standard,
-            sections: vec![Section::Network, Section::Cpu],
-        };
         let mut idle = readings(None);
-        idle.history = RateHistory::new(1.0);
-        idle.cpu = None;
-        let width = |readings: &Readings| artist.display(readings, &look, &formatter, 1.0, true, false).unwrap().width;
-        assert_eq!(width(&idle), width(&readings(None)));
+        (idle.history, idle.disk) = (RateHistory::new(1.0), RateHistory::new(1.0));
+        (idle.cpu, idle.memory, idle.sensors) = (None, None, Some(Sensors::default()));
+        idle.gpus = vec![Gpu::default()];
+        for (font, _, title) in Font::ALL {
+            for (temperature, _, _) in TemperatureUnit::ALL {
+                let all: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();
+                let largest = Look { size: Size::Largest, weight: Weight::Bold, ..look(all.clone()) };
+                let single = all.iter().map(|section| look(vec![*section]));
+                for look in single.chain([look(all.clone()), largest]) {
+                    let look = Look { graph: Graph::Off, font: *font, temperature: *temperature, ..look };
+                    let width = |readings: &Readings| artist.display(readings, &look, &formatter, 1.0, true, false).unwrap().width;
+                    assert_eq!(width(&idle), width(&readings(None)), "{title}, {temperature:?}, {:?}, {:?}", look.size, look.sections);
+                }
+            }
+        }
     }
 }

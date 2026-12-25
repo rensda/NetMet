@@ -1,6 +1,6 @@
 # NetMet
 
-Zeigt Netzwerkbandbreite, CPU, RAM und Stromverbrauch live in der macOS-Menüleiste und in der Taskleiste von Windows 11.
+Zeigt Netzwerkbandbreite, Festplatte, CPU, RAM, GPU, Temperaturen und Stromverbrauch live in der macOS-Menüleiste und in der Taskleiste von Windows 11.
 
 Auf dem Mac nur für Apple Silicon, ab macOS 13.
 
@@ -31,13 +31,38 @@ Zu jeder neuen Version gibt es eine DMG und eine MSI. Alle Versionen stehen unte
 
 Ein Klick auf die Anzeige öffnet das Menü. Ganz oben stehen dort die genauen Werte. Darunter lässt sich anhaken, welche Netzwerkadapter zählen. Neue Adapter zählen automatisch mit.
 
-Unter „In der Menüleiste“ lassen sich Bandbreite, CPU, RAM und Strom einzeln ein- und ausschalten. Unter „Aktualisierung“ lässt sich einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
+Unter „In der Menüleiste“ (Windows: „In der Taskleiste“) lässt sich jeder Wert einzeln ein- und ausschalten:
 
-Reicht der Platz in der Menüleiste nicht, blendet macOS die Anzeige aus. Dann NetMet im Programme-Ordner noch einmal öffnen: Das Menü erscheint an der Maus, und einzelne Werte lassen sich ausschalten.
+| Wert | In der Anzeige | Anfangs |
+| --- | --- | --- |
+| Bandbreite | ↑ und ↓ | an |
+| Festplatte | „L“ für Lesen, „S“ für Schreiben | aus |
+| CPU und RAM | Prozent | an |
+| GPU und VRAM | Prozent | aus |
+| Temperatur von CPU und GPU, unter Windows auch Mainboard | °C oder °F | aus |
+| Strom | Watt | an |
+
+Neuere Werte sind anfangs aus, damit die Anzeige nach einem Update nicht plötzlich breiter wird. Ganz oben im Menü stehen außer der Bandbreite trotzdem immer alle Werte, die NetMet auf dem Gerät messen kann.
+
+Unter „Temperatur“ lassen sich alle Temperaturen zwischen Celsius und Fahrenheit umschalten. Unter „Aktualisierung“ lässt sich einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
+
+Reicht auf dem Mac der Platz in der Menüleiste nicht, blendet macOS die Anzeige aus. Dann NetMet im Programme-Ordner noch einmal öffnen: Das Menü erscheint an der Maus, und einzelne Werte lassen sich ausschalten.
 
 Unter „Upload und Download“ lassen sich Upload und Download getrennt oder zusammen als Summe anzeigen. Unter „Graph“ gibt es vier Designs für den Verlauf der letzten 60 Messungen (bei Balken der letzten 17), oder nur die Zahlen. „Farbe“, „Schrift“, „Schriftgröße“ und „Schriftdicke“ ändern das Aussehen der Zahlen, die Farbe gilt auch für den Graphen. Es gibt vier Größen; größere Schrift macht die Anzeige breiter. Dicken, die eine Schrift nicht hat, sind im Menü ausgegraut.
 
-Aus dem Programme-Ordner geöffnet, startet NetMet künftig bei der Anmeldung automatisch mit. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
+Auf dem Mac startet NetMet künftig bei der Anmeldung automatisch mit, sobald es aus dem Programme-Ordner geöffnet wurde, unter Windows nach der Installation mit der MSI. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
+
+### CPU- und Mainboard-Temperatur unter Windows
+
+Diese beiden Temperaturen gibt Windows nur an einen Treiber heraus. NetMet bringt dafür einen eigenen Dienst mit, der erst auf Wunsch eingerichtet wird: im Menü unter „Temperatur“ auf „CPU und Mainboard messen …“ klicken. Windows fragt einmal nach Administratorrechten.
+
+Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt die Temperaturen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Das Netzwerk nutzt er nicht, und Eingaben von anderen Programmen nimmt er nicht an.
+
+Entfernen lässt sich beides mit einem weiteren Klick auf denselben Menüpunkt oder in den Windows-Einstellungen unter „NetMet Sensoren“. Hat NetMet den Treiber dabei selbst installiert, fragt es, ob auch er weg soll, denn andere Messprogramme können ihn ebenfalls nutzen. Sonst lässt er sich in den Windows-Einstellungen unter „PawnIO“ entfernen.
+
+Dieselben Fragen kommen, wenn NetMet deinstalliert wird. Bei `msiexec /quiet` fragt nur noch Windows nach Administratorrechten, und der Treiber bleibt. Ohne Administratorrechte bleibt auch der Dienst.
+
+Auf Geräten mit Arm-Prozessor gibt es den Dienst nicht. Alle anderen Werte brauchen keine Administratorrechte.
 
 ### Unterschiede unter Windows
 
@@ -61,17 +86,35 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 
 **RAM:** Belegter Speicher wie in der Aktivitätsanzeige, also ohne Dateicache.
 
-**Strom:** Der Blitz zeigt, was der ganze Mac gerade verbraucht. Der Stecker erscheint, sobald ein Netzteil angeschlossen ist, und zeigt, wie viel Watt über das Kabel ankommen. Davon versorgt ein Teil den Mac, der Rest lädt den Akku; diese Ladeleistung steht im Menü. Die Werte kommen aus einer Schnittstelle, die Apple nicht dokumentiert.
+**Festplatte:** Was alle Laufwerke zusammen gerade lesen und schreiben, auch externe. Die Einheit (kB/s, MB/s oder GB/s) richtet sich wie bei der Bandbreite nach dem höchsten Wert der letzten 10 Sekunden. Eingebundene Disk-Images zählen nicht doppelt.
+
+**GPU:** Die Auslastung, die der Grafiktreiber meldet.
+
+**VRAM:** Macs mit Apple Silicon haben keinen eigenen Grafikspeicher. NetMet zeigt deshalb, welchen Anteil des gemeinsamen Speichers die GPU belegt.
+
+**Temperatur:** Der Durchschnitt der Sensoren in den CPU-Kernen und in der GPU. Einen Wert für das Mainboard gibt es auf dem Mac nicht: Dafür ist kein Sensor bekannt, der sich sicher zuordnen lässt.
+
+**Strom:** Der Blitz zeigt, was der ganze Mac gerade verbraucht. Der Stecker erscheint, sobald ein Netzteil angeschlossen ist, und zeigt, wie viel Watt über das Kabel ankommen. Davon versorgt ein Teil den Mac, der Rest lädt den Akku; diese Ladeleistung steht im Menü.
+
+Temperaturen, GPU-Werte und Watt kommen aus Schnittstellen, die Apple nicht dokumentiert. Meldet ein Mac einen Wert nicht, steht in der Anzeige ein Strich.
 
 Unter Windows gilt abweichend:
 
 - **CPU:** Die Auslastung aller Kerne nach `GetSystemTimes`. Der Task-Manager kann andere Werte zeigen.
 - **RAM:** „In Verwendung“ wie im Task-Manager.
+- **Festplatte:** Alle eingebauten und angeschlossenen Laufwerke. Virtuelle und Speicherplätze zählen nicht extra, denn sie liegen auf anderen Laufwerken. Zählt Windows nicht mit, ist der Wert ausgeblendet.
+- **GPU:** Die Auslastung des am stärksten beschäftigten Teils der Grafikkarte.
+- **VRAM:** Der belegte Speicher der Grafikkarte. Hat sie weniger als 1 GB eigenen, wie bei Grafik im Prozessor, zählt der gemeinsam genutzte Speicher mit.
+- **GPU-Temperatur:** Kommt vom Grafiktreiber. Meldet er keine, ist der Wert ausgeblendet.
+- **CPU- und Mainboard-Temperatur:** Kommen vom Dienst „NetMet Sensoren“ und sind ohne ihn ausgeblendet. Nicht jedes Mainboard verrät, welcher Sensor der richtige ist. NetMet nimmt dann den ersten mit einem glaubwürdigen Wert und nennt im Menü seinen Namen.
+- **Mehrere Grafikkarten:** In der Taskleiste steht die mit dem meisten eigenen Speicher, im Menü stehen alle.
 - **Strom:** Nur auf Geräten mit Akku. Im Akkubetrieb steht dort der Verbrauch des ganzen Geräts, am Netzteil die Ladeleistung. Den Verbrauch am Netzteil misst NetMet unter Windows nicht. Ohne Akku ist der Wert ausgeblendet.
 
 ## Architektur
 
 [![Architektur von NetMet](docs/architecture.drawio.svg)](docs/architecture.drawio.svg)
+
+Oben steht die macOS-App, in der Mitte Bau und Auslieferung über GitHub, unten die Windows-App mit dem Dienst für CPU- und Mainboard-Temperatur.
 
 Das Bild lässt sich in [draw.io](https://app.diagrams.net) öffnen und bearbeiten. Es wird bei jeder Änderung am Aufbau mit aktualisiert: `docs/architecture.drawio` ändern, dann mit `docs/render.mjs` neu zeichnen (braucht `mxgraph@4.2.2` und Playwright).
 
@@ -90,10 +133,10 @@ open /Applications/NetMet.app
 
 ### Windows
 
-Gebaut wird unter Ubuntu, auch in WSL. Benötigt [Rust](https://rustup.rs).
+Gebaut wird unter Ubuntu, auch in WSL. Benötigt [Rust](https://rustup.rs) und das [.NET SDK](https://dotnet.microsoft.com/download) ab Version 8.
 
 ```sh
-sudo apt install gcc-mingw-w64-x86-64 wixl
+sudo apt install gcc-mingw-w64-x86-64 wixl msitools
 rustup target add x86_64-pc-windows-gnu
 windows/package.sh 0.0.0
 ```
@@ -109,7 +152,7 @@ Einmalig einrichten:
 
 **Automatisch:** Der Workflow „Daily“ läuft täglich um 3:17 Uhr UTC. Hat sich die App seit dem letzten Release geändert und sind Sicherheitsprüfung und alle Tests grün, veröffentlicht er `main` als neue Version und erhöht dabei die letzte Stelle der Nummer. Ist etwas rot, erscheint nichts.
 
-**Von Hand:** Für einen größeren Versionssprung bei GitHub unter Actions den Workflow „Release“ auf `main` starten und eine höhere Versionsnummer eingeben, zum Beispiel `1.1.0`.
+**Von Hand:** Für einen größeren Versionssprung bei GitHub unter Actions den Workflow „Release“ auf `main` starten und eine höhere Versionsnummer eingeben, zum Beispiel `1.3.0`.
 
 Beide Wege bauen die Apps für macOS und Windows mit DMG und MSI, signieren die Updates und veröffentlichen alles unter derselben Versionsnummer in einem Release.
 
@@ -117,7 +160,7 @@ Beide Wege bauen die Apps für macOS und Windows mit DMG und MSI, signieren die 
 
 Der Workflow „Security“ läuft täglich und bei jedem Pull Request, nur mit Open-Source-Werkzeugen:
 
-- [OSV-Scanner](https://github.com/google/osv-scanner): bekannte Schwachstellen in den Abhängigkeiten
+- [OSV-Scanner](https://github.com/google/osv-scanner): bekannte Schwachstellen in den Abhängigkeiten (Swift, Rust und .NET). WinSparkle und PawnIO kennt er nicht.
 - [Gitleaks](https://github.com/gitleaks/gitleaks): Schlüssel und Passwörter in der Git-Historie
 - [zizmor](https://github.com/zizmorcore/zizmor): unsichere Einstellungen in den Workflows
 - [Clang Static Analyzer](https://clang-analyzer.llvm.org) und AddressSanitizer: Speicherfehler im Code
@@ -130,4 +173,6 @@ Copyright © 2026 Rene Leitner. NetMet ist Open Source unter der [GNU General Pu
 
 Für Updates nutzt NetMet [Sparkle](https://github.com/sparkle-project/Sparkle), ebenfalls Open Source ([Lizenz](https://github.com/sparkle-project/Sparkle/blob/2.x/LICENSE)). Beide Lizenztexte liegen der App bei.
 
-Die Windows-Version nutzt [WinSparkle](https://github.com/vslavik/winsparkle) (MIT) und [windows-rs](https://github.com/microsoft/windows-rs) (MIT oder Apache 2.0). Die MSI entsteht mit [msitools](https://gitlab.gnome.org/GNOME/msitools) (LGPL 2.1 oder neuer).
+Die Windows-Version nutzt [WinSparkle](https://github.com/vslavik/winsparkle) (MIT) und [windows-rs](https://github.com/microsoft/windows-rs) (MIT oder Apache 2.0). Der Dienst für CPU- und Mainboard-Temperatur nutzt [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL 2.0) und den Treiber [PawnIO](https://github.com/namazso/PawnIO) (GPL 2 oder neuer), dessen Installationsprogramm NetMet als eigene Datei unverändert mitliefert. Der Treiber ist Open Source. Zum Installationsprogramm liegt in [seinem Repository](https://github.com/namazso/PawnIO.Setup) kein Quellcode, weitergeben darf man es unverändert. Die Lizenzhinweise liegen der MSI bei.
+
+Die MSI entsteht mit [msitools](https://gitlab.gnome.org/GNOME/msitools) (LGPL 2.1 oder neuer).

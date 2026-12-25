@@ -1,4 +1,5 @@
 import AppKit
+import NetMetCore
 
 /// One of a fixed set of choices, stored in the user defaults and shown as a submenu.
 protocol MenuChoice: CaseIterable, RawRepresentable where RawValue == String {
@@ -236,30 +237,59 @@ enum RefreshRate: String, MenuChoice {
     }
 }
 
+extension TemperatureUnit: MenuChoice {
+    static let defaultsKey = "temperatureUnit"
+    static let standard = TemperatureUnit.celsius
+
+    var title: String {
+        switch self {
+        case .celsius: "Celsius (°C)"
+        case .fahrenheit: "Fahrenheit (°F)"
+        }
+    }
+}
+
 /// What the menu bar shows. At least one stays on, or there would be nothing left to click.
 enum Section: String, CaseIterable {
-    case network, cpu, memory, power
+    case network, disk, cpu, memory, gpu, videoMemory, cpuTemperature, gpuTemperature, power
 
-    private static let defaultsKey = "hiddenSections"
+    private static let hiddenKey = "hiddenSections"
+    private static let shownKey = "shownSections"
 
     var title: String {
         switch self {
         case .network: "Bandbreite"
+        case .disk: "Festplatte"
         case .cpu: "CPU"
         case .memory: "RAM"
+        case .gpu: "GPU"
+        case .videoMemory: "VRAM"
+        case .cpuTemperature: "CPU-Temperatur"
+        case .gpuTemperature: "GPU-Temperatur"
         case .power: "Strom in Watt"
         }
     }
 
-    static var visible: Set<Section> {
-        let hidden = UserDefaults.standard.stringArray(forKey: defaultsKey) ?? []
-        let visible = Set(allCases.filter { !hidden.contains($0.rawValue) })
-        return visible.isEmpty ? [.network] : visible
+    /// Next to the notch, macOS hides an item that gets too wide. An update must not cause
+    /// that, so sections that were added later wait to be switched on.
+    private var startsVisible: Bool {
+        switch self {
+        case .network, .cpu, .memory, .power: true
+        case .disk, .gpu, .videoMemory, .cpuTemperature, .gpuTemperature: false
+        }
     }
 
-    static func toggle(_ section: Section) {
-        let visible = visible.symmetricDifference([section])
-        guard !visible.isEmpty else { return }
-        UserDefaults.standard.set(allCases.filter { !visible.contains($0) }.map(\.rawValue), forKey: defaultsKey)
+    static func visible(in defaults: UserDefaults = .standard) -> Set<Section> {
+        let hidden = defaults.stringArray(forKey: hiddenKey) ?? []
+        let shown = defaults.stringArray(forKey: shownKey) ?? []
+        let visible = allCases.filter { $0.startsVisible ? !hidden.contains($0.rawValue) : shown.contains($0.rawValue) }
+        return visible.isEmpty ? [.network] : Set(visible)
+    }
+
+    static func toggle(_ section: Section, in defaults: UserDefaults = .standard) {
+        let sections = visible(in: defaults).symmetricDifference([section])
+        guard !sections.isEmpty else { return }
+        defaults.set(allCases.filter { $0.startsVisible && !sections.contains($0) }.map(\.rawValue), forKey: hiddenKey)
+        defaults.set(allCases.filter { !$0.startsVisible && sections.contains($0) }.map(\.rawValue), forKey: shownKey)
     }
 }

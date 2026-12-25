@@ -1,11 +1,22 @@
 //! Reads the raw values from Windows.
 
 use crate::measure::{ByteCounters, Memory, Power, Ticks};
-use windows::Win32::Foundation::{FILETIME, NTSTATUS, WIN32_ERROR};
+use std::collections::HashMap;
+use std::ffi::c_void;
+use windows::Win32::Foundation::{FILETIME, HANDLE, NTSTATUS, WIN32_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
+use windows::Win32::Storage::FileSystem::{
+    BusTypeFileBackedVirtual, BusTypeSpaces, BusTypeVirtual, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    OPEN_EXISTING,
+};
+use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::System::Ioctl::{
+    DISK_PERFORMANCE, IOCTL_DISK_PERFORMANCE, IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY,
+};
 use windows::Win32::System::Power::{CallNtPowerInformation, SYSTEM_BATTERY_STATE, SystemBatteryState};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
+use windows::core::{HSTRING, Owned};
 
 pub struct Adapter {
     /// Stays the same across restarts.
@@ -47,6 +58,44 @@ fn adapter(row: &MIB_IF_ROW2) -> Adapter {
         description: text(&row.Description),
         counters: ByteCounters { received: row.InOctets, sent: row.OutOctets },
     }
+}
+
+/// What was read from and written to each drive, by its number.
+pub fn disks() -> HashMap<String, ByteCounters> {
+    // Windows numbers the drives from 0. Numbers can be missing, for example after one was unplugged.
+    (0..32).filter_map(|number| Some((number.to_string(), disk(number)?))).collect()
+}
+
+fn disk(number: u32) -> Option<ByteCounters> {
+    // SAFETY: The name is valid. Asking for no access is enough to read the counters and needs no admin rights.
+    let drive = unsafe {
+        let name = HSTRING::from(format!(r"\\.\PhysicalDrive{number}"));
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+        Owned::new(CreateFileW(&name, 0, share, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).ok()?)
+    };
+    // The defaults ask for the description of the device.
+    let query = STORAGE_PROPERTY_QUERY::default();
+    let device: STORAGE_DEVICE_DESCRIPTOR = ask(*drive, IOCTL_STORAGE_QUERY_PROPERTY, Some(&query))?;
+    // A mounted image or a storage space lies on other drives, where the same bytes count already.
+    if [BusTypeVirtual, BusTypeFileBackedVirtual, BusTypeSpaces].contains(&device.BusType) {
+        return None;
+    }
+    let counters: DISK_PERFORMANCE = ask(*drive, IOCTL_DISK_PERFORMANCE, None)?;
+    Some(ByteCounters { received: counters.BytesRead as u64, sent: counters.BytesWritten as u64 })
+}
+
+/// `T` must be the structure that belongs to `code`.
+fn ask<T: Default>(drive: HANDLE, code: u32, query: Option<&STORAGE_PROPERTY_QUERY>) -> Option<T> {
+    let mut answer = T::default();
+    let query_size = query.map_or(0, |query| size_of_val(query) as u32);
+    let query = query.map(|query| (&raw const *query).cast::<c_void>());
+    let mut length = 0;
+    // SAFETY: Both buffers are valid and their sizes are passed along. The structures consist of plain numbers.
+    unsafe {
+        DeviceIoControl(drive, code, query, query_size, Some((&raw mut answer).cast()), size_of::<T>() as u32, Some(&mut length), None)
+    }
+    .ok()?;
+    Some(answer)
 }
 
 pub fn cpu_ticks() -> Option<Ticks> {
@@ -96,6 +145,22 @@ mod tests {
         for adapter in adapters() {
             println!("{} {} ({}): {:?}", adapter.id, adapter.name, adapter.description, adapter.counters);
         }
+    }
+
+    #[test]
+    fn counters_see_what_is_written() {
+        let written = || disks().values().map(|disk| disk.sent).sum::<u64>();
+        println!("{:?}", disks());
+        let before = written();
+        let path = std::env::temp_dir().join("netmet-disk-test");
+        let file = std::fs::File::create(&path).unwrap();
+        std::io::Write::write_all(&mut &file, &vec![7; 50_000_000]).unwrap();
+        file.sync_all().unwrap();
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+        let counted = written() - before;
+        println!("wrote 50000000 bytes, counted {counted}");
+        assert!((50_000_000..500_000_000).contains(&counted));
     }
 
     /// Needs internet access, so it only runs when NETMET_LIVE_TEST is set (as in CI).

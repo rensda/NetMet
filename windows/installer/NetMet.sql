@@ -6,7 +6,7 @@ UPDATE `InstallExecuteSequence` SET `Sequence` = 1501 WHERE `Action` = 'RemoveEx
 INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('StopNetMet', 66, 'Helper', 'stop')
 INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('StopNetMet', 1390)
 -- Remove settings and autostart, but keep them during an upgrade, which also uninstalls the older version.
-INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('Cleanup', 66, 'Helper', 'cleanup')
+INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('Cleanup', 66, 'Helper', 'cleanup [UILevel]')
 INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('Cleanup', 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', 6610)
 -- Start NetMet, also after a silent update. 210: run the installed program and do not wait for it.
 INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('StartNetMet', 210, 'NetMet.exe', '')
