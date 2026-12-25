@@ -16,6 +16,33 @@ Add-Type -Namespace Test -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, System.Text.StringBuilder name, int length);
+delegate bool Callback(IntPtr window, IntPtr l);
+[DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr l);
+[DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Callback callback, IntPtr l);
+public static string Describe(IntPtr window) {
+    var name = new System.Text.StringBuilder(256);
+    GetClassNameW(window, name, 256);
+    Rect r; uint process;
+    GetWindowRect(window, out r);
+    GetWindowThreadProcessId(window, out process);
+    return string.Format("{0:X} {1} process {2} visible {3} ({4},{5})-({6},{7})", (long)window, name, process, IsWindowVisible(window), r.Left, r.Top, r.Right, r.Bottom);
+}
+/// The taskbars and NetMet's windows, with everything inside.
+public static string[] Windows() {
+    var lines = new System.Collections.Generic.List<string>();
+    EnumWindows((window, l) => {
+        var text = Describe(window);
+        if (text.Contains("Shell_TrayWnd") || text.Contains("NetMet")) {
+            lines.Add(text);
+            EnumChildWindows(window, (child, l2) => { lines.Add("  " + Describe(child)); return true; }, IntPtr.Zero);
+        }
+        return true;
+    }, IntPtr.Zero);
+    return lines.ToArray();
+}
 [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
 '@
 [void][Test.Native]::SetProcessDpiAwarenessContext([IntPtr]-4)
@@ -193,7 +220,7 @@ try {
     Assert ($tray.Width -gt 0 -and $display.Right -le $tray.Left + 2) 'The display is left of the notification area'
     Assert ($buttons.Count -gt 3) 'The taskbar has buttons'
     $covered = @($buttons | Where-Object { $_.Left -lt $display.Right -and $_.Right -gt $display.Left })
-    Assert ($covered.Count -eq 0) "The display covers no buttons $($covered.Name -join ', ')"
+    Assert ($covered.Count -eq 0) "The display covers no buttons $(@($covered | ForEach-Object Name) -join ', ')"
     # A window can exist and still be hidden behind the taskbar's own content.
     $after = Capture $bar
     $changed = 0
@@ -258,6 +285,11 @@ try {
     Write-Host $_.ScriptStackTrace
     Write-Host "Installed: $(InstalledVersion)"
     Get-Process NetMet, msiexec, explorer -ErrorAction Ignore | Format-Table Id, ProcessName, StartTime, MainWindowTitle | Out-String | Write-Host
+    [Test.Native]::Windows() | Write-Host
+    $main = [Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero)
+    $answer = [IntPtr]::Zero
+    if ($main -ne [IntPtr]::Zero) { Write-Host "NetMet answers: $([Test.Native]::SendMessageTimeoutW($main, 0, 0, 0, 2, 3000, [ref]$answer) -ne 0)" }
+    try { Buttons | Format-Table | Out-String | Write-Host } catch { Write-Host "No buttons: $_" }
     if (Test-Path $settings) { Get-ItemProperty $settings | Out-String | Write-Host }
     Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction Ignore |
         Where-Object { $_.ProviderName -in 'Application Error', 'MsiInstaller', 'Windows Error Reporting' } |
