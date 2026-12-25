@@ -1,6 +1,6 @@
 //! Draws the display: an optional graph, then up to three columns of one or two lines.
 
-use crate::look::{Colors, Font, Graph, Layout, Look, Section};
+use crate::look::{Colors, Font, Graph, Layout, Look, Section, Weight};
 use crate::measure::{Formatter, Memory, Power, Rate, RateHistory, percent};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -23,15 +23,15 @@ pub struct Readings {
 // All sizes are in units of 1/96 inch, as in the rest of Windows.
 /// The height the drawing needs. On a lower taskbar everything shrinks.
 pub const HEIGHT: f32 = 36.0;
-const LINE_HEIGHT: f32 = 16.0;
-const SMALL: f32 = 12.0;
-const LARGE: f32 = 15.0;
+/// The height texts may take while they are measured. More than any of them needs.
+const LAYOUT_HEIGHT: f32 = 100.0;
+/// Kept free above and below the text of a line, because Windows moves text to whole pixels.
+const INK_MARGIN: f32 = 0.5;
 const MARGIN: f32 = 8.0;
 const GRAPH_WIDTH: f32 = 48.0;
 const GAP: f32 = 8.0;
 const COLUMN_GAP: f32 = 14.0;
 const BAR_PITCH: f32 = 3.0;
-const SYMBOL: f32 = 12.0;
 /// Below this peak (100 kbit/s) the graph stops scaling up, so idle traffic stays flat.
 const MINIMUM_SCALE: f64 = 12_500.0;
 
@@ -53,6 +53,15 @@ struct Column {
     /// The longest texts that can appear, so that the width never changes.
     samples: &'static [&'static str],
     size: f32,
+}
+
+/// How all texts of one display are set, apart from their size.
+#[derive(Clone, Copy)]
+struct Style {
+    font: Font,
+    weight: Weight,
+    /// Width and height of a symbol.
+    symbol: f32,
 }
 
 /// An image with transparency, ready for a layered window or a menu.
@@ -151,12 +160,16 @@ impl Artist {
     /// `scale` is the number of pixels per unit, `dark` the color of the taskbar.
     /// A `solid` background keeps the text readable in front of buttons.
     pub fn display(&self, readings: &Readings, look: &Look, formatter: &Formatter, scale: f32, dark: bool, solid: bool) -> Result<Image> {
-        let columns = columns(readings, look, formatter, dark);
+        let mut columns = columns(readings, look, formatter, dark);
+        let small = look.size.units().0;
+        let style = Style { font: look.font, weight: self.weight(look.font, look.weight), symbol: small };
+        let line_height = (small + 4.0).min(HEIGHT / 2.0);
         let graph = look.graph != Graph::Off && look.shows(Section::Network);
         let mut x = MARGIN + if graph { GRAPH_WIDTH + GAP } else { 0.0 };
         let mut placed = Vec::new();
-        for column in &columns {
-            let width = self.column_width(column, look.font)?;
+        for column in &mut columns {
+            column.size = self.fitting_size(column, style)?;
+            let width = self.column_width(column, style)?;
             placed.push((column, x, width));
             x += width + COLUMN_GAP;
         }
@@ -172,9 +185,11 @@ impl Artist {
                 self.graph(readings, look, dark)?;
             }
             for (column, x, width) in &placed {
-                let top = (HEIGHT - LINE_HEIGHT * column.lines.len() as f32) / 2.0;
+                let top = (HEIGHT - line_height * column.lines.len() as f32) / 2.0;
                 for (index, line) in column.lines.iter().enumerate() {
-                    self.line(line, look.font, column.size, *x, x + width, top + LINE_HEIGHT * (index as f32 + 0.5))?;
+                    let row = HEIGHT / column.lines.len() as f32;
+                    let area = rect(*x, row * index as f32, x + width, row * (index as f32 + 1.0));
+                    self.line(line, style, column.size, area, top + line_height * (index as f32 + 0.5))?;
                 }
             }
             Ok(())
@@ -224,21 +239,48 @@ impl Artist {
 
     // MARK: Text
 
-    fn text_layout(&self, text: &str, font: Font, size: f32) -> Result<(IDWriteTextLayout, f32, f32)> {
+    /// The weight a font is drawn in: the chosen one, or the standard if the font lacks it.
+    pub fn weight(&self, font: Font, chosen: Weight) -> Weight {
+        if self.has_weight(font, chosen) { chosen } else { Weight::Standard }
+    }
+
+    /// Whether a font really comes in this weight, rather than having Windows thicken it.
+    pub fn has_weight(&self, font: Font, weight: Weight) -> bool {
+        weight == Weight::Standard || self.find_weight(font, weight).unwrap_or(false)
+    }
+
+    fn find_weight(&self, font: Font, weight: Weight) -> Result<bool> {
+        let wanted = DWRITE_FONT_WEIGHT(weight.value());
+        // SAFETY: Plain calls with valid arguments.
+        unsafe {
+            let mut fonts = None;
+            self.text.GetSystemFontCollection(&mut fonts, false)?;
+            let Some(fonts) = fonts else { return Ok(false) };
+            let (mut index, mut exists) = (0, false.into());
+            fonts.FindFamilyName(&HSTRING::from(font.family()), &mut index, &mut exists)?;
+            if !exists.as_bool() {
+                return Ok(false);
+            }
+            let closest = fonts.GetFontFamily(index)?.GetFirstMatchingFont(wanted, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)?;
+            Ok(closest.GetWeight() == wanted && closest.GetSimulations() == DWRITE_FONT_SIMULATIONS_NONE)
+        }
+    }
+
+    fn text_layout(&self, text: &str, style: Style, size: f32) -> Result<(IDWriteTextLayout, f32, f32)> {
         let text: Vec<u16> = text.encode_utf16().collect();
         // SAFETY: Plain calls with valid arguments.
         unsafe {
             let format = self.text.CreateTextFormat(
-                &HSTRING::from(font.family()),
+                &HSTRING::from(style.font.family()),
                 None,
-                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_WEIGHT(style.weight.value()),
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 size,
                 w!("de-DE"),
             )?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            let layout = self.text.CreateTextLayout(&text, &format, 1000.0, 100.0)?;
+            let layout = self.text.CreateTextLayout(&text, &format, 1000.0, LAYOUT_HEIGHT)?;
             layout.SetTypography(&self.typography, DWRITE_TEXT_RANGE { startPosition: 0, length: text.len() as u32 })?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;
@@ -246,35 +288,63 @@ impl Artist {
         }
     }
 
-    fn column_width(&self, column: &Column, font: Font) -> Result<f32> {
+    /// How far below its origin the visible part of a text starts and ends. The same for all values, so that they move alike.
+    fn ink(&self, text: &str, style: Style, size: f32) -> Result<(f32, f32)> {
+        let tallest = if text.starts_with(['↑', '↓', '↕']) { text } else { "Mbit/s,%" };
+        // SAFETY: Plain call. The values say how far the ink reaches out of the layout's area.
+        let overhang = unsafe { self.text_layout(tallest, style, size)?.0.GetOverhangMetrics() }?;
+        Ok((-overhang.top, LAYOUT_HEIGHT + overhang.bottom))
+    }
+
+    /// The size of a column. A few fonts are too tall for the largest one and get as large as fits.
+    fn fitting_size(&self, column: &Column, style: Style) -> Result<f32> {
+        let space = HEIGHT / column.lines.len() as f32 - 2.0 * INK_MARGIN;
+        let mut share = 1f32;
+        for line in &column.lines {
+            let label = if let Label::Text(label) = line.label { label } else { "" };
+            for text in [label, &line.text] {
+                let (top, bottom) = self.ink(text, style, column.size)?;
+                share = share.min(space / (bottom - top));
+            }
+        }
+        Ok(column.size * share)
+    }
+
+    fn column_width(&self, column: &Column, style: Style) -> Result<f32> {
         let mut label = 0f32;
         let mut text = 0f32;
         for line in &column.lines {
             label = label.max(match line.label {
-                Label::Text(text) => self.text_layout(text, font, column.size)?.1,
-                Label::Bolt | Label::Plug => SYMBOL,
+                Label::Text(text) => self.text_layout(text, style, column.size)?.1,
+                Label::Bolt | Label::Plug => style.symbol,
             });
-            text = text.max(self.text_layout(&line.text, font, column.size)?.1);
+            text = text.max(self.text_layout(&line.text, style, column.size)?.1);
         }
         for sample in column.samples {
-            text = text.max(self.text_layout(sample, font, column.size)?.1);
+            text = text.max(self.text_layout(sample, style, column.size)?.1);
         }
         Ok((label + column.size / 2.0 + text).ceil())
     }
 
-    fn line(&self, line: &Line, font: Font, size: f32, left: f32, right: f32, middle: f32) -> Result<()> {
+    fn line(&self, line: &Line, style: Style, size: f32, area: D2D_RECT_F, middle: f32) -> Result<()> {
+        let (left, right) = (area.left, area.right);
         let brush = self.brush(line.color, 1.0)?;
-        // Fonts differ in line height. Centering keeps all of them in place.
         let draw = |text: &str, x: &dyn Fn(f32) -> f32| -> Result<()> {
-            let (layout, width, height) = self.text_layout(text, font, size)?;
-            let origin = Vector2 { x: x(width), y: middle - height / 2.0 };
+            let (layout, width, height) = self.text_layout(text, style, size)?;
+            // Fonts differ in line height. Centering keeps all of them in place. At the largest size, slashes and
+            // arrows can then reach out of the line, so the text moves until they fit. All values move alike.
+            let (top, bottom) = self.ink(text, style, size)?;
+            let (highest, lowest) = (area.top + INK_MARGIN - top, area.bottom - INK_MARGIN - bottom);
+            let y = (middle - height / 2.0).min(lowest).max(highest);
+            let origin = Vector2 { x: x(width), y };
             // SAFETY: Drawing call between BeginDraw and EndDraw.
             unsafe { self.target.DrawTextLayout(origin, &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE) };
             Ok(())
         };
         draw(&line.text, &|width| right - width)?;
-        let top = middle - SYMBOL / 2.0;
-        let place = |points: &[(f32, f32)]| points.iter().map(|(x, y)| (left + x * SYMBOL, top + y * SYMBOL)).collect::<Vec<_>>();
+        let symbol = style.symbol;
+        let top = middle - symbol / 2.0;
+        let place = |points: &[(f32, f32)]| points.iter().map(|(x, y)| (left + x * symbol, top + y * symbol)).collect::<Vec<_>>();
         match line.label {
             Label::Text(text) => draw(text, &|_| left),
             Label::Bolt => self.polygon(&place(&[(0.62, 0.0), (0.16, 0.57), (0.46, 0.57), (0.36, 1.0), (0.84, 0.4), (0.53, 0.4)]), &brush),
@@ -394,6 +464,11 @@ fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
 fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) -> Vec<Column> {
     let (primary, secondary) = look.colors.pair(dark);
     let mut columns = Vec::new();
+    let column = |lines: Vec<Line>, samples| {
+        let (small, large) = look.size.units();
+        let size = if lines.len() == 1 { large } else { small };
+        Column { lines, samples, size }
+    };
 
     if look.shows(Section::Network) {
         let line = |label, color, value: fn(&Rate) -> f64| Line {
@@ -434,15 +509,10 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
     columns
 }
 
-fn column(lines: Vec<Line>, samples: &'static [&'static str]) -> Column {
-    let size = if lines.len() == 1 { LARGE } else { SMALL };
-    Column { lines, samples, size }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::look::Choice;
+    use crate::look::{Choice, Size};
 
     fn readings(power: Option<Power>) -> Readings {
         let mut history = RateHistory::new(1.0);
@@ -462,17 +532,30 @@ mod tests {
         let artist = Artist::new().unwrap();
         let formatter = Formatter { decimal: ",".into() };
         let everything: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();
-        let standard =
-            Look { layout: Layout::Separate, graph: Graph::Area, colors: Colors::Automatic, font: Font::System, sections: everything };
+        let standard = Look {
+            layout: Layout::Separate,
+            graph: Graph::Area,
+            colors: Colors::Automatic,
+            font: Font::System,
+            size: Size::Standard,
+            weight: Weight::Standard,
+            sections: everything,
+        };
         let mut looks = Vec::new();
         for layout in Layout::ALL {
             looks.extend(Graph::ALL.iter().map(|graph| (Look { layout: layout.0, graph: graph.0, ..standard.clone() }, None)));
         }
         looks.extend(Colors::ALL.iter().map(|colors| (Look { colors: colors.0, ..standard.clone() }, Some(Power::OnBattery(Some(8.4))))));
         looks.extend(Font::ALL.iter().map(|font| (Look { font: font.0, ..standard.clone() }, Some(Power::PluggedIn(Some(36.2))))));
+        let power = Some(Power::OnBattery(Some(8.4)));
+        looks.extend(Size::ALL.iter().map(|size| (Look { size: size.0, ..standard.clone() }, power)));
+        looks.extend(Weight::ALL.iter().map(|weight| (Look { weight: weight.0, ..standard.clone() }, power)));
+        let largest = Look { size: Size::Largest, weight: Weight::Bold, ..standard.clone() };
+        looks.extend(Font::ALL.iter().map(|font| (Look { font: font.0, ..largest.clone() }, power)));
+        looks.push((Look { layout: Layout::Combined, ..largest }, power));
         looks.push((Look { sections: vec![Section::Cpu], ..standard.clone() }, None));
 
-        let (scale, width, row) = (2.0, 1400, 96);
+        let (scale, width, row) = (2.0, 2400, 96);
         let mut canvas = vec![0u32; width * row * looks.len()];
         for (index, (look, power)) in looks.iter().enumerate() {
             for (dark, background, left) in [(true, 0x20, 0), (false, 0xEE, width / 2)] {
@@ -481,6 +564,15 @@ mod tests {
                 assert!(w < width / 2 && h <= row, "{w}x{h}");
                 let pixels = image.pixels();
                 assert!(pixels.iter().any(|pixel| pixel >> 24 == 255), "nothing drawn");
+                let mut edges = pixels[..w].iter().chain(&pixels[w * (h - 1)..]);
+                assert!(
+                    edges.all(|pixel| pixel >> 24 < 128),
+                    "cut off: {:?} {:?} {:?} {:?}",
+                    look.font,
+                    look.size,
+                    look.weight,
+                    look.layout
+                );
                 for y in 0..row {
                     for x in 0..width / 2 {
                         let top = (row - h) / 2;
@@ -503,6 +595,20 @@ mod tests {
     }
 
     #[test]
+    fn missing_weights_fall_back_to_the_standard() {
+        let artist = Artist::new().unwrap();
+        for (weight, _, _) in Weight::ALL {
+            assert!(artist.has_weight(Font::System, *weight), "{weight:?}");
+        }
+        for (font, _, _) in Font::ALL {
+            assert!(artist.has_weight(*font, Weight::Standard));
+        }
+        // Courier New only comes in regular and bold.
+        assert_eq!(artist.weight(Font::Typewriter, Weight::Light), Weight::Standard);
+        assert_eq!(artist.weight(Font::Typewriter, Weight::Bold), Weight::Bold);
+    }
+
+    #[test]
     fn the_width_does_not_depend_on_the_values() {
         let artist = Artist::new().unwrap();
         let formatter = Formatter { decimal: ",".into() };
@@ -511,6 +617,8 @@ mod tests {
             graph: Graph::Off,
             colors: Colors::Automatic,
             font: Font::System,
+            size: Size::Standard,
+            weight: Weight::Standard,
             sections: vec![Section::Network, Section::Cpu],
         };
         let mut idle = readings(None);

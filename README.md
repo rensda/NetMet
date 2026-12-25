@@ -35,7 +35,7 @@ Unter „In der Menüleiste“ lassen sich Bandbreite, CPU, RAM und Strom einzel
 
 Reicht der Platz in der Menüleiste nicht, blendet macOS die Anzeige aus. Dann NetMet im Programme-Ordner noch einmal öffnen: Das Menü erscheint an der Maus, und einzelne Werte lassen sich ausschalten.
 
-Unter „Upload und Download“ lassen sich Upload und Download getrennt oder zusammen als Summe anzeigen. Unter „Graph“ gibt es vier Designs für den Verlauf der letzten 60 Messungen (bei Balken der letzten 17), oder nur die Zahlen. „Farbe“ und „Schrift“ ändern das Aussehen der Zahlen, die Farbe gilt auch für den Graphen.
+Unter „Upload und Download“ lassen sich Upload und Download getrennt oder zusammen als Summe anzeigen. Unter „Graph“ gibt es vier Designs für den Verlauf der letzten 60 Messungen (bei Balken der letzten 17), oder nur die Zahlen. „Farbe“, „Schrift“, „Schriftgröße“ und „Schriftdicke“ ändern das Aussehen der Zahlen, die Farbe gilt auch für den Graphen. Es gibt vier Größen; größere Schrift macht die Anzeige breiter. Dicken, die eine Schrift nicht hat, sind im Menü ausgegraut.
 
 Aus dem Programme-Ordner geöffnet, startet NetMet künftig bei der Anmeldung automatisch mit. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
 

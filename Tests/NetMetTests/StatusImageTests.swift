@@ -15,8 +15,10 @@ final class StatusImageTests: XCTestCase {
     }
 
     private func image(_ sections: Set<Section> = [.network], connected: Bool = true, layout: Layout = .separate, graph: GraphStyle = .area,
-                       colors: ColorScheme = .automatic, font: FontStyle = .system) -> NSImage {
-        StatusImage(readings: readings(connected: connected), sections: sections, layout: layout, graph: graph, colors: colors, font: font).make()
+                       colors: ColorScheme = .automatic, font: FontStyle = .system,
+                       size: FontSize = .standard, weight: FontWeight = .standard) -> NSImage {
+        StatusImage(readings: readings(connected: connected), sections: sections, layout: layout, graph: graph, colors: colors, font: font,
+                    size: size, weight: weight).make()
     }
 
     private func texts(_ image: StatusImage) -> [[String]] {
@@ -40,6 +42,44 @@ final class StatusImageTests: XCTestCase {
         }
     }
 
+    func testWidthDoesNotDependOnTheNumbersInAnySizeAndWeight() {
+        let everything = Set(Section.allCases)
+        for size in FontSize.allCases {
+            for weight in FontWeight.allCases {
+                XCTAssertEqual(StatusImage(readings: Readings(), sections: everything, size: size, weight: weight).make().size,
+                               image(everything, graph: .off, size: size, weight: weight).size)
+            }
+        }
+    }
+
+    func testLargerSizesAreWider() {
+        let widths = FontSize.allCases.map { image(graph: .off, size: $0).size.width }
+        XCTAssertEqual(widths, widths.sorted())
+        XCTAssertEqual(Set(widths).count, widths.count)
+    }
+
+    /// Two lines have 11 points each. Solid ink in the outermost rows would mean that text is cut off.
+    func testTheLargestTextIsNotCutOff() throws {
+        for font in FontStyle.allCases {
+            for layout in Layout.allCases {
+                let image = image(Set(Section.allCases), layout: layout, graph: .off, font: font, size: .largest, weight: .bold)
+                let scale = 4
+                let bitmap = try XCTUnwrap(NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: Int(image.size.width) * scale, pixelsHigh: Int(image.size.height) * scale, bitsPerSample: 8,
+                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+                bitmap.size = image.size
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+                image.draw(in: NSRect(origin: .zero, size: image.size))
+                NSGraphicsContext.restoreGraphicsState()
+                for y in [0, bitmap.pixelsHigh - 1] {
+                    let ink = (0..<bitmap.pixelsWide).filter { (bitmap.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.75 }
+                    XCTAssertTrue(ink.isEmpty, "\(font) \(layout): ink in row \(y) at \(ink.map { $0 / scale })")
+                }
+            }
+        }
+    }
+
     func testCombinedShowsTheSum() {
         var readings = Readings()
         readings.history.append(Rate(download: 25_000, upload: 12_500))
@@ -57,9 +97,23 @@ final class StatusImageTests: XCTestCase {
 
     func testEveryNamedFontComesWithMacOS() {
         for font in FontStyle.allCases {
-            guard let name = font.fontName else { continue }
-            XCTAssertEqual(font.font(size: 9).fontName, name)
+            for (weight, name) in font.fontNames ?? [:] {
+                XCTAssertEqual(font.font(size: 9, weight: weight).fontName, name)
+            }
         }
+    }
+
+    func testAMissingWeightFallsBackToTheStandard() {
+        for font in FontStyle.allCases {
+            XCTAssertTrue(font.has(.standard))
+            for weight in FontWeight.allCases where !font.has(weight) {
+                XCTAssertEqual(font.font(size: 9, weight: weight), font.font(size: 9))
+            }
+        }
+    }
+
+    func testSystemFontWeightsDiffer() {
+        XCTAssertEqual(Set(FontWeight.allCases.map { FontStyle.system.font(size: 9, weight: $0).fontName }).count, FontWeight.allCases.count)
     }
 
     func testSymbolsExist() {
@@ -76,8 +130,12 @@ final class StatusImageTests: XCTestCase {
             + GraphStyle.allCases.map { image(layout: .combined, graph: $0) }
             + [.automatic, .blueOrange, .tealPink].map { image(Set(Section.allCases), colors: $0) }
             + [image(Set(Section.allCases), connected: false), image([.cpu, .memory, .power], graph: .off), image([.cpu], graph: .off)]
+            + FontSize.allCases.map { image(Set(Section.allCases), size: $0) }
+            + FontSize.allCases.map { image([.cpu, .power], layout: .combined, size: $0) }
+            + FontWeight.allCases.map { image(Set(Section.allCases), graph: .off, weight: $0) }
+            + FontStyle.allCases.map { image(Set(Section.allCases), graph: .off, font: $0, size: .largest, weight: .bold) }
         let row: CGFloat = 26
-        let size = NSSize(width: 520, height: row * CGFloat(images.count))
+        let size = NSSize(width: 640, height: row * CGFloat(images.count))
         let bitmap = try XCTUnwrap(NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 3, pixelsHigh: Int(size.height) * 3, bitsPerSample: 8,
             samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
@@ -86,12 +144,12 @@ final class StatusImageTests: XCTestCase {
         defer { NSGraphicsContext.current = nil }
         for (column, name) in [NSAppearance.Name.aqua, .darkAqua].enumerated() {
             NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
-                let bar = NSRect(x: CGFloat(column) * 260, y: 0, width: 260, height: size.height)
+                let bar = NSRect(x: CGFloat(column) * 320, y: 0, width: 320, height: size.height)
                 (column == 0 ? NSColor(white: 0.9, alpha: 1) : NSColor(white: 0.15, alpha: 1)).setFill()
                 bar.fill()
                 for (index, image) in images.enumerated() {
                     let target = NSRect(origin: NSPoint(x: bar.minX + 8, y: size.height - CGFloat(index + 1) * row + 2), size: image.size)
-                    XCTAssertLessThan(image.size.width, 252)
+                    XCTAssertLessThan(image.size.width, 312)
                     if image.isTemplate, column == 1 {
                         // Template images are black here; macOS would show them in white.
                         let white = NSImage(size: image.size, flipped: false) { rect in

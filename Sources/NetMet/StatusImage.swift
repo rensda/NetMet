@@ -19,6 +19,8 @@ struct StatusImage {
     var graph = GraphStyle.standard
     var colors = ColorScheme.standard
     var font = FontStyle.standard
+    var size = FontSize.standard
+    var weight = FontWeight.standard
 
     private static let height: CGFloat = 22
     private static let graphWidth: CGFloat = 36
@@ -30,24 +32,31 @@ struct StatusImage {
 
     private var showsGraph: Bool { graph != .off && sections.contains(.network) }
 
+    private func nsFont(_ column: Column) -> NSFont {
+        let wanted = font.font(size: column.isLarge ? size.oneLine : size.twoLines, weight: weight)
+        // At the largest size, a few fonts are too tall for two lines. They get as large as fits.
+        let share = (Self.height / (column.isLarge ? 1 : 2) - 2 * StatusImage.Line.margin) / wanted.ink.height
+        return share < 1 ? font.font(size: wanted.pointSize * share, weight: weight) : wanted
+    }
+
     func make() -> NSImage {
         var x = showsGraph ? Self.graphWidth + Self.gap : 0
         var placed: [(column: Column, x: CGFloat, width: CGFloat)] = []
         for column in columns {
-            let width = column.width(font: font.font(size: column.fontSize))
+            let width = column.width(font: nsFont(column))
             placed.append((column, x, width))
             x += width + Self.columnGap
         }
         let textEnd = x - Self.columnGap
-        let size = NSSize(width: textEnd + (badge ? 8 : 0), height: Self.height)
+        let imageSize = NSSize(width: textEnd + (badge ? 8 : 0), height: Self.height)
 
-        let image = NSImage(size: size, flipped: false) { _ in
+        let image = NSImage(size: imageSize, flipped: false) { _ in
             if showsGraph { drawGraph() }
             for (column, x, width) in placed {
                 let lineHeight = Self.height / CGFloat(column.lines.count)
                 for (index, line) in column.lines.enumerated() {
                     let y = Self.height - CGFloat(index + 1) * lineHeight
-                    line.draw(font: font.font(size: column.fontSize), in: NSRect(x: x, y: y, width: width, height: lineHeight))
+                    line.draw(font: nsFont(column), in: NSRect(x: x, y: y, width: width, height: lineHeight))
                 }
             }
             if badge {
@@ -83,13 +92,14 @@ struct StatusImage {
         var samples: [String]
         /// Labels that can appear besides those of the lines, for the same reason.
         var labelSamples: [Label] = []
-        var fontSize: CGFloat
+        /// Whether the text uses the height of both lines.
+        var isLarge = false
     }
 
     var columns: [Column] {
         var columns: [Column] = []
         if sections.contains(.network) {
-            columns.append(Column(lines: networkLines, samples: ["99,9 Mbit/s", "99,9 Gbit/s", "999 kbit/s"], fontSize: layout == .combined ? 12 : 9))
+            columns.append(Column(lines: networkLines, samples: ["99,9 Mbit/s", "99,9 Gbit/s", "999 kbit/s"], isLarge: layout == .combined))
         }
 
         var load: [Line] = []
@@ -100,7 +110,7 @@ struct StatusImage {
             load.append(Line(label: .text("RAM"), text: percent(readings.memory?.share), name: "RAM", color: colors.primary))
         }
         if !load.isEmpty {
-            columns.append(Column(lines: load, samples: ["100 %"], fontSize: load.count == 1 ? 12 : 9))
+            columns.append(Column(lines: load, samples: ["100 %"], isLarge: load.count == 1))
         }
 
         if sections.contains(.power) {
@@ -109,7 +119,7 @@ struct StatusImage {
                 lines.append(Line(label: .symbol("powerplug.fill"), text: watts(power.input), name: "Netzteil liefert", color: colors.primary))
             }
             // Always small, so that plugging in the cable does not resize the text.
-            columns.append(Column(lines: lines, samples: ["99,9 W", "– W"], labelSamples: [.symbol("powerplug.fill")], fontSize: 9))
+            columns.append(Column(lines: lines, samples: ["99,9 W", "– W"], labelSamples: [.symbol("powerplug.fill")]))
         }
         return columns
     }
@@ -239,19 +249,47 @@ extension StatusImage.Column {
 }
 
 extension StatusImage.Line {
+    /// Kept free above and below the text of a line. macOS moves text to whole pixels, which takes up to half a pixel of it.
+    static let margin: CGFloat = 0.35
+
     func draw(font: NSFont, in rect: NSRect) {
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-        // Fonts differ in line height. Centering keeps all of them in place.
         let size = (text as NSString).size(withAttributes: attributes)
-        let y = rect.midY - size.height / 2
-        (text as NSString).draw(at: NSPoint(x: rect.maxX - size.width, y: y), withAttributes: attributes)
+        let baseline = self.baseline(font: font, height: size.height, in: rect)
+        // Without options, the origin is the start of the baseline.
+        func draw(_ text: String, x: CGFloat) {
+            (text as NSString).draw(with: NSRect(x: x, y: baseline, width: 0, height: 0), options: [], attributes: attributes)
+        }
+        draw(text, x: rect.maxX - size.width)
         switch label {
         case .text(let label):
-            (label as NSString).draw(at: NSPoint(x: rect.minX, y: y), withAttributes: attributes)
+            draw(label, x: rect.minX)
         case .symbol(let name):
             guard let image = StatusImage.Label.image(name, font: font, color: color) else { return }
-            image.draw(in: NSRect(x: rect.minX, y: rect.midY - image.size.height / 2, width: image.size.width, height: image.size.height))
+            // At the largest size, symbols are higher than a line.
+            let scale = min(1, (rect.height - 2 * Self.margin) / image.size.height)
+            let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: NSRect(x: rect.minX, y: rect.midY - size.height / 2, width: size.width, height: size.height))
         }
+    }
+
+    /// Fonts differ in line height. Centering keeps all of them in place. At the largest size,
+    /// slashes and arrows can then reach out of the line, so the baseline moves until they fit.
+    private func baseline(font: NSFont, height: CGFloat, in rect: NSRect) -> CGFloat {
+        let centered = rect.midY + height / 2 - NSLayoutManager().defaultBaselineOffset(for: font)
+        let ink = font.ink
+        let lowest = rect.minY + Self.margin - ink.minY
+        let highest = rect.maxY - Self.margin - ink.maxY
+        return max(min(centered, highest), lowest)
+    }
+}
+
+private extension NSFont {
+    /// The area that the tallest characters of the display cover, relative to the baseline.
+    /// The slash stands between letters, because the system font draws it differently there.
+    var ink: CGRect {
+        let tallest = NSAttributedString(string: "Mbit/s,%↑↓↕", attributes: [.font: self])
+        return CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(tallest), .useGlyphPathBounds)
     }
 }
 

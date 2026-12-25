@@ -161,6 +161,66 @@ impl Font {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Size {
+    Standard,
+    Small,
+    Large,
+    Largest,
+}
+
+impl Choice for Size {
+    const KEY: &'static str = "fontSize";
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Standard, "standard", "Standard"),
+        (Self::Small, "small", "Klein"),
+        (Self::Large, "large", "Groß"),
+        (Self::Largest, "largest", "Sehr groß"),
+    ];
+}
+
+impl Size {
+    /// In units of 1/96 inch: first for two lines on top of each other, then for a single line.
+    pub fn units(self) -> (f32, f32) {
+        match self {
+            Self::Small => (10.5, 13.0),
+            Self::Standard => (12.0, 15.0),
+            Self::Large => (14.0, 18.0),
+            Self::Largest => (16.0, 21.0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Weight {
+    Standard,
+    Light,
+    Semibold,
+    Bold,
+}
+
+impl Choice for Weight {
+    const KEY: &'static str = "fontWeight";
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Standard, "standard", "Standard"),
+        (Self::Light, "light", "Leicht"),
+        (Self::Semibold, "semibold", "Halbfett"),
+        (Self::Bold, "bold", "Fett"),
+    ];
+}
+
+impl Weight {
+    /// On the scale from 1 to 999 that fonts use.
+    pub fn value(self) -> i32 {
+        match self {
+            Self::Light => 300,
+            Self::Standard => 400,
+            Self::Semibold => 600,
+            Self::Bold => 700,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Refresh {
     One,
     Half,
@@ -216,6 +276,9 @@ pub struct Look {
     pub graph: Graph,
     pub colors: Colors,
     pub font: Font,
+    pub size: Size,
+    /// As chosen. Not every font has every weight, see `Artist::weight`.
+    pub weight: Weight,
     pub sections: Vec<Section>,
 }
 
@@ -226,7 +289,15 @@ impl Look {
         if sections.is_empty() {
             sections.push(Section::Network);
         }
-        Self { layout: Layout::load(), graph: Graph::load(), colors: Colors::load(), font: Font::load(), sections }
+        Self {
+            layout: Layout::load(),
+            graph: Graph::load(),
+            colors: Colors::load(),
+            font: Font::load(),
+            size: Size::load(),
+            weight: Weight::load(),
+            sections,
+        }
     }
 
     pub fn shows(&self, section: Section) -> bool {
@@ -293,6 +364,8 @@ mod tests {
             graph: Graph::Off,
             colors: Colors::Automatic,
             font: Font::System,
+            size: Size::Standard,
+            weight: Weight::Standard,
             sections: vec![Section::Network, Section::Power],
         };
         // Without a battery, power is on but not shown.
