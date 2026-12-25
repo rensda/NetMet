@@ -200,6 +200,8 @@ function Uninstall($name) {
 $server = $null
 try {
     Step 'Taskbar'
+    # The runner's screen is small. Without the search box there is room for NetMet.
+    Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search' SearchboxTaskbarMode 0 -Type DWord
     Write-Host (Get-CimInstance Win32_OperatingSystem | ForEach-Object { "$($_.Caption) $($_.Version).$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR) $($_.OSArchitecture)" })
     Write-Host "Processes: $((Get-Process | Where-Object SessionId -eq (Get-Process -Id $PID).SessionId | ForEach-Object ProcessName | Sort-Object -Unique) -join ', ')"
     SkipFirstRun
