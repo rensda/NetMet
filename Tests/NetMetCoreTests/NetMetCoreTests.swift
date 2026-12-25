@@ -44,7 +44,7 @@ final class RateFormatterTests: XCTestCase {
         var history = RateHistory()
         func shown(afterDownloading bytes: Double) -> String {
             history.append(Rate(download: bytes, upload: 0))
-            return RateFormatter.string(bytes, peak: history.recentPeak.download, locale: locale)
+            return RateFormatter.string(bytes, peak: history.recentPeak(\.download), locale: locale)
         }
         XCTAssertEqual(shown(afterDownloading: 10_000), "80 kbit/s")
         XCTAssertEqual(shown(afterDownloading: 5_000_000), "40.0 Mbit/s")

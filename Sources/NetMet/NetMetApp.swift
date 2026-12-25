@@ -4,11 +4,10 @@ import ServiceManagement
 import Sparkle
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUStandardUserDriverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let clock = ContinuousClock()
     private lazy var start = clock.now
-    private static let showGraphKey = "showGraph"
     private static let startAtLoginKey = "startAtLogin"
     private var meter = RateMeter()
     private var history = RateHistory()
@@ -21,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUSta
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Only release builds carry the key that updates are checked against.
         if Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil {
-            updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: self)
+            updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: self)
         }
 
         registerLoginItemIfWanted()
@@ -49,13 +48,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUSta
     }
 
     private func updateImage() {
-        let rate = history.rates.last ?? .zero
-        let peak = history.recentPeak
-        let upload = RateFormatter.string(rate.upload, peak: peak.upload)
-        let download = RateFormatter.string(rate.download, peak: peak.download)
-        let showGraph = UserDefaults.standard.bool(forKey: Self.showGraphKey)
-        statusItem.button?.image = StatusImage.make(upload: upload, download: download, graph: showGraph ? history.rates : nil, badge: pendingUpdate != nil)
-        statusItem.button?.setAccessibilityLabel("Download \(download), Upload \(upload)")
+        let image = StatusImage(
+            history: history, badge: pendingUpdate != nil,
+            layout: .current, graph: .current, colors: .current, font: .current
+        )
+        statusItem.button?.image = image.make()
+        statusItem.button?.setAccessibilityLabel(image.lines.map { "\($0.arrow) \($0.text)" }.joined(separator: ", "))
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -67,16 +65,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUSta
         let names = AdapterNames.read()
         let adapters = NetworkCounters.read().keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         for id in adapters {
-            let item = menu.addItem(withTitle: title(of: id, name: names[id]), action: #selector(toggleAdapter), keyEquivalent: "")
+            let item = menu.addItem(withTitle: adapterTitle(id, name: names[id]), action: #selector(toggleAdapter), keyEquivalent: "")
             item.target = self
             item.representedObject = id
             item.state = selection.includes(id) ? .on : .off
         }
         menu.addItem(.separator())
 
-        let graphItem = menu.addItem(withTitle: "Livegraph anzeigen", action: #selector(toggleGraph), keyEquivalent: "")
-        graphItem.target = self
-        graphItem.state = UserDefaults.standard.bool(forKey: Self.showGraphKey) ? .on : .off
+        menu.addItem(submenu("Anzeige", action: #selector(chooseLayout)) { (_: Layout, _) in })
+        menu.addItem(submenu("Graph", action: #selector(chooseGraph)) { (_: GraphStyle, _) in })
+        menu.addItem(submenu("Farbe", action: #selector(chooseColors)) { (choice: ColorScheme, item) in
+            guard choice != .automatic else { return }
+            item.image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
+                choice.download.setFill()
+                NSBezierPath(ovalIn: rect).fill()
+                return true
+            }
+        })
+        menu.addItem(submenu("Schrift", action: #selector(chooseFont)) { (choice: FontStyle, item) in
+            item.attributedTitle = NSAttributedString(string: choice.title, attributes: [.font: choice.font(size: NSFont.systemFontSize)])
+        })
+        menu.addItem(.separator())
+
         let loginItem = menu.addItem(withTitle: "Bei Anmeldung starten", action: #selector(toggleLoginItem), keyEquivalent: "")
         loginItem.target = self
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -96,14 +106,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUSta
     }
 
     /// Some names from macOS already contain the ID, such as "Ethernet Adapter (en3)".
-    private func title(of id: String, name: String?) -> String {
+    private func adapterTitle(_ id: String, name: String?) -> String {
         guard let name else { return id }
         return name.contains(id) ? name : "\(name) (\(id))"
     }
 
-    @objc private func toggleGraph() {
-        let defaults = UserDefaults.standard
-        defaults.set(!defaults.bool(forKey: Self.showGraphKey), forKey: Self.showGraphKey)
+    private func submenu<Choice: MenuChoice>(_ title: String, action: Selector, decorate: (Choice, NSMenuItem) -> Void) -> NSMenuItem {
+        let menu = NSMenu()
+        for choice in Choice.allCases {
+            let item = menu.addItem(withTitle: choice.title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = choice.rawValue
+            item.state = choice == Choice.current ? .on : .off
+            decorate(choice, item)
+        }
+        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        parent.submenu = menu
+        return parent
+    }
+
+    @objc private func chooseLayout(_ sender: NSMenuItem) { choose(Layout.self, from: sender) }
+    @objc private func chooseGraph(_ sender: NSMenuItem) { choose(GraphStyle.self, from: sender) }
+    @objc private func chooseColors(_ sender: NSMenuItem) { choose(ColorScheme.self, from: sender) }
+    @objc private func chooseFont(_ sender: NSMenuItem) { choose(FontStyle.self, from: sender) }
+
+    private func choose<Choice: MenuChoice>(_: Choice.Type, from item: NSMenuItem) {
+        guard let choice = (item.representedObject as? String).flatMap(Choice.init) else { return }
+        Choice.current = choice
         updateImage()
     }
 
@@ -143,7 +172,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUSta
         }
     }
 
-    // MARK: Updates found in the background
+    // MARK: Updates
+
+    /// Sparkle counts a failed check as done and waits a day. At login the network
+    /// is often not up yet, so try again sooner.
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        guard updateCheck == .updatesInBackground, let error = error as NSError?,
+              error.domain == SUSparkleErrorDomain, error.code == Int(SUError.downloadError.rawValue) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 600) { [weak updater] in
+            guard let updater, !updater.sessionInProgress else { return }
+            updater.checkForUpdatesInBackground()
+        }
+    }
 
     // Without this, Sparkle opens its window behind other apps, where it is easy
     // to miss because NetMet has no Dock icon. Instead a dot appears in the menu bar.

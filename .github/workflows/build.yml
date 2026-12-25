@@ -16,12 +16,15 @@ jobs:
       - run: swift test
         env:
           NETMET_LIVE_TEST: https://codeload.github.com/swiftlang/swift-syntax/tar.gz/refs/tags/600.0.0
+          NETMET_LOOKS_FILE: ${{ github.workspace }}/looks.png
+      - run: base64 -i looks.png
       - run: ./build.sh
       - name: Check that the app is arm64 only and keeps running
         run: |
           test "$(lipo -archs dist/NetMet.app/Contents/MacOS/NetMet)" = arm64
           codesign --verify --strict dist/NetMet.app
-          defaults write io.github.rensda.netmet showGraph -bool true
+          defaults write io.github.rensda.netmet graphStyle mirrored
+          defaults write io.github.rensda.netmet colorScheme twoTone
           open dist/NetMet.app
           for _ in 1 2 3 4; do
             sleep 3
@@ -54,3 +57,4 @@ jobs:
           path: |
             NetMet.zip
             screen.png
+            looks.png

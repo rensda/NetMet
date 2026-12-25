@@ -22,11 +22,16 @@ jobs:
         env:
           GIT_DEFAULT_HASH: sha256 # This repository uses SHA-256 object names.
       - run: swift test
+      - run: scripts/test-update.sh
       - name: Build and sign
         run: scripts/package.sh "$VERSION" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/"
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+      - name: Compare with the latest release
+        run: scripts/check-release.sh "$VERSION"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Publish
-        run: gh release create "v$VERSION" dist/release/NetMet.zip dist/release/appcast.xml --target "$GITHUB_SHA" --title "NetMet $VERSION" --generate-notes
+        run: gh release create "v$VERSION" dist/release/NetMet.zip dist/release/appcast.xml --target main --title "NetMet $VERSION" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

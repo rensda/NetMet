@@ -6,17 +6,18 @@ Nur für Apple Silicon, ab macOS 13.
 
 ## Bauen
 
-Benötigt die Xcode Command Line Tools (`xcode-select --install`).
+Eine laufende Version vorher beenden. Benötigt die Xcode Command Line Tools (`xcode-select --install`).
 
 ```sh
 ./build.sh
-cp -R dist/NetMet.app /Applications/
+rm -rf /Applications/NetMet.app
+ditto dist/NetMet.app /Applications/NetMet.app
 open /Applications/NetMet.app
 ```
 
 Ein Klick auf die Anzeige öffnet das Menü. Dort lässt sich anhaken, welche Netzwerkadapter zählen. Neue Adapter zählen automatisch mit.
 
-„Livegraph anzeigen“ blendet neben den Zahlen den Verlauf der letzten 60 Sekunden ein: Download als Fläche, Upload als Linie.
+Unter „Anzeige“ lassen sich Upload und Download getrennt oder zusammen als Summe anzeigen. Unter „Graph“ gibt es vier Designs für den Verlauf der letzten 60 Sekunden (bei Balken der letzten 17), oder nur die Zahlen. „Farbe“ und „Schrift“ ändern das Aussehen der Zahlen, die Farbe gilt auch für den Graphen.
 
 Aus dem Programme-Ordner geöffnet, startet NetMet künftig bei der Anmeldung automatisch mit. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
 
@@ -31,8 +32,8 @@ Einmalig einrichten:
 
 Neue Version veröffentlichen: bei GitHub unter Actions den Workflow „Release“ auf `main` starten und eine höhere Versionsnummer eingeben, zum Beispiel `1.0.1`.
 
-Die App ist nicht von Apple notarisiert. macOS kann den ersten Start einer heruntergeladenen Version deshalb blockieren; freigeben lässt sie sich in den Systemeinstellungen unter „Datenschutz & Sicherheit“.
+Eine heruntergeladene Version vor dem ersten Start in den Programme-Ordner legen. Die App ist nicht von Apple notarisiert. macOS kann den ersten Start einer heruntergeladenen Version deshalb blockieren; freigeben lässt sie sich in den Systemeinstellungen unter „Datenschutz & Sicherheit“.
 
 ## Was gemessen wird
 
-Der Verkehr der angehakten Adapter: WLAN, Ethernet und USB-Tethering, auch im lokalen Netz. Die Einheit (kbit/s, Mbit/s oder Gbit/s) richtet sich nach dem höchsten Wert der letzten 10 Sekunden, für Upload und Download getrennt. VPN-Verkehr wird nicht doppelt gezählt.
+Der Verkehr der angehakten Adapter: WLAN, Ethernet und USB-Tethering, auch im lokalen Netz. Die Einheit (kbit/s, Mbit/s oder Gbit/s) richtet sich nach dem höchsten Wert der letzten 10 Sekunden, bei getrennter Anzeige für Upload und Download einzeln. VPN-Verkehr wird nicht doppelt gezählt.

@@ -8,6 +8,8 @@ public struct Rate: Equatable {
         self.upload = upload
     }
 
+    public var total: Double { download + upload }
+
     public static let zero = Rate(download: 0, upload: 0)
 }
 

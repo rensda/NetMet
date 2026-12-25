@@ -13,10 +13,9 @@ public struct RateHistory {
         if rates.count > Self.capacity { rates.removeFirst() }
     }
 
-    /// Highest recent value of each direction. Picking the unit from it keeps
-    /// the unit steady, and drops back to a smaller one once traffic calms down.
-    public var recentPeak: Rate {
-        let recent = rates.suffix(Self.unitWindow)
-        return Rate(download: recent.map(\.download).max() ?? 0, upload: recent.map(\.upload).max() ?? 0)
+    /// Highest recent value. Picking the unit from it keeps the unit steady,
+    /// and drops back to a smaller one once traffic calms down.
+    public func recentPeak(_ value: (Rate) -> Double) -> Double {
+        rates.suffix(Self.unitWindow).map(value).max() ?? 0
     }
 }
