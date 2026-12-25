@@ -23,6 +23,8 @@ pub struct Readings {
 // All sizes are in units of 1/96 inch, as in the rest of Windows.
 /// The height the drawing needs. On a lower taskbar everything shrinks.
 pub const HEIGHT: f32 = 36.0;
+/// The height texts may take while they are measured. More than any of them needs.
+const LAYOUT_HEIGHT: f32 = 100.0;
 const MARGIN: f32 = 8.0;
 const GRAPH_WIDTH: f32 = 48.0;
 const GAP: f32 = 8.0;
@@ -182,7 +184,9 @@ impl Artist {
             for (column, x, width) in &placed {
                 let top = (HEIGHT - line_height * column.lines.len() as f32) / 2.0;
                 for (index, line) in column.lines.iter().enumerate() {
-                    self.line(line, style, column.size, *x, x + width, top + line_height * (index as f32 + 0.5))?;
+                    let row = HEIGHT / column.lines.len() as f32;
+                    let area = rect(*x, row * index as f32, x + width, row * (index as f32 + 1.0));
+                    self.line(line, style, column.size, area, top + line_height * (index as f32 + 0.5))?;
                 }
             }
             Ok(())
@@ -273,12 +277,19 @@ impl Artist {
                 w!("de-DE"),
             )?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            let layout = self.text.CreateTextLayout(&text, &format, 1000.0, 100.0)?;
+            let layout = self.text.CreateTextLayout(&text, &format, 1000.0, LAYOUT_HEIGHT)?;
             layout.SetTypography(&self.typography, DWRITE_TEXT_RANGE { startPosition: 0, length: text.len() as u32 })?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;
             Ok((layout, metrics.width, metrics.height))
         }
+    }
+
+    /// How far below its origin the visible part of a text starts and ends.
+    fn ink(&self, text: &str, style: Style, size: f32) -> Result<(f32, f32)> {
+        // SAFETY: Plain call. The values say how far the ink reaches out of the layout's area.
+        let overhang = unsafe { self.text_layout(text, style, size)?.0.GetOverhangMetrics() }?;
+        Ok((-overhang.top, LAYOUT_HEIGHT + overhang.bottom))
     }
 
     fn column_width(&self, column: &Column, style: Style) -> Result<f32> {
@@ -297,12 +308,18 @@ impl Artist {
         Ok((label + column.size / 2.0 + text).ceil())
     }
 
-    fn line(&self, line: &Line, style: Style, size: f32, left: f32, right: f32, middle: f32) -> Result<()> {
+    fn line(&self, line: &Line, style: Style, size: f32, area: D2D_RECT_F, middle: f32) -> Result<()> {
+        let (left, right) = (area.left, area.right);
         let brush = self.brush(line.color, 1.0)?;
         // Fonts differ in line height. Centering keeps all of them in place.
+        let centered = middle - self.text_layout("/,%", style, size)?.2 / 2.0;
+        // At the largest size, slashes can then reach out of the line, so the text moves until they fit.
+        let (top, bottom) = self.ink("/,%", style, size)?;
+        let (highest, lowest) = (area.top + 0.25 - top, area.bottom - 0.25 - bottom);
+        let y = if highest > lowest { (highest + lowest) / 2.0 } else { centered.clamp(highest, lowest) };
         let draw = |text: &str, x: &dyn Fn(f32) -> f32| -> Result<()> {
-            let (layout, width, height) = self.text_layout(text, style, size)?;
-            let origin = Vector2 { x: x(width), y: middle - height / 2.0 };
+            let (layout, width, _) = self.text_layout(text, style, size)?;
+            let origin = Vector2 { x: x(width), y };
             // SAFETY: Drawing call between BeginDraw and EndDraw.
             unsafe { self.target.DrawTextLayout(origin, &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE) };
             Ok(())
