@@ -451,7 +451,13 @@ impl App {
                 // The old values include or lack this adapter's traffic.
                 self.start_timer();
             }
-            Action::Section(section) => self.look.toggle(section, &self.present_sections()),
+            Action::Section(section) => {
+                self.look.toggle(section, &self.present_sections());
+                // Otherwise it would only show up with the next refresh.
+                if self.look.shows(Section::GpuTemperature) {
+                    self.read_gpu_temperatures();
+                }
+            }
             Action::Layout(choice) => choose(&mut self.look.layout, choice),
             Action::Graph(choice) => choose(&mut self.look.graph, choice),
             Action::Colors(choice) => choose(&mut self.look.colors, choice),

@@ -25,11 +25,11 @@ static class Setup {
     static readonly string Exe = Path.Combine(Folder, "NetMetSensors.exe");
     static readonly string System32 = Environment.SystemDirectory;
 
-    /// Whether the driver came with NetMet and not with another program.
+    /// Whether the driver came with NetMet. Another version means that someone else has replaced it since.
     public static bool InstalledDriver {
         get {
             using var entry = Registry.LocalMachine.OpenSubKey(Entry);
-            return entry?.GetValue(DriverMark) is 1;
+            return Parse(entry?.GetValue(DriverMark) as string) is Version own && own == VersionOf(DriverEntry);
         }
     }
 
@@ -73,10 +73,9 @@ static class Setup {
         }
         var restart = InstallDriver(entry, Path.Combine(Path.GetDirectoryName(self), DriverSetup));
 
-        if (!ServiceExists) {
-            // It starts with Windows. The driver only answers to the system and to administrators, so no smaller account will do.
-            Run("sc.exe", $"create {ServiceName} binPath= \"\\\"{Exe}\\\" service\" start= auto DisplayName= \"NetMet Sensoren\"");
-        }
+        // It starts with Windows, even if someone had switched it off. The driver only answers to the system and to
+        // administrators, so no smaller account will do.
+        Run("sc.exe", $"{(ServiceExists ? "config" : "create")} {ServiceName} binPath= \"\\\"{Exe}\\\" service\" start= auto DisplayName= \"NetMet Sensoren\"");
         Run("sc.exe", $"description {ServiceName} \"Misst die Temperatur von CPU und Mainboard für NetMet.\"");
         Run("sc.exe", $"failure {ServiceName} reset= 86400 actions= restart/60000/restart/60000//");
         // Of all the rights of the system account, the service keeps only the one that every program has.
@@ -139,9 +138,10 @@ static class Setup {
         File.Copy(source, setup, overwrite: true);
         try {
             if (Hash(setup) != ExpectedHash) throw new InvalidOperationException($"{DriverSetup} ist beschädigt. Bitte NetMet neu installieren.");
+            var own = Parse(FileVersionInfo.GetVersionInfo(setup).FileVersion) ?? throw new InvalidOperationException($"{DriverSetup} nennt keine Version.");
             var restart = false;
             if (VersionOf(DriverEntry) is Version installed) {
-                if (installed >= Parse(FileVersionInfo.GetVersionInfo(setup).FileVersion)) return false;
+                if (installed >= own) return false;
                 // Another program's driver is none of our business unless it is too old for LibreHardwareMonitor.
                 if (!InstalledDriver) {
                     if (installed.Major >= 2) return false;
@@ -151,7 +151,7 @@ static class Setup {
                 restart = RemoveDriver();
             }
             // Written first, so that the driver is not forgotten if anything goes wrong.
-            entry.SetValue(DriverMark, 1);
+            entry.SetValue(DriverMark, own.ToString());
             return Run(setup, "-install -silent", RestartRequired) == RestartRequired || restart;
         } finally {
             if (VersionOf(DriverEntry) == null) entry.DeleteValue(DriverMark, throwOnMissingValue: false);

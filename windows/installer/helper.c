@@ -33,7 +33,7 @@ static void remove_service(BOOL silent) {
     if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\NetMetSensors", L"DisplayIcon",
                      RRF_RT_REG_SZ, NULL, program, &size) != ERROR_SUCCESS) return;
     SHELLEXECUTEINFOW info = {
-        .cbSize = sizeof info, .fMask = SEE_MASK_NOCLOSEPROCESS, .lpVerb = L"runas", .lpFile = program, .lpParameters = silent ? L"uninstall silent" : L"uninstall", .nShow = SW_SHOWNORMAL,
+        .cbSize = sizeof info, .fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI, .lpVerb = L"runas", .lpFile = program, .lpParameters = silent ? L"uninstall silent" : L"uninstall", .nShow = SW_SHOWNORMAL,
     };
     if (!ShellExecuteExW(&info) || !info.hProcess) return;
     WaitForSingleObject(info.hProcess, 120000);

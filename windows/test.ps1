@@ -310,10 +310,12 @@ try {
         SensorsAreGone
         Assert (-not (Test-Path $driverEntry)) 'The driver is gone'
         Sensors "$folder\NetMetSensors.exe" install, silent
-        # As if an older version was there. It gets replaced while it runs.
+        # As if an older version was there that someone had switched off. It gets replaced while it runs.
         Set-ItemProperty $sensorEntry DisplayVersion 0.9.0
+        Set-Service NetMetSensors -StartupType Disabled
         Sensors "$folder\NetMetSensors.exe" install, silent
         Assert ((Value $sensorEntry DisplayVersion) -eq (Get-Content "$PSScriptRoot\sensors\version.txt")) 'The sensor service was updated'
+        Assert ((Get-Service NetMetSensors).StartType -eq 'Automatic') 'The sensor service starts with Windows again'
         $values = 'HKLM:\SOFTWARE\NetMet\Sensors'
         $first = Value $values Updated
         WaitFor 'The sensor service keeps measuring' 20 { (Value $values Updated) -gt $first }

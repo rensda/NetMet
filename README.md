@@ -58,7 +58,9 @@ Diese beiden Temperaturen gibt Windows nur an einen Treiber heraus. NetMet bring
 
 Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt die Temperaturen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Das Netzwerk nutzt er nicht, und Eingaben von anderen Programmen nimmt er nicht an.
 
-Entfernen lässt sich beides mit einem weiteren Klick auf denselben Menüpunkt oder in den Windows-Einstellungen unter „NetMet Sensoren“. NetMet fragt dabei, ob auch der Treiber weg soll, denn andere Messprogramme können ihn ebenfalls nutzen. Dieselben Fragen kommen, wenn NetMet deinstalliert wird, zusammen mit der nach Administratorrechten. Bei einer Deinstallation mit `msiexec /quiet` geht der Dienst ohne Nachfrage, der Treiber bleibt.
+Entfernen lässt sich beides mit einem weiteren Klick auf denselben Menüpunkt oder in den Windows-Einstellungen unter „NetMet Sensoren“. Hat NetMet den Treiber dabei selbst installiert, fragt es, ob auch er weg soll, denn andere Messprogramme können ihn ebenfalls nutzen. Sonst lässt er sich in den Windows-Einstellungen unter „PawnIO“ entfernen.
+
+Dieselben Fragen kommen, wenn NetMet deinstalliert wird. Bei `msiexec /quiet` fragt nur noch Windows nach Administratorrechten, und der Treiber bleibt. Ohne Administratorrechte bleibt auch der Dienst.
 
 Auf Geräten mit Arm-Prozessor gibt es den Dienst nicht. Alle anderen Werte brauchen keine Administratorrechte.
 

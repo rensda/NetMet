@@ -86,7 +86,7 @@ pub fn set_up(window: HWND) {
     let text = w!("Die Temperatur von CPU und Mainboard gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein:\n\n\
          • den Treiber PawnIO (Open Source)\n\
          • den Dienst „NetMet Sensoren“, der mit Systemrechten läuft\n\n\
-         Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit im selben Menü.");
+         Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit wieder.");
     // SAFETY: Plain call with valid texts.
     if unsafe { MessageBoxW(Some(window), text, w!("NetMet"), MB_OKCANCEL | MB_ICONINFORMATION | MB_SETFOREGROUND) } == IDOK {
         run(window, &setup(), w!("install"));
