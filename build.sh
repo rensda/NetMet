@@ -17,6 +17,8 @@ iconutil --convert icns --output "$app/Contents/Resources/AppIcon.icns" Icon/App
 # Sparkle's license requires its text to come with every copy.
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 cp .build/checkouts/Sparkle/LICENSE "$app/Contents/Resources/LICENSE-Sparkle.txt"
+# So do the licenses of the icons.
+cp licenses/icons.txt "$app/Contents/Resources/LICENSE-Icons.txt"
 ditto --arch arm64 "$bin/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 
 plist="$app/Contents/Info.plist"

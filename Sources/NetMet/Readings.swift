@@ -11,9 +11,25 @@ struct Readings {
     var gpu: GPUReading?
     var temperatures = Temperatures()
     var power: PowerReading?
+    var loads = LoadHistories()
+}
+
+struct LoadHistories {
+    var cpu = LoadHistory()
+    var memory = LoadHistory()
+    var gpu = LoadHistory()
+    var videoMemory = LoadHistory()
 }
 
 extension Readings {
+    /// Adds the current loads to their histories.
+    mutating func recordLoads() {
+        loads.cpu.append(cpu)
+        loads.memory.append(memory?.share)
+        loads.gpu.append(gpu?.load)
+        loads.videoMemory.append(gpu?.memory?.share)
+    }
+
     /// The lines at the top of the menu. Values that this Mac does not report are left out.
     func details(temperatureUnit: TemperatureUnit) -> [String] {
         var lines: [String] = []

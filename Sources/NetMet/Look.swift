@@ -15,6 +15,28 @@ extension MenuChoice {
     }
 }
 
+enum Design: String, MenuChoice {
+    case tiles, icons, underline, segments, iconRings, iconsAbove, glass, colorTiles, rings, text
+
+    static let defaultsKey = "design"
+    static let standard = tiles
+
+    var title: String {
+        switch self {
+        case .tiles: "Verlaufskurven"
+        case .icons: "Ein Icon pro Gerät"
+        case .underline: "Unterlinie"
+        case .segments: "Segmentanzeige"
+        case .iconRings: "Icon im Ring"
+        case .iconsAbove: "Icon oben"
+        case .glass: "Glasleiste"
+        case .colorTiles: "Farbige Felder"
+        case .rings: "Ringe mit Zahl"
+        case .text: "Nur Text"
+        }
+    }
+}
+
 enum Layout: String, MenuChoice {
     case separate, combined
 

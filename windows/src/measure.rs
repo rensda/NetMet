@@ -86,6 +86,24 @@ impl RateHistory {
     }
 }
 
+/// The most recent shares from 0 to 1, oldest first, one per refresh.
+#[derive(Clone, Default)]
+pub struct LoadHistory(VecDeque<f64>);
+
+impl LoadHistory {
+    /// Nothing gets added while there is no value.
+    pub fn push(&mut self, load: Option<f64>) {
+        self.0.extend(load);
+        if self.0.len() > RateHistory::CAPACITY {
+            self.0.pop_front();
+        }
+    }
+
+    pub fn values(&self) -> Vec<f64> {
+        self.0.iter().copied().collect()
+    }
+}
+
 /// Processor time since start, in any unit.
 #[derive(Clone, Copy, Debug)]
 pub struct Ticks {
@@ -121,6 +139,12 @@ pub struct Memory {
     /// In bytes.
     pub used: u64,
     pub total: u64,
+}
+
+impl Memory {
+    pub fn share(&self) -> f64 {
+        self.used as f64 / self.total as f64
+    }
 }
 
 /// How much of the time the busiest engine of a graphics card was running, from 0 to 1. The Task Manager counts the same way.
@@ -308,6 +332,15 @@ mod tests {
         assert_eq!(busiest(&[10.0], &[0.0], 2.0), Some(0.0), "the driver was restarted");
         assert_eq!(busiest(&[], &[], 2.0), Some(0.0));
         assert_eq!(busiest(&[1.0], &[1.0], 0.0), None);
+    }
+
+    #[test]
+    fn load_history_keeps_the_latest_values_and_skips_missing_ones() {
+        let mut history = LoadHistory::default();
+        (0..=RateHistory::CAPACITY).for_each(|index| history.push(Some(index as f64)));
+        history.push(None);
+        assert_eq!(history.values().len(), RateHistory::CAPACITY);
+        assert_eq!((history.values()[0], history.values().last().copied()), (1.0, Some(RateHistory::CAPACITY as f64)));
     }
 
     #[test]

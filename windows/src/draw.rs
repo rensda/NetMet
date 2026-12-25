@@ -1,8 +1,8 @@
-//! Draws the display: an optional graph, then columns of one or two lines.
+//! Draws the display as text: an optional graph and columns of one or two lines. The designs with icons are in canvas.rs.
 
 use crate::gpu::Gpu;
-use crate::look::{Colors, Font, Graph, Layout, Look, Section, VideoMemoryUnit, Weight};
-use crate::measure::{Formatter, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
+use crate::look::{Colors, Design, Font, Graph, Layout, Look, Section, VideoMemoryUnit, Weight};
+use crate::measure::{Formatter, LoadHistory, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
 use crate::sensors::Sensors;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -30,9 +30,28 @@ pub struct Readings {
     pub sensors: Option<Sensors>,
     /// None on a device without a battery.
     pub power: Option<Power>,
+    pub loads: Loads,
+}
+
+/// Shares from 0 to 1 for the curves.
+#[derive(Clone, Default)]
+pub struct Loads {
+    pub cpu: LoadHistory,
+    pub memory: LoadHistory,
+    pub gpu: LoadHistory,
+    pub video_memory: LoadHistory,
 }
 
 impl Readings {
+    /// Adds the newest values to the curves.
+    pub fn remember_loads(&mut self) {
+        let gpu = self.gpus.first();
+        self.loads.cpu.push(self.cpu);
+        self.loads.memory.push(self.memory.map(|memory| memory.share()));
+        self.loads.gpu.push(gpu.and_then(|gpu| gpu.load));
+        self.loads.video_memory.push(gpu.and_then(|gpu| gpu.memory).map(|memory| memory.share()));
+    }
+
     /// Whether this device can show the section.
     pub fn has(&self, section: Section) -> bool {
         match section {
@@ -47,19 +66,21 @@ impl Readings {
 }
 
 // All sizes are in units of 1/96 inch, as in the rest of Windows.
-/// The height the drawing needs. On a lower taskbar everything shrinks.
-pub const HEIGHT: f32 = 36.0;
+/// The height the designs with icons need. On a lower taskbar everything shrinks.
+pub const HEIGHT: f32 = 40.0;
+/// The height of the design with text only.
+const TEXT_HEIGHT: f32 = 36.0;
 /// The height texts may take while they are measured. More than any of them needs.
 const LAYOUT_HEIGHT: f32 = 100.0;
 /// Kept free above and below the text of a line, because Windows moves text to whole pixels.
-const INK_MARGIN: f32 = 0.5;
+pub const INK_MARGIN: f32 = 0.5;
 const MARGIN: f32 = 8.0;
 const GRAPH_WIDTH: f32 = 48.0;
 const GAP: f32 = 8.0;
 const COLUMN_GAP: f32 = 14.0;
 const BAR_PITCH: f32 = 3.0;
 /// Below this peak (100 kbit/s) the graph stops scaling up, so idle traffic stays flat.
-const MINIMUM_SCALE: f64 = 12_500.0;
+pub const MINIMUM_SCALE: f64 = 12_500.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Label {
@@ -87,11 +108,11 @@ const FAHRENHEIT_SAMPLES: &[&str] = &["200 °F", "211 °F", "222 °F", "233 °F"
 
 /// How all texts of one display are set, apart from their size.
 #[derive(Clone, Copy)]
-struct Style {
-    font: Font,
-    weight: Weight,
+pub struct Style {
+    pub font: Font,
+    pub weight: Weight,
     /// Width and height of a symbol.
-    symbol: f32,
+    pub symbol: f32,
 }
 
 /// An image with transparency, ready for a layered window or a menu.
@@ -159,9 +180,9 @@ impl Drop for Image {
 }
 
 pub struct Artist {
-    factory: ID2D1Factory,
+    pub factory: ID2D1Factory,
     text: IDWriteFactory,
-    target: ID2D1DCRenderTarget,
+    pub target: ID2D1DCRenderTarget,
     typography: IDWriteTypography,
 }
 
@@ -190,10 +211,13 @@ impl Artist {
     /// `scale` is the number of pixels per unit, `dark` the color of the taskbar.
     /// A `solid` background keeps the text readable in front of buttons.
     pub fn display(&self, readings: &Readings, look: &Look, formatter: &Formatter, scale: f32, dark: bool, solid: bool) -> Result<Image> {
+        if look.design != Design::Text {
+            return self.design(readings, look, formatter, scale, dark, solid);
+        }
         let mut columns = columns(readings, look, formatter, dark);
         let small = look.size.units().0;
         let style = Style { font: look.font, weight: self.weight(look.font, look.weight), symbol: small };
-        let line_height = (small + 4.0).min(HEIGHT / 2.0);
+        let line_height = (small + 4.0).min(TEXT_HEIGHT / 2.0);
         let graph = look.graph != Graph::Off && look.shows(Section::Network);
         let mut x = MARGIN + if graph { GRAPH_WIDTH + GAP } else { 0.0 };
         let mut placed = Vec::new();
@@ -205,25 +229,31 @@ impl Artist {
         }
         let width = x - COLUMN_GAP + MARGIN;
 
-        self.image(width, HEIGHT, scale, || {
+        self.image(width, TEXT_HEIGHT, scale, || {
             if solid {
-                let area = D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, width, HEIGHT), radiusX: 4.0, radiusY: 4.0 };
-                // SAFETY: Drawing call between BeginDraw and EndDraw.
-                unsafe { self.target.FillRoundedRectangle(&area, &self.brush(if dark { 0x202020 } else { 0xEEEEEE }, 1.0)?) };
+                self.background(width, TEXT_HEIGHT, dark)?;
             }
             if graph {
-                self.graph(readings, look, dark)?;
+                let area = rect(MARGIN, 5.0, MARGIN + GRAPH_WIDTH, TEXT_HEIGHT - 5.0);
+                self.graph(readings, look, area, look.colors.pair(dark))?;
             }
             for (column, x, width) in &placed {
-                let top = (HEIGHT - line_height * column.lines.len() as f32) / 2.0;
+                let top = (TEXT_HEIGHT - line_height * column.lines.len() as f32) / 2.0;
                 for (index, line) in column.lines.iter().enumerate() {
-                    let row = HEIGHT / column.lines.len() as f32;
+                    let row = TEXT_HEIGHT / column.lines.len() as f32;
                     let area = rect(*x, row * index as f32, x + width, row * (index as f32 + 1.0));
                     self.line(line, style, column.size, area, top + line_height * (index as f32 + 0.5))?;
                 }
             }
             Ok(())
         })
+    }
+
+    pub fn background(&self, width: f32, height: f32, dark: bool) -> Result<()> {
+        let area = D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, width, height), radiusX: 4.0, radiusY: 4.0 };
+        // SAFETY: Drawing call between BeginDraw and EndDraw.
+        unsafe { self.target.FillRoundedRectangle(&area, &self.brush(if dark { 0x202020 } else { 0xEEEEEE }, 1.0)?) };
+        Ok(())
     }
 
     /// A dot in both colors for the menu.
@@ -243,7 +273,7 @@ impl Artist {
         })
     }
 
-    fn image(&self, width: f32, height: f32, scale: f32, draw: impl FnOnce() -> Result<()>) -> Result<Image> {
+    pub fn image(&self, width: f32, height: f32, scale: f32, draw: impl FnOnce() -> Result<()>) -> Result<Image> {
         let image = Image::new((width * scale).ceil() as i32, (height * scale).round() as i32)?;
         // SAFETY: The DC belongs to `image`, which outlives the drawing.
         unsafe {
@@ -260,7 +290,7 @@ impl Artist {
         Ok(image)
     }
 
-    fn brush(&self, color: u32, alpha: f32) -> Result<ID2D1SolidColorBrush> {
+    pub fn brush(&self, color: u32, alpha: f32) -> Result<ID2D1SolidColorBrush> {
         let channel = |shift: u32| (color >> shift & 0xFF) as f32 / 255.0;
         let color = D2D1_COLOR_F { r: channel(16), g: channel(8), b: channel(0), a: alpha };
         // SAFETY: Plain call with valid arguments.
@@ -296,7 +326,7 @@ impl Artist {
         }
     }
 
-    fn text_layout(&self, text: &str, style: Style, size: f32) -> Result<(IDWriteTextLayout, f32, f32)> {
+    pub fn text_layout(&self, text: &str, style: Style, size: f32) -> Result<(IDWriteTextLayout, f32, f32)> {
         let text: Vec<u16> = text.encode_utf16().collect();
         // SAFETY: Plain calls with valid arguments.
         unsafe {
@@ -319,7 +349,7 @@ impl Artist {
     }
 
     /// How far below its origin the visible part of a text starts and ends. The same for all values, so that they move alike.
-    fn ink(&self, text: &str, style: Style, size: f32) -> Result<(f32, f32)> {
+    pub fn ink(&self, text: &str, style: Style, size: f32) -> Result<(f32, f32)> {
         let tallest = if text.starts_with(['↑', '↓', '↕']) { text } else { "Mbit/s,%" };
         // SAFETY: Plain call. The values say how far the ink reaches out of the layout's area.
         let overhang = unsafe { self.text_layout(tallest, style, size)?.0.GetOverhangMetrics() }?;
@@ -328,7 +358,7 @@ impl Artist {
 
     /// The size of a column. A few fonts are too tall for the largest one and get as large as fits.
     fn fitting_size(&self, column: &Column, style: Style) -> Result<f32> {
-        let space = HEIGHT / column.lines.len() as f32 - 2.0 * INK_MARGIN;
+        let space = TEXT_HEIGHT / column.lines.len() as f32 - 2.0 * INK_MARGIN;
         let mut share = 1f32;
         for line in &column.lines {
             let label = if let Label::Text(label) = line.label { label } else { "" };
@@ -409,10 +439,10 @@ impl Artist {
         Ok(())
     }
 
-    fn graph(&self, readings: &Readings, look: &Look, dark: bool) -> Result<()> {
-        let (left, right, top, bottom) = (MARGIN, MARGIN + GRAPH_WIDTH, 5.0, HEIGHT - 5.0);
-        let (height, middle) = (bottom - top, (top + bottom) / 2.0);
-        let (primary, secondary) = look.colors.pair(dark);
+    /// The colors are those of download and upload.
+    pub fn graph(&self, readings: &Readings, look: &Look, area: D2D_RECT_F, (primary, secondary): (u32, u32)) -> Result<()> {
+        let D2D_RECT_F { left, top, right, bottom } = area;
+        let (width, height, middle) = (right - left, bottom - top, (top + bottom) / 2.0);
         // The sum takes the place of the download. It has no second curve.
         let combined = look.layout == Layout::Combined;
         let rates = &readings.history.rates;
@@ -421,7 +451,7 @@ impl Artist {
         let peak = downloads.iter().chain(&uploads).copied().fold(MINIMUM_SCALE, f64::max);
 
         let points = |values: &[f64], from: f32, height: f32| -> Vec<(f32, f32)> {
-            let step = GRAPH_WIDTH / (RateHistory::CAPACITY - 1) as f32;
+            let step = width / (RateHistory::CAPACITY - 1) as f32;
             let start = right - (values.len().max(1) - 1) as f32 * step;
             values.iter().enumerate().map(|(index, value)| (start + index as f32 * step, from - height * (value / peak) as f32)).collect()
         };
@@ -460,7 +490,7 @@ impl Artist {
             }
             Graph::Bars => {
                 // One bar per refresh for as many as fit, upload stacked on download.
-                let count = (GRAPH_WIDTH / BAR_PITCH) as usize;
+                let count = (width / BAR_PITCH) as usize;
                 let skip = rates.len().saturating_sub(count);
                 let bars: Vec<_> =
                     (skip..rates.len()).map(|index| (downloads[index], uploads.get(index).copied().unwrap_or(0.0))).collect();
@@ -487,7 +517,7 @@ impl Artist {
     }
 }
 
-fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
+pub fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
     D2D_RECT_F { left, top, right, bottom }
 }
 
@@ -527,7 +557,7 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
 
     let line = |section, label, text, color| shows(section).then_some(Line { label: Label::Text(label), text, color });
     let share = |share: Option<f64>| share.map_or("– %".into(), percent);
-    let used = |memory: Option<Memory>| share(memory.map(|memory| memory.used as f64 / memory.total as f64));
+    let used = |memory: Option<Memory>| share(memory.map(|memory| memory.share()));
     let gpu = readings.gpus.first();
     let video_memory = gpu.and_then(|gpu| gpu.memory);
     let in_gigabytes = look.video_memory == VideoMemoryUnit::Gigabytes;
@@ -590,11 +620,12 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use crate::icons::IconSet;
     use crate::look::{Choice, Size};
 
-    fn readings(power: Option<Power>) -> Readings {
+    pub fn readings(power: Option<Power>) -> Readings {
         let mut history = RateHistory::new(1.0);
         for index in 0..RateHistory::CAPACITY {
             let x = index as f64;
@@ -604,8 +635,19 @@ mod tests {
             });
         }
         let mut disk = RateHistory::new(1.0);
-        disk.push(Rate { download: 12_300_000.0, upload: 4_500_000.0 });
+        for index in 0..RateHistory::CAPACITY {
+            let wave = (index as f64 / 3.0).cos().powi(4);
+            disk.push(Rate { download: 12_300_000.0 * wave, upload: 4_500_000.0 });
+        }
         let memory = |used: u64, total: u64| Some(Memory { used: used << 30, total: total << 30 });
+        let mut loads = Loads::default();
+        for index in 0..RateHistory::CAPACITY {
+            let x = index as f64;
+            loads.cpu.push(Some(0.25 + 0.15 * (x / 4.0).sin() + 0.08 * (x * 1.3).sin()));
+            loads.memory.push(Some(0.62 + 0.03 * (x / 9.0).sin()));
+            loads.gpu.push(Some(0.45 + 0.4 * (x / 7.0).cos()));
+            loads.video_memory.push(Some(0.2));
+        }
         let gpu = Gpu { load: Some(0.34), memory: memory(3, 16), temperature: Some(48.2), ..Default::default() };
         let sensors = Sensors { cpu: Some(61.5), board: Some(34.0), board_sensor: None };
         Readings {
@@ -618,11 +660,14 @@ mod tests {
             has_gpu_temperature: true,
             sensors: Some(sensors),
             power,
+            loads,
         }
     }
 
-    fn look(sections: Vec<Section>) -> Look {
+    pub fn look(sections: Vec<Section>) -> Look {
         Look {
+            design: Design::Text,
+            icon_set: IconSet::Ssd,
             layout: Layout::Separate,
             graph: Graph::Area,
             colors: Colors::Automatic,
@@ -675,6 +720,29 @@ mod tests {
         assert_eq!(texts(&readings, &look(vec![Section::CpuTemperature])), texts(&readings, &look(vec![Section::Network])));
     }
 
+    /// Nothing but thin lines may touch the upper and lower edge.
+    fn edges_are_clear(width: i32, pixels: &[u32]) -> bool {
+        let width = width as usize;
+        pixels[..width].iter().chain(&pixels[pixels.len() - width..]).all(|pixel| pixel >> 24 < 128)
+    }
+
+    /// At two pixels per unit, because at one pixel a text can touch the edge without being cut off.
+    #[test]
+    fn no_font_is_cut_off_in_any_design() {
+        let artist = Artist::new().unwrap();
+        let formatter = Formatter { decimal: ",".into() };
+        let readings = readings(Some(Power::PluggedIn(Some(36.2))));
+        let sections: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();
+        for (design, _, _) in Design::ALL {
+            for (font, _, _) in Font::ALL {
+                let look = Look { design: *design, font: *font, size: Size::Largest, weight: Weight::Bold, ..look(sections.clone()) };
+                let mut image = artist.display(&readings, &look, &formatter, 2.0, true, false).unwrap();
+                let width = image.width;
+                assert!(edges_are_clear(width, image.pixels()), "{look:?}");
+            }
+        }
+    }
+
     /// Draws every look on a dark and a light taskbar. With NETMET_LOOKS_FILE set, saves them as a BMP.
     #[test]
     fn every_look_can_be_drawn() {
@@ -685,6 +753,7 @@ mod tests {
         for layout in Layout::ALL {
             looks.extend(Graph::ALL.iter().map(|graph| (Look { layout: layout.0, graph: graph.0, ..standard.clone() }, None)));
         }
+        let graphs = looks.len();
         looks.extend(Colors::ALL.iter().map(|colors| (Look { colors: colors.0, ..standard.clone() }, Some(Power::OnBattery(Some(8.4))))));
         looks.extend(Font::ALL.iter().map(|font| (Look { font: font.0, ..standard.clone() }, Some(Power::PluggedIn(Some(36.2))))));
         let everything = look(Section::ALL.iter().map(|section| section.0).collect());
@@ -701,10 +770,21 @@ mod tests {
         looks.push((look(vec![Section::Disk, Section::Gpu]), None));
         looks.extend(Size::ALL.iter().map(|size| (Look { size: size.0, ..everything.clone() }, power)));
         looks.extend(Weight::ALL.iter().map(|weight| (Look { weight: weight.0, ..everything.clone() }, power)));
-        let largest = Look { size: Size::Largest, weight: Weight::Bold, ..everything };
+        let largest = Look { size: Size::Largest, weight: Weight::Bold, ..everything.clone() };
         looks.extend(Font::ALL.iter().map(|font| (Look { font: font.0, ..largest.clone() }, power)));
-        looks.push((Look { layout: Layout::Combined, ..largest }, power));
+        looks.push((Look { layout: Layout::Combined, ..largest.clone() }, power));
         looks.push((look(vec![Section::Cpu]), None));
+
+        // The designs with icons: the first one like the text, then all with their own colors, a chosen scheme and every graph.
+        let texts = looks[graphs..].to_vec();
+        looks.extend(texts.into_iter().map(|(look, power)| (Look { design: Design::Tiles, ..look }, power)));
+        for (design, _, _) in Design::ALL.iter().filter(|design| design.0 != Design::Text) {
+            let look = Look { design: *design, ..everything.clone() };
+            looks.push((Look { colors: Colors::BlueOrange, ..look.clone() }, power));
+            looks.push((Look { layout: Layout::Combined, size: Size::Large, ..look.clone() }, power));
+            looks.extend(Graph::ALL.iter().map(|graph| (Look { graph: graph.0, ..look.clone() }, power)));
+        }
+        looks.extend(IconSet::ALL.iter().map(|set| (Look { design: Design::Icons, icon_set: set.0, ..everything.clone() }, power)));
 
         let (scale, row) = (2.0, 96);
         let mut images = Vec::new();
@@ -720,15 +800,7 @@ mod tests {
                 assert!(h <= row, "{h}");
                 let pixels = image.pixels();
                 assert!(pixels.iter().any(|pixel| pixel >> 24 == 255), "nothing drawn");
-                let mut edges = pixels[..w].iter().chain(&pixels[w * (h - 1)..]);
-                assert!(
-                    edges.all(|pixel| pixel >> 24 < 128),
-                    "cut off: {:?} {:?} {:?} {:?}",
-                    look.font,
-                    look.size,
-                    look.weight,
-                    look.layout
-                );
+                assert!(edges_are_clear(w as i32, pixels), "cut off: {look:?}");
                 for y in 0..row {
                     for x in 0..width / 2 {
                         let top = (row - h) / 2;
@@ -778,10 +850,19 @@ mod tests {
                 let largest = Look { size: Size::Largest, weight: Weight::Bold, ..look(all.clone()) };
                 let single = all.iter().map(|section| look(vec![*section]));
                 let percent = Look { video_memory: VideoMemoryUnit::Percent, ..look(all.clone()) };
-                for look in single.chain([look(all.clone()), largest, percent]) {
+                let looks: Vec<_> = single.chain([look(all.clone()), largest, percent]).collect();
+                let designs = Design::ALL.iter().flat_map(|design| looks.iter().map(|look| Look { design: design.0, ..look.clone() }));
+                for look in designs {
                     let look = Look { graph: Graph::Off, font: *font, temperature: *temperature, ..look };
                     let width = |readings: &Readings| artist.display(readings, &look, &formatter, 1.0, true, false).unwrap().width;
-                    assert_eq!(width(&idle), width(&readings(None)), "{title}, {temperature:?}, {:?}, {:?}", look.size, look.sections);
+                    assert_eq!(
+                        width(&idle),
+                        width(&readings(None)),
+                        "{title}, {temperature:?}, {:?}, {:?}, {:?}",
+                        look.design,
+                        look.size,
+                        look.sections
+                    );
                 }
             }
         }

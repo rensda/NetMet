@@ -1,5 +1,6 @@
 //! What the display looks like. Every choice is stored in the registry and shown as a submenu.
 
+use crate::icons::IconSet;
 use crate::measure::TemperatureUnit;
 use windows_registry::CURRENT_USER;
 
@@ -24,6 +25,37 @@ pub trait Choice: Copy + PartialEq + 'static {
             let _ = CURRENT_USER.create(SETTINGS).and_then(|key| key.set_string(Self::KEY, choice.1));
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Design {
+    Tiles,
+    Icons,
+    Underline,
+    Segments,
+    IconRings,
+    IconsAbove,
+    Glass,
+    ColorTiles,
+    Rings,
+    /// Columns of text, with an optional graph.
+    Text,
+}
+
+impl Choice for Design {
+    const KEY: &'static str = "design";
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Tiles, "tiles", "Verlaufskurven"),
+        (Self::Icons, "icons", "Ein Icon pro Gerät"),
+        (Self::Underline, "underline", "Unterlinie"),
+        (Self::Segments, "segments", "Segmentanzeige"),
+        (Self::IconRings, "iconRings", "Icon im Ring"),
+        (Self::IconsAbove, "iconsAbove", "Icon oben"),
+        (Self::Glass, "glass", "Glasleiste"),
+        (Self::ColorTiles, "colorTiles", "Farbige Felder"),
+        (Self::Rings, "rings", "Ringe mit Zahl"),
+        (Self::Text, "text", "Nur Text"),
+    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -308,8 +340,10 @@ impl Section {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Look {
+    pub design: Design,
+    pub icon_set: IconSet,
     pub layout: Layout,
     pub graph: Graph,
     pub colors: Colors,
@@ -332,6 +366,8 @@ impl Look {
             sections.push(Section::Network);
         }
         Self {
+            design: Design::load(),
+            icon_set: IconSet::load(),
             layout: Layout::load(),
             graph: Graph::load(),
             colors: Colors::load(),
@@ -365,7 +401,7 @@ impl Look {
     }
 }
 
-/// A stored list. For adapters it holds what the user unchecked, so that a newly connected one counts by default.
+/// A stored list. For adapters and disks it holds what the user unchecked, so that a newly connected one counts by default.
 #[derive(Clone, Default)]
 pub struct List(Vec<String>);
 
@@ -406,6 +442,8 @@ mod tests {
     #[test]
     fn the_last_visible_section_stays_on() {
         let mut look = Look {
+            design: Design::Tiles,
+            icon_set: IconSet::Ssd,
             layout: Layout::Separate,
             graph: Graph::Off,
             colors: Colors::Automatic,
