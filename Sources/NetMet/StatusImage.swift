@@ -286,8 +286,9 @@ extension StatusImage.Line {
 
 private extension NSFont {
     /// The area that the tallest characters of the display cover, relative to the baseline.
+    /// The slash stands between letters, because the system font draws it differently there.
     var ink: CGRect {
-        let tallest = NSAttributedString(string: "/,%↑↓↕", attributes: [.font: self])
+        let tallest = NSAttributedString(string: "Mbit/s,%↑↓↕", attributes: [.font: self])
         return CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(tallest), .useGlyphPathBounds)
     }
 }

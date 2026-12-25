@@ -290,7 +290,7 @@ impl Artist {
 
     /// How far below its origin the visible part of a text starts and ends. The same for all values, so that they move alike.
     fn ink(&self, text: &str, style: Style, size: f32) -> Result<(f32, f32)> {
-        let tallest = if text.starts_with(['↑', '↓', '↕']) { text } else { "/,%" };
+        let tallest = if text.starts_with(['↑', '↓', '↕']) { text } else { "Mbit/s,%" };
         // SAFETY: Plain call. The values say how far the ink reaches out of the layout's area.
         let overhang = unsafe { self.text_layout(tallest, style, size)?.0.GetOverhangMetrics() }?;
         Ok((-overhang.top, LAYOUT_HEIGHT + overhang.bottom))
