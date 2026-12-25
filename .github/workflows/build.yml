@@ -30,6 +30,7 @@ jobs:
           sleep 1
           pgrep -x NetMet
           screencapture -x screen.png || true
+          screencapture -x -R 400,0,624,30 menubar.png && base64 -i menubar.png
           pkill -x NetMet
       - name: Check that the app starts at login once it is installed
         run: |
@@ -43,7 +44,6 @@ jobs:
           rm -r /Applications/NetMet.app
       - name: Package
         run: |
-          sips -c 60 1000 --cropOffset 0 920 screen.png --out menubar.png > /dev/null && base64 -i menubar.png
           ditto -c -k --keepParent dist/NetMet.app NetMet.zip
       - name: Check that the app can update itself
         run: scripts/test-update.sh

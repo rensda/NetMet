@@ -23,7 +23,9 @@ server=$!
 finish() {
     kill $server
     cat "$work/server.log"
-    log show --last 3m --style compact --predicate 'process == "NetMet" OR process == "Autoupdate"' | grep -iE 'sparkle|update|appcast|error' | tail -40
+    defaults read io.github.rensda.netmet || true
+    log show --last 3m --style compact --predicate '(process == "NetMet" OR process == "Autoupdate" OR process == "Updater") AND NOT subsystem BEGINSWITH "com.apple.FrontBoard" AND NOT subsystem BEGINSWITH "com.apple.AppKit"' \
+        | grep -iE 'sparkle|appcast|localhost|8123|transport|updat|sign' | head -60 || true
 }
 trap finish EXIT
 
