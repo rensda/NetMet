@@ -1,0 +1,60 @@
+name: Build
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256 # This repository uses SHA-256 object names.
+      - run: swift test
+        env:
+          NETMET_LIVE_TEST: https://codeload.github.com/swiftlang/swift-syntax/tar.gz/refs/tags/600.0.0
+          NETMET_LOOKS_FILE: ${{ github.workspace }}/looks.png
+      - run: base64 -i looks.png
+      - run: ./build.sh
+      - name: Check that the app is arm64 only and keeps running
+        run: |
+          test "$(lipo -archs dist/NetMet.app/Contents/MacOS/NetMet)" = arm64
+          codesign --verify --strict dist/NetMet.app
+          defaults write io.github.rensda.netmet graphStyle mirrored
+          defaults write io.github.rensda.netmet colorScheme twoTone
+          open dist/NetMet.app
+          for _ in 1 2 3 4; do
+            sleep 3
+            curl -sLo /dev/null https://codeload.github.com/swiftlang/swift-syntax/tar.gz/refs/tags/600.0.0
+          done
+          sleep 1
+          pgrep -x NetMet
+          screencapture -x screen.png || true
+          screencapture -x -R 400,0,624,30 menubar.png && base64 -i menubar.png
+          pkill -x NetMet
+      - name: Check that the app starts at login once it is installed
+        run: |
+          ditto dist/NetMet.app /Applications/NetMet.app
+          open /Applications/NetMet.app
+          sleep 5
+          pkill -x NetMet
+          sudo sfltool dumpbtm > btm.txt
+          grep -B12 -A6 'io.github.rensda.netmet' btm.txt
+          grep -A3 -B12 'io.github.rensda.netmet' btm.txt | grep -q 'Disposition: \[enabled'
+          rm -r /Applications/NetMet.app
+      - name: Package
+        run: |
+          ditto -c -k --keepParent dist/NetMet.app NetMet.zip
+      - name: Check that the app can update itself
+        run: scripts/test-update.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NetMet
+          path: |
+            NetMet.zip
+            screen.png
+            looks.png
