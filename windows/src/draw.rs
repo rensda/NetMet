@@ -18,10 +18,14 @@ pub struct Readings {
     pub history: RateHistory,
     /// What is read from (download) and written to (upload) all drives.
     pub disk: RateHistory,
+    /// Whether Windows counts what the drives do.
+    pub has_disk: bool,
     pub cpu: Option<f64>,
     pub memory: Option<Memory>,
     /// The display shows the first one, the menu all.
     pub gpus: Vec<Gpu>,
+    /// Whether the first one has ever reported a temperature.
+    pub has_gpu_temperature: bool,
     /// None if the service for CPU and mainboard temperature is not set up.
     pub sensors: Option<Sensors>,
     /// None on a device without a battery.
@@ -32,8 +36,10 @@ impl Readings {
     /// Whether this device can show the section.
     pub fn has(&self, section: Section) -> bool {
         match section {
-            Section::Network | Section::Disk | Section::Cpu | Section::Memory => true,
-            Section::Gpu | Section::VideoMemory | Section::GpuTemperature => !self.gpus.is_empty(),
+            Section::Network | Section::Cpu | Section::Memory => true,
+            Section::Disk => self.has_disk,
+            Section::Gpu | Section::VideoMemory => !self.gpus.is_empty(),
+            Section::GpuTemperature => self.has_gpu_temperature,
             Section::CpuTemperature | Section::BoardTemperature => self.sensors.is_some(),
             Section::Power => self.power.is_some(),
         }
@@ -518,9 +524,19 @@ mod tests {
         let mut disk = RateHistory::new(1.0);
         disk.push(Rate { download: 12_300_000.0, upload: 4_500_000.0 });
         let memory = |used: u64, total: u64| Some(Memory { used: used << 30, total: total << 30 });
-        let gpu = Gpu { name: "Test".into(), load: Some(0.34), memory: memory(3, 16), temperature: Some(48.2) };
+        let gpu = Gpu { load: Some(0.34), memory: memory(3, 16), temperature: Some(48.2), ..Default::default() };
         let sensors = Sensors { cpu: Some(61.5), board: Some(34.0), board_sensor: None };
-        Readings { history, disk, cpu: Some(0.12), memory: memory(10, 16), gpus: vec![gpu], sensors: Some(sensors), power }
+        Readings {
+            history,
+            disk,
+            has_disk: true,
+            cpu: Some(0.12),
+            memory: memory(10, 16),
+            gpus: vec![gpu],
+            has_gpu_temperature: true,
+            sensors: Some(sensors),
+            power,
+        }
     }
 
     fn look(sections: Vec<Section>) -> Look {
@@ -555,9 +571,10 @@ mod tests {
     #[test]
     fn values_this_device_lacks_leave_no_gap_and_never_an_empty_display() {
         let mut readings = readings(None);
-        (readings.gpus, readings.sensors) = (Vec::new(), None);
-        readings.disk = RateHistory::new(1.0);
-        assert_eq!(texts(&readings, &look(vec![Section::Disk, Section::Gpu, Section::CpuTemperature])), [["0 kB/s", "0 kB/s"]]);
+        (readings.has_gpu_temperature, readings.sensors) = (false, None);
+        assert_eq!(texts(&readings, &look(vec![Section::Gpu, Section::GpuTemperature, Section::CpuTemperature])), [["34 %"]]);
+        (readings.gpus, readings.has_disk) = (Vec::new(), false);
+        assert_eq!(texts(&readings, &look(vec![Section::Cpu, Section::Disk, Section::Gpu])), [["12 %"]]);
         assert_eq!(texts(&readings, &look(vec![Section::CpuTemperature])), texts(&readings, &look(vec![Section::Network])));
     }
 
@@ -621,7 +638,7 @@ mod tests {
         let mut idle = readings(None);
         (idle.history, idle.disk) = (RateHistory::new(1.0), RateHistory::new(1.0));
         (idle.cpu, idle.memory, idle.sensors) = (None, None, Some(Sensors::default()));
-        idle.gpus = vec![Gpu { name: String::new(), load: None, memory: None, temperature: None }];
+        idle.gpus = vec![Gpu::default()];
         for (font, _, title) in Font::ALL {
             for (temperature, _, _) in TemperatureUnit::ALL {
                 let all: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();

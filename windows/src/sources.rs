@@ -6,7 +6,8 @@ use std::ffi::c_void;
 use windows::Win32::Foundation::{FILETIME, HANDLE, NTSTATUS, WIN32_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
 use windows::Win32::Storage::FileSystem::{
-    BusTypeFileBackedVirtual, BusTypeVirtual, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    BusTypeFileBackedVirtual, BusTypeSpaces, BusTypeVirtual, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    OPEN_EXISTING,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
@@ -75,8 +76,8 @@ fn disk(number: u32) -> Option<ByteCounters> {
     // The defaults ask for the description of the device.
     let query = STORAGE_PROPERTY_QUERY::default();
     let device: STORAGE_DEVICE_DESCRIPTOR = ask(*drive, IOCTL_STORAGE_QUERY_PROPERTY, Some(&query))?;
-    // A mounted image is a file on another drive, where the same bytes count already.
-    if [BusTypeVirtual, BusTypeFileBackedVirtual].contains(&device.BusType) {
+    // A mounted image or a storage space lies on other drives, where the same bytes count already.
+    if [BusTypeVirtual, BusTypeFileBackedVirtual, BusTypeSpaces].contains(&device.BusType) {
         return None;
     }
     let counters: DISK_PERFORMANCE = ask(*drive, IOCTL_DISK_PERFORMANCE, None)?;

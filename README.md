@@ -42,7 +42,7 @@ Unter „In der Menüleiste“ (Windows: „In der Taskleiste“) lässt sich je
 | Temperatur von CPU und GPU, unter Windows auch Mainboard | °C oder °F | aus |
 | Strom | Watt | an |
 
-Neuere Werte sind anfangs aus, damit die Anzeige nach einem Update nicht plötzlich breiter wird. Ganz oben im Menü steht immer alles, was NetMet auf dem Gerät messen kann.
+Neuere Werte sind anfangs aus, damit die Anzeige nach einem Update nicht plötzlich breiter wird. Ganz oben im Menü stehen außer der Bandbreite trotzdem immer alle Werte, die NetMet auf dem Gerät messen kann.
 
 Unter „Temperatur“ lassen sich alle Temperaturen zwischen Celsius und Fahrenheit umschalten. Unter „Aktualisierung“ lässt sich einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
 
@@ -58,7 +58,7 @@ Diese beiden Temperaturen gibt Windows nur an einen Treiber heraus. NetMet bring
 
 Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt die Temperaturen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Das Netzwerk nutzt er nicht, und Eingaben von anderen Programmen nimmt er nicht an.
 
-Entfernen lässt sich beides mit einem weiteren Klick auf denselben Menüpunkt oder in den Windows-Einstellungen unter „NetMet Sensoren“. Wird NetMet deinstalliert, wird der Dienst mit entfernt; Windows fragt dafür noch einmal nach Administratorrechten.
+Entfernen lässt sich beides mit einem weiteren Klick auf denselben Menüpunkt oder in den Windows-Einstellungen unter „NetMet Sensoren“. NetMet fragt dabei, ob auch der Treiber weg soll, denn andere Messprogramme können ihn ebenfalls nutzen. Dieselben Fragen kommen, wenn NetMet deinstalliert wird, zusammen mit der nach Administratorrechten. Bei einer Deinstallation mit `msiexec /quiet` geht der Dienst ohne Nachfrage, der Treiber bleibt.
 
 Auf Geräten mit Arm-Prozessor gibt es den Dienst nicht. Alle anderen Werte brauchen keine Administratorrechte.
 
@@ -100,7 +100,7 @@ Unter Windows gilt abweichend:
 
 - **CPU:** Die Auslastung aller Kerne nach `GetSystemTimes`. Der Task-Manager kann andere Werte zeigen.
 - **RAM:** „In Verwendung“ wie im Task-Manager.
-- **Festplatte:** Alle eingebauten und angeschlossenen Laufwerke, ohne virtuelle.
+- **Festplatte:** Alle eingebauten und angeschlossenen Laufwerke. Virtuelle und Speicherplätze zählen nicht extra, denn sie liegen auf anderen Laufwerken. Zählt Windows nicht mit, ist der Wert ausgeblendet.
 - **GPU:** Die Auslastung des am stärksten beschäftigten Teils der Grafikkarte.
 - **VRAM:** Der belegte Speicher der Grafikkarte. Hat sie weniger als 1 GB eigenen, wie bei Grafik im Prozessor, zählt der gemeinsam genutzte Speicher mit.
 - **GPU-Temperatur:** Kommt vom Grafiktreiber. Meldet er keine, ist der Wert ausgeblendet.
@@ -171,6 +171,6 @@ Copyright © 2026 Rene Leitner. NetMet ist Open Source unter der [GNU General Pu
 
 Für Updates nutzt NetMet [Sparkle](https://github.com/sparkle-project/Sparkle), ebenfalls Open Source ([Lizenz](https://github.com/sparkle-project/Sparkle/blob/2.x/LICENSE)). Beide Lizenztexte liegen der App bei.
 
-Die Windows-Version nutzt [WinSparkle](https://github.com/vslavik/winsparkle) (MIT) und [windows-rs](https://github.com/microsoft/windows-rs) (MIT oder Apache 2.0). Der Dienst für CPU- und Mainboard-Temperatur nutzt [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL 2.0) und den Treiber [PawnIO](https://github.com/namazso/PawnIO) (GPL 2 oder neuer), dessen Installer NetMet unverändert mitliefert. Die Lizenzhinweise liegen der MSI bei.
+Die Windows-Version nutzt [WinSparkle](https://github.com/vslavik/winsparkle) (MIT) und [windows-rs](https://github.com/microsoft/windows-rs) (MIT oder Apache 2.0). Der Dienst für CPU- und Mainboard-Temperatur nutzt [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL 2.0) und den Treiber [PawnIO](https://github.com/namazso/PawnIO) (GPL 2 oder neuer), dessen Installationsprogramm NetMet als eigene Datei unverändert mitliefert. Der Treiber ist Open Source. Zum Installationsprogramm liegt in [seinem Repository](https://github.com/namazso/PawnIO.Setup) kein Quellcode, weitergeben darf man es unverändert. Die Lizenzhinweise liegen der MSI bei.
 
 Die MSI entsteht mit [msitools](https://gitlab.gnome.org/GNOME/msitools) (LGPL 2.1 oder neuer).

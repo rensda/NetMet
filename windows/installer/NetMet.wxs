@@ -34,6 +34,7 @@
               <File Id="WinSparkle.dll" Name="WinSparkle.dll" Source="$(var.Build)/WinSparkle.dll" />
               <!-- Only runs once the user sets up the service for CPU and mainboard temperature in the menu. -->
               <File Id="NetMetSensors.exe" Name="NetMetSensors.exe" Source="$(var.Build)/NetMetSensors.exe" />
+              <File Id="PawnIO_setup.exe" Name="PawnIO_setup.exe" Source="$(var.Build)/PawnIO_setup.exe" />
               <File Id="LICENSE.txt" Name="LICENSE.txt" Source="$(var.Build)/LICENSE.txt" />
               <File Id="THIRDPARTY.txt" Name="LICENSES-third-party.txt" Source="$(var.Build)/LICENSES-third-party.txt" />
               <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="NetMet" Target="[INSTALLDIR]NetMet.exe" WorkingDirectory="INSTALLDIR" Icon="NetMet.ico" />

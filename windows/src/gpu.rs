@@ -1,24 +1,30 @@
 //! Reads load, memory and temperature of the graphics cards. Same source as the Task Manager; needs no admin rights.
 
 use crate::measure::{Memory, busiest};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use windows::Wdk::Graphics::Direct3D::*;
 use windows::Win32::Foundation::LUID;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Gpu {
+    pub id: Id,
     pub name: String,
     /// Share of the busiest engine in use, from 0 to 1. None until there are two readings.
     pub load: Option<f64>,
     pub memory: Option<Memory>,
-    /// In °C.
+    /// In °C. Only there if asked for.
     pub temperature: Option<f64>,
 }
+
+/// Windows gives each adapter a number until the next restart.
+type Id = (i32, u32);
 
 #[derive(Default)]
 pub struct GpuReader {
     /// How long each engine has been running, in seconds, and when that was read. By adapter.
-    previous: HashMap<(i32, u32), (Vec<f64>, f64)>,
+    previous: HashMap<Id, (Vec<f64>, f64)>,
+    /// The cards that have reported a temperature so far.
+    thermometers: HashSet<Id>,
 }
 
 impl GpuReader {
@@ -29,21 +35,32 @@ impl GpuReader {
         for adapter in Adapter::all() {
             let Some(statistics) = adapter.statistics() else { continue };
             let engines: Vec<_> = (0..statistics.NodeCount).map(|engine| adapter.running_time(engine)).collect();
-            let id = (adapter.luid.HighPart, adapter.luid.LowPart);
+            let id = adapter.id();
             let load = previous.remove(&id).and_then(|(before, then)| busiest(&before, &engines, time - then));
             self.previous.insert(id, (engines, time));
 
             let size = adapter.memory_size();
-            let gpu = Gpu {
-                name: adapter.name(),
-                load,
-                memory: adapter.memory(statistics.NbSegments, &size),
-                temperature: adapter.temperature(),
-            };
+            let gpu = Gpu { id, name: adapter.name(), load, memory: adapter.memory(statistics.NbSegments, &size), temperature: None };
             gpus.push((size.DedicatedVideoMemorySize, gpu));
         }
         gpus.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
         gpus.into_iter().map(|(_, gpu)| gpu).collect()
+    }
+
+    /// Windows keeps the other values itself, but asks the driver for this one. That might wake a card that sleeps to save
+    /// the battery, so it is for when someone looks at the temperature.
+    pub fn read_temperatures(&mut self, gpus: &mut [Gpu]) {
+        for adapter in Adapter::all() {
+            let id = adapter.id();
+            if let Some(gpu) = gpus.iter_mut().find(|gpu| gpu.id == id) {
+                gpu.temperature = adapter.temperature();
+                self.thermometers.extend(gpu.temperature.map(|_| id));
+            }
+        }
+    }
+
+    pub fn has_thermometer(&self, gpu: &Gpu) -> bool {
+        self.thermometers.contains(&gpu.id)
     }
 }
 
@@ -80,6 +97,10 @@ impl Adapter {
         // SAFETY: Every bit pattern is a valid number.
         self.query::<D3DKMT_ADAPTERTYPE>(KMTQAITYPE_ADAPTERTYPE)
             .is_some_and(|kind| unsafe { kind.Anonymous.Value } & (RENDERS | SOFTWARE) == RENDERS)
+    }
+
+    fn id(&self) -> Id {
+        (self.luid.HighPart, self.luid.LowPart)
     }
 
     /// `T` must be the structure that belongs to `kind`.
@@ -159,8 +180,11 @@ mod tests {
         let start = std::time::Instant::now();
         assert!(reader.read(0.0).iter().all(|gpu| gpu.load.is_none()));
         std::thread::sleep(std::time::Duration::from_secs(1));
-        for gpu in reader.read(start.elapsed().as_secs_f64()) {
+        let mut gpus = reader.read(start.elapsed().as_secs_f64());
+        reader.read_temperatures(&mut gpus);
+        for gpu in gpus {
             println!("{gpu:?}");
+            assert_eq!(reader.has_thermometer(&gpu), gpu.temperature.is_some());
             assert!(gpu.load.is_some_and(|load| (0.0..=1.0).contains(&load)));
             assert!(gpu.temperature.is_none_or(|degrees| (0.0..150.0).contains(&degrees)));
         }

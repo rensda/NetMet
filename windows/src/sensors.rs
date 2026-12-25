@@ -58,11 +58,16 @@ pub enum Service {
 pub fn service() -> Service {
     let installed = LOCAL_MACHINE.open(INSTALLED).and_then(|key| key.get_string("DisplayVersion"));
     match installed {
-        Ok(version) if version == VERSION.trim() => Service::Current,
+        // Another user of this PC may have a newer NetMet and with it a newer service.
+        Ok(version) if numbers(&version) >= numbers(VERSION) => Service::Current,
         _ if !is_x64() || !setup().exists() => Service::Unavailable,
         Ok(_) => Service::Outdated,
         Err(_) => Service::Missing,
     }
+}
+
+fn numbers(version: &str) -> Vec<u32> {
+    version.trim().split('.').map(|part| part.parse().unwrap_or(0)).collect()
 }
 
 /// The driver has to match the processor. On Arm, NetMet itself runs emulated.
@@ -99,4 +104,16 @@ fn run(window: HWND, program: &Path, argument: PCWSTR) {
     let file: Vec<u16> = program.as_os_str().encode_wide().collect();
     // SAFETY: Plain call with valid texts. If the user says no to Windows, nothing happens.
     unsafe { ShellExecuteW(Some(window), w!("runas"), &HSTRING::from_wide(&file), argument, None, SW_SHOWNORMAL) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_are_compared_as_numbers() {
+        assert!(numbers("1.10.0") > numbers("1.9.0"));
+        assert!(numbers(VERSION) >= numbers("1.0.0"));
+        assert_eq!(numbers(VERSION).len(), 3);
+    }
 }

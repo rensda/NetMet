@@ -144,9 +144,11 @@ fn main() -> Result<()> {
             readings: Readings {
                 history: RateHistory::new(refresh.seconds()),
                 disk: RateHistory::new(refresh.seconds()),
+                has_disk: false,
                 cpu: None,
                 memory: None,
                 gpus: Vec::new(),
+                has_gpu_temperature: false,
                 sensors: None,
                 power: None,
             },
@@ -278,13 +280,23 @@ impl App {
         }
         self.last_refresh = time;
         self.readings.history.push(rate);
-        self.readings.disk.push(self.disk_meter.update(sources::disks(), time, |_| true));
+        let disks = sources::disks();
+        self.readings.has_disk = !disks.is_empty();
+        self.readings.disk.push(self.disk_meter.update(disks, time, |_| true));
         self.readings.cpu = sources::cpu_ticks().and_then(|ticks| self.cpu_meter.update(ticks));
         self.readings.memory = sources::memory();
         self.readings.gpus = self.gpu_reader.read(time);
+        if self.look.shows(Section::GpuTemperature) {
+            self.read_gpu_temperatures();
+        }
         self.readings.sensors = sensors::read();
         self.readings.power = sources::power();
         self.draw();
+    }
+
+    fn read_gpu_temperatures(&mut self) {
+        self.gpu_reader.read_temperatures(&mut self.readings.gpus);
+        self.readings.has_gpu_temperature = self.readings.gpus.first().is_some_and(|gpu| self.gpu_reader.has_thermometer(gpu));
     }
 
     fn draw(&mut self) {
@@ -346,7 +358,7 @@ impl App {
         if let Some(memory) = self.readings.memory {
             lines.push(format!("RAM: {}", size(memory)));
         }
-        for Gpu { name, load, memory, temperature } in &self.readings.gpus {
+        for Gpu { name, load, memory, temperature, .. } in &self.readings.gpus {
             let memory = memory.map(|memory| format!("VRAM {}", size(memory)));
             let values: Vec<_> = [load.map(percent), temperature.map(degrees), memory].into_iter().flatten().collect();
             lines.push(format!("{name}: {}", values.join(", ")));
@@ -355,9 +367,11 @@ impl App {
             let sensor = sensors.board_sensor.map_or(String::new(), |name| format!(" (Sensor „{name}“)"));
             lines.push(format!("Mainboard: {}{sensor}", degrees(board)));
         }
-        let disk = self.readings.disk.last();
-        let rate = |rate| self.formatter.disk_rate(rate, rate);
-        lines.push(format!("Festplatte: liest {}, schreibt {}", rate(disk.download), rate(disk.upload)));
+        if self.readings.has_disk {
+            let disk = self.readings.disk.last();
+            let rate = |rate| self.formatter.disk_rate(rate, rate);
+            lines.push(format!("Festplatte: liest {}, schreibt {}", rate(disk.download), rate(disk.upload)));
+        }
         lines.push(match self.readings.power {
             None => "Strom: ohne Akku nicht messbar".into(),
             Some(Power::OnBattery(None) | Power::PluggedIn(None)) => "Strom: gerade kein Messwert".into(),
@@ -472,6 +486,7 @@ fn open_menu() {
         if std::mem::replace(&mut app.menu_is_open, true) {
             return None;
         }
+        app.read_gpu_temperatures();
         let menu = app.menu().ok();
         app.menu_is_open = menu.is_some();
         menu.map(|menu| (app.window, menu))

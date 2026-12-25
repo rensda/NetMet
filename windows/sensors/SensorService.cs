@@ -71,6 +71,14 @@ sealed class SensorService : ServiceBase {
 
     public static void RemoveValues() => Registry.LocalMachine.DeleteSubKeyTree(Parent, throwOnMissingSubKey: false);
 
+    public static bool HasMeasured => Has("Updated");
+    public static bool HasFoundSensors => Has("Cpu") || Has("Mainboard");
+
+    static bool Has(string value) {
+        using var key = Registry.LocalMachine.OpenSubKey(Values);
+        return key?.GetValue(value) != null;
+    }
+
     [DllImport("kernel32.dll")]
     static extern ulong GetTickCount64();
 }

@@ -1,10 +1,12 @@
 // Measures the temperature of CPU and mainboard for NetMet. Windows only hands them to a driver, and only an
 // administrator may ask that driver, so this runs as a service apart from NetMet itself.
-//   NetMetSensors install [silent]     sets up the driver and the service, or replaces an older service
-//   NetMetSensors uninstall [silent]   removes both
-//   NetMetSensors service              started by Windows
+//   NetMetSensors install [silent]              sets up the driver and the service, or replaces an older service
+//   NetMetSensors uninstall                     removes the service and asks whether to remove the driver too
+//   NetMetSensors uninstall silent [driver]     asks nothing and removes the driver only with "driver"
+//   NetMetSensors service                       started by Windows
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.ServiceProcess;
 using System.Windows.Forms;
@@ -21,15 +23,12 @@ static class Program {
                     ServiceBase.Run(new SensorService());
                     return 0;
                 case "install":
-                    var restart = Setup.Install();
-                    if (restart && !silent) {
-                        Show("Der Treiber PawnIO ist eingerichtet. Die Messung beginnt nach einem Neustart von Windows.", MessageBoxIcon.Information);
-                    }
+                    Tell(Setup.Install(), silent);
                     return 0;
                 case "uninstall":
-                    if (!silent && Ask("Den Dienst „NetMet Sensoren“ entfernen? NetMet zeigt dann keine Temperatur von CPU und Mainboard mehr an.") != DialogResult.Yes) return 0;
-                    var driver = Setup.InstalledDriver && (silent || Ask("Auch den Treiber PawnIO entfernen, den NetMet eingerichtet hat? Andere Messprogramme wie LibreHardwareMonitor brauchen ihn vielleicht.") == DialogResult.Yes);
-                    Setup.Uninstall(driver);
+                    if (!silent && Ask("Den Dienst „NetMet Sensoren“ entfernen? NetMet zeigt dann für alle Benutzer dieses PCs keine Temperatur von CPU und Mainboard mehr an.") != DialogResult.Yes) return 0;
+                    var driver = Setup.InstalledDriver && (silent ? arguments.Contains("driver") : Ask("Auch den Treiber PawnIO entfernen, den NetMet eingerichtet hat? Andere Messprogramme wie LibreHardwareMonitor brauchen ihn vielleicht.") == DialogResult.Yes);
+                    Tell(Setup.Uninstall(driver), silent);
                     return 0;
                 default:
                     return 2;
@@ -39,6 +38,12 @@ static class Program {
             else Show($"Das hat nicht geklappt:\n\n{error.Message}", MessageBoxIcon.Error);
             return 1;
         }
+    }
+
+    static void Tell(string? text, bool silent) {
+        if (text == null) return;
+        if (silent) Console.WriteLine(text);
+        else Show(text, MessageBoxIcon.Information);
     }
 
     static void Show(string text, MessageBoxIcon icon) =>
@@ -56,5 +61,5 @@ static class Program {
         return Assembly.Load(content.ToArray());
     }
 
-    internal static Stream? Resource(string name) => Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
+    static Stream? Resource(string name) => Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
 }
