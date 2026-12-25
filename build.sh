@@ -8,9 +8,11 @@ swift build -c release --arch arm64 --product NetMet
 bin=$(swift build -c release --arch arm64 --show-bin-path)
 app=dist/NetMet.app
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
 cp "$bin/NetMet" "$app/Contents/MacOS/"
 cp Info.plist "$app/Contents/"
+# The PNGs up to 64 pixels are drawn from Icon/icon-small.svg, the others from Icon/icon.svg.
+iconutil --convert icns --output "$app/Contents/Resources/AppIcon.icns" Icon/AppIcon.iconset
 ditto --arch arm64 "$bin/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 
 plist="$app/Contents/Info.plist"
