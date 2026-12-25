@@ -30,12 +30,21 @@ public static string Describe(IntPtr window) {
     GetWindowThreadProcessId(window, out process);
     return string.Format("{0:X} {1} process {2} visible {3} ({4},{5})-({6},{7})", (long)window, name, process, IsWindowVisible(window), r.Left, r.Top, r.Right, r.Bottom);
 }
-/// The taskbars and NetMet's windows, with everything inside.
+[StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+[DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+[DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint kind);
+/// The window at a place on the screen and everything it is in.
+public static string[] At(int x, int y) {
+    var lines = new System.Collections.Generic.List<string>();
+    for (var window = WindowFromPoint(new Point { X = x, Y = y }); window != IntPtr.Zero; window = GetAncestor(window, 1)) lines.Add(Describe(window));
+    return lines.ToArray();
+}
+/// The visible windows, the taskbars and NetMet's windows, with everything inside.
 public static string[] Windows() {
     var lines = new System.Collections.Generic.List<string>();
     EnumWindows((window, l) => {
         var text = Describe(window);
-        if (text.Contains("Shell_TrayWnd") || text.Contains("NetMet")) {
+        if (text.Contains("visible True") || text.Contains("Tray") || text.Contains("NetMet")) {
             lines.Add(text);
             EnumChildWindows(window, (child, l2) => { lines.Add("  " + Describe(child)); return true; }, IntPtr.Zero);
         }
@@ -180,7 +189,7 @@ function Uninstall($name) {
 $server = $null
 try {
     Step 'Taskbar'
-    Write-Host (Get-CimInstance Win32_OperatingSystem | ForEach-Object { "$($_.Caption) $($_.Version) $($_.OSArchitecture)" })
+    Write-Host (Get-CimInstance Win32_OperatingSystem | ForEach-Object { "$($_.Caption) $($_.Version).$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR) $($_.OSArchitecture)" })
     Write-Host "Processes: $((Get-Process | Where-Object SessionId -eq (Get-Process -Id $PID).SessionId | ForEach-Object ProcessName | Sort-Object -Unique) -join ', ')"
     SkipFirstRun
     if ((Taskbar) -eq [IntPtr]::Zero) {
@@ -286,6 +295,8 @@ try {
     Write-Host "Installed: $(InstalledVersion)"
     Get-Process NetMet, msiexec, explorer -ErrorAction Ignore | Format-Table Id, ProcessName, StartTime, MainWindowTitle | Out-String | Write-Host
     [Test.Native]::Windows() | Write-Host
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    Write-Host "At the place of the clock: $([Test.Native]::At($screen.Right - 100, $screen.Bottom - 20) -join ' in ')"
     $main = [Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero)
     $answer = [IntPtr]::Zero
     if ($main -ne [IntPtr]::Zero) { Write-Host "NetMet answers: $([Test.Native]::SendMessageTimeoutW($main, 0, 0, 0, 2, 3000, [ref]$answer) -ne 0)" }
