@@ -25,10 +25,12 @@ finish() {
     cat "$work/server.log"
     defaults read io.github.rensda.netmet || true
     log show --last 3m --style compact --predicate '(process == "NetMet" OR process == "Autoupdate" OR process == "Updater") AND NOT subsystem BEGINSWITH "com.apple.FrontBoard" AND NOT subsystem BEGINSWITH "com.apple.AppKit"' \
-        | grep -iE 'sparkle|appcast|localhost|8123|transport|updat|sign' | head -60 || true
+        | grep -F org.sparkle-project | head -40 || true
 }
 trap finish EXIT
 
+# NetMet checks for updates as soon as it starts, so the server must be up first.
+curl -sf --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null "${url}appcast.xml"
 open "$work/NetMet.app"
 for _ in $(seq 60); do
     grep -q 'GET /NetMet.zip' "$work/server.log" && break

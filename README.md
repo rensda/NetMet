@@ -18,11 +18,11 @@ Ein Klick auf die Anzeige öffnet das Menü. Dort lässt sich anhaken, welche Ne
 
 „Livegraph anzeigen“ blendet neben den Zahlen den Verlauf der letzten 60 Sekunden ein: Download als Fläche, Upload als Linie.
 
-NetMet startet bei der Anmeldung automatisch mit, sobald es einmal aus dem Programme-Ordner geöffnet wurde. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
+Aus dem Programme-Ordner geöffnet, startet NetMet künftig bei der Anmeldung automatisch mit. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
 
 ## Updates
 
-Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Installation an ([Sparkle](https://sparkle-project.org)). Jedes Update ist signiert, die App lehnt andere ab. Selbst gebaute Versionen haben keine Update-Funktion.
+Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Installation an ([Sparkle](https://sparkle-project.org)). Ein Punkt neben den Zahlen zeigt ein gefundenes Update an, installiert wird es über das Menü. Jedes Update ist signiert, die App lehnt andere ab. Selbst gebaute Versionen haben keine Update-Funktion.
 
 Einmalig einrichten:
 

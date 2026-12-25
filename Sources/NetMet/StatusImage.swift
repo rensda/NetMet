@@ -14,13 +14,17 @@ enum StatusImage {
         .foregroundColor: NSColor.black,
     ]
 
-    /// Pass `graph` as nil to show only the numbers.
-    static func make(upload: String, download: String, graph: [Rate]?) -> NSImage {
+    /// Pass `graph` as nil to show only the numbers. The badge is a dot at the right edge.
+    static func make(upload: String, download: String, graph: [Rate]?, badge: Bool) -> NSImage {
         let textX = graph == nil ? 0 : graphWidth + gap
-        let image = NSImage(size: NSSize(width: textX + textWidth, height: height), flipped: false) { _ in
+        let image = NSImage(size: NSSize(width: textX + textWidth + (badge ? 8 : 0), height: height), flipped: false) { _ in
             if let graph { draw(graph: graph) }
             draw(arrow: "↑", text: upload, x: textX, y: 11)
             draw(arrow: "↓", text: download, x: textX, y: 0)
+            if badge {
+                NSColor.black.setFill()
+                NSBezierPath(ovalIn: NSRect(x: textX + textWidth + 3, y: height / 2 - 2.5, width: 5, height: 5)).fill()
+            }
             return true
         }
         // macOS colors template images to match the menu bar.
