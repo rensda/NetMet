@@ -16,6 +16,8 @@ open /Applications/NetMet.app
 
 Ein Klick auf die Anzeige öffnet das Menü. Dort lässt sich anhaken, welche Netzwerkadapter zählen. Neue Adapter zählen automatisch mit.
 
+NetMet startet bei der Anmeldung automatisch mit, sobald es einmal aus dem Programme-Ordner geöffnet wurde. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
+
 ## Updates
 
 Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Installation an ([Sparkle](https://sparkle-project.org)). Jedes Update ist signiert, die App lehnt andere ab. Selbst gebaute Versionen haben keine Update-Funktion.

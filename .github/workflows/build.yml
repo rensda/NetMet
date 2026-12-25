@@ -26,6 +26,19 @@ jobs:
           pgrep -x NetMet
           screencapture -x screen.png || true
           pkill -x NetMet
+      - name: Check that the app starts at login once it is installed
+        run: |
+          ditto dist/NetMet.app /Applications/NetMet.app
+          open /Applications/NetMet.app
+          sleep 5
+          pkill -x NetMet
+          sudo sfltool dumpbtm > btm.txt
+          grep -B12 -A6 'io.github.rensda.netmet' btm.txt
+          grep -A3 -B12 'io.github.rensda.netmet' btm.txt | grep -q 'Disposition: \[enabled'
+          rm -r /Applications/NetMet.app
+      - name: Package
+        run: |
+          sips -c 60 1000 --cropOffset 0 920 screen.png --out menubar.png > /dev/null && base64 -i menubar.png
           ditto -c -k --keepParent dist/NetMet.app NetMet.zip
       - name: Check that the app can update itself
         run: scripts/test-update.sh

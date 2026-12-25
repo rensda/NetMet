@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
         }
 
+        enableLoginItemOnFirstLaunch()
+
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -69,6 +71,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleAdapter(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         selection.toggle(id)
+    }
+
+    /// Runs once, so unchecking the menu item later sticks. Copies outside an
+    /// Applications folder are skipped because they usually get moved or deleted.
+    private func enableLoginItemOnFirstLaunch() {
+        let key = "didEnableLoginItem"
+        let folder = Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent
+        guard folder == "Applications", !UserDefaults.standard.bool(forKey: key) else { return }
+        do {
+            try SMAppService.mainApp.register()
+            UserDefaults.standard.set(true, forKey: key)
+        } catch {
+            NSLog("Could not enable the login item: %@", error.localizedDescription)
+        }
     }
 
     @objc private func toggleLoginItem() {

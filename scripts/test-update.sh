@@ -20,7 +20,12 @@ codesign --force --sign - "$work/NetMet.app"
 scripts/package.sh 1.0.1 "$url"
 python3 -m http.server 8123 --bind localhost --directory dist/release > "$work/server.log" 2>&1 &
 server=$!
-trap 'kill $server; cat "$work/server.log"' EXIT
+finish() {
+    kill $server
+    cat "$work/server.log"
+    log show --last 3m --style compact --predicate 'process == "NetMet" OR process == "Autoupdate"' | grep -iE 'sparkle|update|appcast|error' | tail -40
+}
+trap finish EXIT
 
 open "$work/NetMet.app"
 for _ in $(seq 60); do
