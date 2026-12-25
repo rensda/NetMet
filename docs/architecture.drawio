@@ -79,7 +79,7 @@
         <mxCell id="sparkle" value="Sparkle" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=23;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
           <mxGeometry x="680" y="210" width="180" height="136" as="geometry"/>
         </mxCell>
-        <mxCell id="sparkle-text" value="sucht täglich Updates,&#xa;prüft die EdDSA-Signatur,&#xa;installiert NetMet.zip&#xa;(nur in Releases aktiv)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="sparkle">
+        <mxCell id="sparkle-text" value="sucht täglich Updates,&#xa;prüft die EdDSA-Signatur&#xa;vor dem Entpacken,&#xa;installiert NetMet.zip&#xa;(nur in Releases aktiv)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="sparkle">
           <mxGeometry x="0" y="48" width="180" height="60" as="geometry"/>
         </mxCell>
         <mxCell id="login" value="Anmeldeobjekt" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="out">
@@ -106,10 +106,10 @@
         <mxCell id="build-text" value="bei Pull Request und Push auf main:&#xa;Tests, build.sh, App-Start, Update-Test, DMG-Prüfung" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="build">
           <mxGeometry x="0" y="29" width="400" height="30" as="geometry"/>
         </mxCell>
-        <mxCell id="daily" value="GitHub Actions: Daily" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=4;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
+        <mxCell id="daily" value="GitHub Actions: Security und Daily" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=4;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
           <mxGeometry x="240" y="204" width="400" height="68" as="geometry"/>
         </mxCell>
-        <mxCell id="daily-text" value="täglich: OSV-Scanner, Gitleaks, zizmor, Clang-Analyse;&#xa;bei neuem Stand: beide Builds, dann Release" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="daily">
+        <mxCell id="daily-text" value="täglich und bei Pull Requests: OSV-Scanner, Gitleaks, zizmor,&#xa;Clang-Analyse; täglich bei neuem Stand: Builds, dann Release" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="daily">
           <mxGeometry x="0" y="29" width="400" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="release" value="GitHub Actions: Release" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=4;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">

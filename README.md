@@ -31,13 +31,13 @@ Zu jeder neuen Version gibt es eine DMG und eine MSI. Alle Versionen stehen unte
 
 Ein Klick auf die Anzeige öffnet das Menü. Ganz oben stehen dort die genauen Werte. Darunter lässt sich anhaken, welche Netzwerkadapter zählen. Neue Adapter zählen automatisch mit.
 
-Unter „In der Menüleiste“ lassen sich Bandbreite, CPU, RAM und Strom einzeln ein- und ausschalten. Unter „Aktualisierung“ lässt sich einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
+Unter „In der Menüleiste“ (Windows: „In der Taskleiste“) lassen sich Bandbreite, CPU, RAM und Strom einzeln ein- und ausschalten. Unter „Aktualisierung“ lässt sich einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
 
-Reicht der Platz in der Menüleiste nicht, blendet macOS die Anzeige aus. Dann NetMet im Programme-Ordner noch einmal öffnen: Das Menü erscheint an der Maus, und einzelne Werte lassen sich ausschalten.
+Reicht auf dem Mac der Platz in der Menüleiste nicht, blendet macOS die Anzeige aus. Dann NetMet im Programme-Ordner noch einmal öffnen: Das Menü erscheint an der Maus, und einzelne Werte lassen sich ausschalten.
 
 Unter „Upload und Download“ lassen sich Upload und Download getrennt oder zusammen als Summe anzeigen. Unter „Graph“ gibt es vier Designs für den Verlauf der letzten 60 Messungen (bei Balken der letzten 17), oder nur die Zahlen. „Farbe“ und „Schrift“ ändern das Aussehen der Zahlen, die Farbe gilt auch für den Graphen.
 
-Aus dem Programme-Ordner geöffnet, startet NetMet künftig bei der Anmeldung automatisch mit. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
+Auf dem Mac startet NetMet künftig bei der Anmeldung automatisch mit, sobald es aus dem Programme-Ordner geöffnet wurde, unter Windows nach der Installation mit der MSI. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
 
 ### Unterschiede unter Windows
 
@@ -73,6 +73,8 @@ Unter Windows gilt abweichend:
 
 [![Architektur von NetMet](docs/architecture.drawio.svg)](docs/architecture.drawio.svg)
 
+Oben steht die macOS-App, in der Mitte Bau und Auslieferung über GitHub, unten die Windows-App.
+
 Das Bild lässt sich in [draw.io](https://app.diagrams.net) öffnen und bearbeiten. Es wird bei jeder Änderung am Aufbau mit aktualisiert: `docs/architecture.drawio` ändern, dann mit `docs/render.mjs` neu zeichnen (braucht `mxgraph@4.2.2` und Playwright).
 
 ## Selbst bauen
@@ -93,7 +95,7 @@ open /Applications/NetMet.app
 Gebaut wird unter Ubuntu, auch in WSL. Benötigt [Rust](https://rustup.rs).
 
 ```sh
-sudo apt install gcc-mingw-w64-x86-64 wixl
+sudo apt install gcc-mingw-w64-x86-64 wixl msitools
 rustup target add x86_64-pc-windows-gnu
 windows/package.sh 0.0.0
 ```
@@ -109,7 +111,7 @@ Einmalig einrichten:
 
 **Automatisch:** Der Workflow „Daily“ läuft täglich um 3:17 Uhr UTC. Hat sich die App seit dem letzten Release geändert und sind Sicherheitsprüfung und alle Tests grün, veröffentlicht er `main` als neue Version und erhöht dabei die letzte Stelle der Nummer. Ist etwas rot, erscheint nichts.
 
-**Von Hand:** Für einen größeren Versionssprung bei GitHub unter Actions den Workflow „Release“ auf `main` starten und eine höhere Versionsnummer eingeben, zum Beispiel `1.1.0`.
+**Von Hand:** Für einen größeren Versionssprung bei GitHub unter Actions den Workflow „Release“ auf `main` starten und eine höhere Versionsnummer eingeben, zum Beispiel `1.3.0`.
 
 Beide Wege bauen die Apps für macOS und Windows mit DMG und MSI, signieren die Updates und veröffentlichen alles unter derselben Versionsnummer in einem Release.
 
