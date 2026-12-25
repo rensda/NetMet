@@ -66,7 +66,7 @@ struct TileImage {
     static let hotColor = NSColor.adapting(light: 0xC42B1C, dark: 0xFF6B60)
 
     static func color(celsius: Double?) -> NSColor {
-        switch celsius ?? 0 {
+        switch (celsius ?? 0).rounded() {
         case 90...: hotColor
         case 80...: warmColor
         default: textColor
@@ -176,6 +176,8 @@ struct TileImage {
     private struct Fonts {
         var number: NSFont
         var unit: NSFont
+        /// As large as the number, because the sign itself is tiny.
+        var degree: NSFont
         /// The widest digit and decimal separator. Not every font has digits of equal width.
         var digit: CGFloat
         var separator: CGFloat
@@ -185,6 +187,7 @@ struct TileImage {
         let number = look.fittingFont(isLarge: tile.isLarge)
         let weight = [.light, .regular].contains(look.weight) ? look.weight : FontWeight.regular
         return Fonts(number: number, unit: look.font.font(size: number.pointSize * 0.8, weight: weight),
+                     degree: look.font.font(size: number.pointSize, weight: weight),
                      digit: (0...9).map { number.width(of: "\($0)") }.max() ?? 0, separator: max(number.width(of: ","), number.width(of: ".")))
     }
 
@@ -207,13 +210,17 @@ struct TileImage {
         max(3 * fonts.digit + (cell.hasDecimals ? fonts.separator : 0), fonts.number.width(of: cell.number))
     }
 
+    private func unitFont(_ cell: Cell, _ fonts: Fonts) -> NSFont {
+        cell.unit == "°" ? fonts.degree : fonts.unit
+    }
+
     private func unitGap(_ cell: Cell, _ fonts: Fonts) -> CGFloat {
         cell.unit == "°" ? 0 : fonts.number.pointSize * 0.14
     }
 
     private func width(of cell: Cell, _ fonts: Fonts, _ tile: Tile) -> CGFloat {
         let icon = cell.icon.map { iconSize($0, tile) + Self.cellGap } ?? 0
-        let unit = cell.units.map { fonts.unit.width(of: $0) }.max() ?? 0
+        let unit = cell.units.map { unitFont(cell, fonts).width(of: $0) }.max() ?? 0
         return icon + numberWidth(cell, fonts) + unitGap(cell, fonts) + unit
     }
 
@@ -278,7 +285,7 @@ struct TileImage {
         x += numberWidth(cell, fonts)
         let baseline = fonts.number.baseline(in: line)
         fonts.number.draw(cell.number, at: NSPoint(x: x - fonts.number.width(of: cell.number), y: baseline), color: cell.color)
-        fonts.unit.draw(cell.unit, at: NSPoint(x: x + unitGap(cell, fonts), y: baseline), color: cell.color.withAlphaComponent(0.85))
+        unitFont(cell, fonts).draw(cell.unit, at: NSPoint(x: x + unitGap(cell, fonts), y: baseline), color: cell.color.withAlphaComponent(0.85))
     }
 
     /// Newest value on the right.

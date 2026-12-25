@@ -237,7 +237,7 @@ final class StatusImageTests: XCTestCase {
 
     func testHotTemperaturesAreColoredInBothUnits() {
         for unit in TemperatureUnit.allCases {
-            for (celsius, color) in [(79.9, TileImage.textColor), (80, TileImage.warmColor), (90, TileImage.hotColor)] {
+            for (celsius, color) in [(79.4, TileImage.textColor), (79.5, TileImage.warmColor), (90, TileImage.hotColor)] {
                 let readings = Readings(temperatures: Temperatures(cpu: celsius, gpu: 20))
                 let cells = tiles(readings, [.cpuTemperature, .gpuTemperature], unit: unit).flatMap(\.rows).flatMap { $0 }
                 XCTAssertEqual(cells.map(\.color), [color, TileImage.textColor])

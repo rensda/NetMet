@@ -116,6 +116,11 @@ impl Value {
         let (number, unit) = text.rsplit_once(' ').unwrap_or((&text, ""));
         Self { arrow: None, number: number.into(), unit: unit.into(), samples, heat: Heat::Normal }
     }
+
+    /// Units are smaller than the number, except for the tiny degree sign.
+    fn unit_size(&self, size: f32) -> f32 {
+        if self.unit == "°" { size } else { size * UNIT }
+    }
 }
 
 struct Tile {
@@ -288,7 +293,7 @@ impl Artist {
             arrow: if value.arrow.is_some() { size * ARROW + CELL_GAP } else { 0.0 },
             number: widest(&value.number, value.samples.numbers, style, size)?,
             // A thin gap in front of the unit.
-            unit: widest(&value.unit, value.samples.units, Self::unit_style(style), size * UNIT)? + size * 0.12,
+            unit: widest(&value.unit, value.samples.units, Self::unit_style(style), value.unit_size(size))? + size * 0.12,
         })
     }
 
@@ -326,7 +331,6 @@ impl Artist {
                 self.icon(symbol, icon, x + (width - icon) / 2.0, middle, ink, 1.0)?;
             }
             for row in &tile.rows {
-                // The unit hangs over a little: without it, the number would seem to stand too far left.
                 let left = x + (width - self.row_width(row, style, size)?) / 2.0;
                 self.row(row, style, size, left, middle + line_height, (HEIGHT / 2.0, HEIGHT), dark)?;
             }
@@ -360,7 +364,7 @@ impl Artist {
             let (highest, lowest) = self.ink("0", style, size)?;
             // At the largest size the text moves until it fits. All values move alike.
             let y = (middle - height / 2.0).min(bottom - INK_MARGIN - lowest).max(top + INK_MARGIN - highest);
-            let (unit, _, _) = self.text_layout(&value.unit, Self::unit_style(style), size * UNIT)?;
+            let (unit, _, _) = self.text_layout(&value.unit, Self::unit_style(style), value.unit_size(size))?;
             let baseline = |layout: &_| -> Result<f32> {
                 let layout: &windows::Win32::Graphics::DirectWrite::IDWriteTextLayout = layout;
                 let mut line = [DWRITE_LINE_METRICS::default()];
