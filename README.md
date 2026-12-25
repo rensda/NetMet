@@ -65,7 +65,22 @@ Einmalig einrichten:
 1. Schlüssel erzeugen: `openssl rand -base64 32`
 2. Als Repository-Secret `SPARKLE_PRIVATE_KEY` bei GitHub speichern und zusätzlich sicher aufbewahren. Geht der Schlüssel verloren oder ändert er sich, nehmen installierte Apps keine Updates mehr an.
 
-Neue Version veröffentlichen: bei GitHub unter Actions den Workflow „Release“ auf `main` starten und eine höhere Versionsnummer eingeben, zum Beispiel `1.1.0`. Der Ablauf baut App und DMG, signiert das Update und veröffentlicht alles als Release.
+**Automatisch:** Der Workflow „Daily“ läuft täglich um 3:17 Uhr UTC. Hat sich die App seit dem letzten Release geändert und sind Sicherheitsprüfung und alle Tests grün, veröffentlicht er `main` als neue Version und erhöht dabei die letzte Stelle der Nummer. Ist etwas rot, erscheint nichts.
+
+**Von Hand:** Für einen größeren Versionssprung bei GitHub unter Actions den Workflow „Release“ auf `main` starten und eine höhere Versionsnummer eingeben, zum Beispiel `1.1.0`.
+
+Beide Wege bauen App und DMG, signieren das Update und veröffentlichen alles als Release.
+
+## Sicherheitsprüfung
+
+Der Workflow „Security“ läuft täglich und bei jedem Pull Request, nur mit Open-Source-Werkzeugen:
+
+- [OSV-Scanner](https://github.com/google/osv-scanner): bekannte Schwachstellen in den Abhängigkeiten
+- [Gitleaks](https://github.com/gitleaks/gitleaks): Schlüssel und Passwörter in der Git-Historie
+- [zizmor](https://github.com/zizmorcore/zizmor): unsichere Einstellungen in den Workflows
+- [Clang Static Analyzer](https://clang-analyzer.llvm.org) und AddressSanitizer: Speicherfehler im Code
+
+Ergebnisse stehen bei GitHub unter Actions. In öffentlichen Repositories schaltet GitHub zeitgesteuerte Workflows nach 60 Tagen ohne Aktivität ab; dann unter Actions den Workflow „Daily“ wieder einschalten.
 
 ## Lizenz
 

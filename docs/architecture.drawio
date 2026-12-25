@@ -1,6 +1,6 @@
 <mxfile host="app.diagrams.net">
   <diagram id="netmet-architektur" name="Architektur">
-    <mxGraphModel dx="900" dy="886" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="900" pageHeight="886" math="0" shadow="0" background="#ffffff" adaptiveColors="none">
+    <mxGraphModel dx="900" dy="970" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="900" pageHeight="970" math="0" shadow="0" background="#ffffff" adaptiveColors="none">
       <root>
         <mxCell id="0"/>
         <mxCell id="1" parent="0"/>
@@ -14,7 +14,7 @@
           <mxGeometry x="10" y="534" width="660" height="110" as="geometry"/>
         </mxCell>
         <mxCell id="del" value="Auslieferung über GitHub" style="rounded=1;absoluteArcSize=1;arcSize=16;container=1;collapsible=0;pointerEvents=0;fillColor=#FFF6EC;strokeColor=#C2570C;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#C2570C;" vertex="1" parent="1">
-          <mxGeometry x="10" y="672" width="880" height="204" as="geometry"/>
+          <mxGeometry x="10" y="672" width="880" height="288" as="geometry"/>
         </mxCell>
         <mxCell id="nic" value="Netzwerkadapter" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=9;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="src">
           <mxGeometry x="20" y="36" width="180" height="62" as="geometry"/>
@@ -94,11 +94,11 @@
         <mxCell id="bar-text" value="NSStatusItem: Anzeige und Menü" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="bar">
           <mxGeometry x="0" y="32" width="400" height="15" as="geometry"/>
         </mxCell>
-        <mxCell id="repo" value="GitHub-Repo" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=39;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
-          <mxGeometry x="20" y="36" width="180" height="152" as="geometry"/>
+        <mxCell id="repo" value="GitHub-Repo" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=81;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
+          <mxGeometry x="20" y="36" width="180" height="236" as="geometry"/>
         </mxCell>
         <mxCell id="repo-text" value="Sources/, Tests/,&#xa;build.sh, scripts/,&#xa;.github/workflows/" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="repo">
-          <mxGeometry x="0" y="64" width="180" height="45" as="geometry"/>
+          <mxGeometry x="0" y="106" width="180" height="45" as="geometry"/>
         </mxCell>
         <mxCell id="build" value="GitHub Actions: Build" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=4;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
           <mxGeometry x="240" y="36" width="400" height="68" as="geometry"/>
@@ -106,17 +106,23 @@
         <mxCell id="build-text" value="bei Pull Request und Push auf main:&#xa;Tests, build.sh, App-Start, Update-Test, DMG-Prüfung" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="build">
           <mxGeometry x="0" y="29" width="400" height="30" as="geometry"/>
         </mxCell>
-        <mxCell id="release" value="GitHub Actions: Release" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=4;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
+        <mxCell id="daily" value="GitHub Actions: Daily" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=4;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
           <mxGeometry x="240" y="120" width="400" height="68" as="geometry"/>
         </mxCell>
-        <mxCell id="release-text" value="manuell gestartet: Tests, package.sh mit build.sh,&#xa;EdDSA-Signatur, gh release create" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="release">
+        <mxCell id="daily-text" value="täglich: OSV-Scanner, Gitleaks, zizmor, Clang-Analyse;&#xa;bei neuem Stand: Build-Prüfung, dann Release" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="daily">
           <mxGeometry x="0" y="29" width="400" height="30" as="geometry"/>
         </mxCell>
-        <mxCell id="rel" value="GitHub Releases" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=31;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
-          <mxGeometry x="680" y="36" width="180" height="152" as="geometry"/>
+        <mxCell id="release" value="GitHub Actions: Release" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=4;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
+          <mxGeometry x="240" y="204" width="400" height="68" as="geometry"/>
+        </mxCell>
+        <mxCell id="release-text" value="vom täglichen Lauf oder manuell: Tests, package.sh mit build.sh,&#xa;EdDSA-Signatur, gh release create" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="release">
+          <mxGeometry x="0" y="29" width="400" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="rel" value="GitHub Releases" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=73;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
+          <mxGeometry x="680" y="36" width="180" height="236" as="geometry"/>
         </mxCell>
         <mxCell id="rel-text" value="NetMet.dmg&#xa;zum Installieren,&#xa;NetMet.zip, appcast.xml&#xa;für Updates" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="rel">
-          <mxGeometry x="0" y="56" width="180" height="60" as="geometry"/>
+          <mxGeometry x="0" y="98" width="180" height="60" as="geometry"/>
         </mxCell>
         <mxCell id="e-nic" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="nic" target="cnet">
           <mxGeometry relative="1" as="geometry"></mxGeometry>
@@ -157,13 +163,19 @@
         <mxCell id="e-login" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.05;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="delegate" target="login">
           <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="270" y="520"/><mxPoint x="120" y="520"/></Array></mxGeometry>
         </mxCell>
-        <mxCell id="e-build" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.22368;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="repo" target="build">
+        <mxCell id="e-build" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.14407;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="repo" target="build">
           <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
-        <mxCell id="e-release" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.77632;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="repo" target="release">
+        <mxCell id="e-daily" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.5;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="repo" target="daily">
           <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
-        <mxCell id="e-publish" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.5;entryX=0;entryY=0.77632;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="release" target="rel">
+        <mxCell id="e-auto" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="daily" target="release">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="e-release" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.85593;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="repo" target="release">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
+        </mxCell>
+        <mxCell id="e-publish" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.5;entryX=0;entryY=0.85593;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="release" target="rel">
           <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
         <mxCell id="e-update" value="appcast.xml,&#xa;NetMet.zip" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=0;entryX=0.5;entryY=1;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="rel" target="sparkle">

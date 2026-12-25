@@ -1,0 +1,38 @@
+name: Security
+on:
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # The secret scan reads the whole history.
+          persist-credentials: false
+        env:
+          GIT_DEFAULT_HASH: sha256 # This repository uses SHA-256 object names.
+      - run: scripts/check-vulnerabilities.sh
+        env:
+          GH_TOKEN: ${{ github.token }} # For the list of actions with known vulnerabilities.
+  code:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - name: Check that Package.resolved, which the scan reads, is what gets built
+        run: swift package resolve --force-resolved-versions
+      - name: Analyze the C code
+        run: |
+          for file in Sources/*/*.c; do
+            xcrun clang --analyze -Xclang -analyzer-werror -Xanalyzer -analyzer-output=text -I "$(dirname "$file")/include" "$file"
+          done
+      - name: Look for memory errors while testing
+        run: swift test --sanitize address
