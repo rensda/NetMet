@@ -726,6 +726,7 @@ pub mod tests {
         pixels[..width].iter().chain(&pixels[pixels.len() - width..]).all(|pixel| pixel >> 24 < 128)
     }
 
+    /// At two pixels per unit, because at one pixel a text can touch the edge without being cut off.
     #[test]
     fn no_font_is_cut_off_in_any_design() {
         let artist = Artist::new().unwrap();
@@ -735,7 +736,7 @@ pub mod tests {
         for (design, _, _) in Design::ALL {
             for (font, _, _) in Font::ALL {
                 let look = Look { design: *design, font: *font, size: Size::Largest, weight: Weight::Bold, ..look(sections.clone()) };
-                let mut image = artist.display(&readings, &look, &formatter, 1.0, true, false).unwrap();
+                let mut image = artist.display(&readings, &look, &formatter, 2.0, true, false).unwrap();
                 let width = image.width;
                 assert!(edges_are_clear(width, image.pixels()), "{look:?}");
             }
