@@ -30,5 +30,7 @@
 	<true/>
 	<key>SUFeedURL</key>
 	<string>https://github.com/rensda/NetMet/releases/latest/download/appcast.xml</string>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 </dict>
 </plist>
