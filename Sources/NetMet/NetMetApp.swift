@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.ps
 import NetMetCore
 import ServiceManagement
 import Sparkle
@@ -15,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private let powerReader = PowerReader()
     private var readings = Readings()
     private var timer: Timer?
+    private let menu = NSMenu()
+    private var detailItems: [NSMenuItem] = []
     private var lastRefresh = 0.0
     private let selection = AdapterSelection()
     private var updater: SPUStandardUpdaterController?
@@ -29,11 +32,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
 
         registerLoginItemIfWanted()
 
-        let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
 
+        refresh()
         startTimer()
+        watchPowerSource()
+    }
+
+    /// With little space next to the notch, macOS hides the menu bar item. Opening
+    /// NetMet again shows the menu anyway, so that parts of it can be switched off.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        return false
+    }
+
+    /// Shows a plugged in cable at once, even at a slow refresh rate.
+    private func watchPowerSource() {
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        let source = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            let delegate = Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue()
+            // The source is attached to the main run loop below.
+            MainActor.assumeIsolated { delegate.refreshPower() }
+        }, context)?.takeRetainedValue()
+        if let source { CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes) }
+    }
+
+    private func refreshPower() {
+        readings.power = powerReader.read()
+        updateImage()
     }
 
     private func startTimer() {
@@ -41,8 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         let interval = RefreshRate.current.seconds
         // Readings taken at another rate would distort the graph.
         readings.history = RateHistory(interval: interval)
-        refresh()
-        let timer = Timer(timeInterval: interval, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
+        // The first reading comes early so that slow rates do not start with an empty display.
+        let timer = Timer(fireAt: Date() + min(1, interval), interval: interval, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
         timer.tolerance = interval / 10
         self.timer = timer
         // .common keeps the display live while the menu is open.
@@ -52,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     @objc private func refresh() {
         let elapsed = start.duration(to: clock.now).components
         let time = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-        let rate = meter.update(counters: selection.filter(NetworkCounters.read()), time: time)
+        let rate = meter.update(counters: NetworkCounters.read(), time: time, isIncluded: selection.includes)
         // After sleep the old values no longer lead up to the new ones.
         let interval = RefreshRate.current.seconds
         if time - lastRefresh > max(5, 3 * interval) { readings.history = RateHistory(interval: interval) }
@@ -71,13 +99,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
             layout: .current, graph: .current, colors: .current, font: .current
         )
         statusItem.button?.image = image.make()
+        updateDetails()
         statusItem.button?.setAccessibilityLabel(image.columns.flatMap(\.lines).map { "\($0.name) \($0.text)" }.joined(separator: ", "))
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        for text in details { menu.addItem(disabledItem(text)) }
+        detailItems = details.map { disabledItem($0) }
+        detailItems.forEach { menu.addItem($0) }
         menu.addItem(.separator())
 
         menu.addItem(disabledItem("Netzwerkadapter"))
@@ -148,6 +178,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         return lines
     }
 
+    /// Keeps the values at the top of the menu live while it is open.
+    private func updateDetails() {
+        guard !detailItems.isEmpty else { return }
+        let details = details
+        if details.count == detailItems.count {
+            for (item, text) in zip(detailItems, details) { item.title = text }
+        } else {
+            detailItems.forEach { menu.removeItem($0) }
+            detailItems = details.map { disabledItem($0) }
+            for (index, item) in detailItems.enumerated() { menu.insertItem(item, at: index) }
+        }
+    }
+
     private func disabledItem(_ title: String) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
@@ -182,7 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         guard let id = sender.representedObject as? String else { return }
         selection.toggle(id)
         // The old values include or lack this adapter's traffic.
-        readings.history = RateHistory(interval: RefreshRate.current.seconds)
+        startTimer()
     }
 
     /// Some names from macOS already contain the ID, such as "Ethernet Adapter (en3)".

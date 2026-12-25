@@ -81,6 +81,8 @@ struct StatusImage {
         var lines: [Line]
         /// The longest texts that can appear, so that the width never changes.
         var samples: [String]
+        /// Labels that can appear besides those of the lines, for the same reason.
+        var labelSamples: [Label] = []
         var fontSize: CGFloat
     }
 
@@ -107,7 +109,7 @@ struct StatusImage {
                 lines.append(Line(label: .symbol("powerplug.fill"), text: watts(power.input), name: "Netzteil liefert", color: colors.primary))
             }
             // Always small, so that plugging in the cable does not resize the text.
-            columns.append(Column(lines: lines, samples: ["99,9 W", "– W"], fontSize: 9))
+            columns.append(Column(lines: lines, samples: ["99,9 W", "– W"], labelSamples: [.symbol("powerplug.fill")], fontSize: 9))
         }
         return columns
     }
@@ -230,7 +232,7 @@ struct StatusImage {
 
 extension StatusImage.Column {
     func width(font: NSFont) -> CGFloat {
-        let label = lines.map { $0.label.width(font: font) }.max() ?? 0
+        let label = (labelSamples + lines.map(\.label)).map { $0.width(font: font) }.max() ?? 0
         let text = (samples + lines.map(\.text)).map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
         return ceil(label + font.pointSize / 2 + text)
     }

@@ -94,19 +94,20 @@ final class AdapterSelectionTests: XCTestCase {
         let suite = "NetMetTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let counters = ["en0": ByteCounters(received: 1, sent: 1), "en5": ByteCounters(received: 2, sent: 2)]
 
-        XCTAssertEqual(AdapterSelection(defaults: defaults).filter(counters), counters)
+        XCTAssertTrue(AdapterSelection(defaults: defaults).includes("en0"))
         AdapterSelection(defaults: defaults).toggle("en0")
-        XCTAssertEqual(AdapterSelection(defaults: defaults).filter(counters), ["en5": ByteCounters(received: 2, sent: 2)])
+        XCTAssertFalse(AdapterSelection(defaults: defaults).includes("en0"))
+        XCTAssertTrue(AdapterSelection(defaults: defaults).includes("en5"))
         AdapterSelection(defaults: defaults).toggle("en0")
         XCTAssertTrue(AdapterSelection(defaults: defaults).includes("en0"))
     }
 
-    func testCheckingAnAdapterAgainCausesNoSpike() {
+    func testAdapterCountsFromTheMomentItIsChecked() {
         var meter = RateMeter()
-        _ = meter.update(counters: [:], time: 0)
-        XCTAssertEqual(meter.update(counters: ["en0": .init(received: 1_000_000, sent: 0)], time: 1), .zero)
+        _ = meter.update(counters: ["en0": .init(received: 0, sent: 0)], time: 0) { _ in false }
+        XCTAssertEqual(meter.update(counters: ["en0": .init(received: 5_000, sent: 0)], time: 1) { _ in false }, .zero)
+        XCTAssertEqual(meter.update(counters: ["en0": .init(received: 5_200, sent: 0)], time: 2), Rate(download: 200, upload: 0))
     }
 }
 
@@ -169,7 +170,14 @@ final class PowerReadingTests: XCTestCase {
     func testFullBatteryDoesNotCharge() {
         var source = plugged
         source.isCharging = false
-        XCTAssertEqual(PowerReading(source: source, system: 8, input: 10, surplus: []).battery, 0)
+        XCTAssertEqual(PowerReading(source: source, system: 8, input: 8.7, surplus: [0.7]).battery, 0)
+    }
+
+    func testWeakAdapterLetsTheBatteryHelp() {
+        var source = plugged
+        XCTAssertEqual(PowerReading(source: source, system: 30, input: 15, surplus: [-15]).battery, -15)
+        source.isCharging = false
+        XCTAssertEqual(PowerReading(source: source, system: 30, input: 15, surplus: [-15]).battery, -15)
     }
 
     func testOnBatteryTheUseComesFromTheBattery() {

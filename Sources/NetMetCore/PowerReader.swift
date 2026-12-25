@@ -7,8 +7,8 @@ import IOKit.ps
 /// values in the I/O Registry only change every 20 to 60 seconds.
 public final class PowerReader {
     private let smc = netmet_smc_open()
-    /// Recent differences between input and use, see PowerReading.init(source:...).
-    private var surplus: [Double] = []
+    /// Differences between input and use in the last few seconds, see PowerReading.init(source:...).
+    private var surplus: [(watts: Double, time: Double)] = []
 
     public init() {}
 
@@ -28,12 +28,12 @@ public final class PowerReader {
         }
         guard system != nil || source.hasBattery else { return nil }
 
-        if source.isConnected, source.isCharging, let system, let input {
-            surplus = Array((surplus + [input - system]).suffix(3))
-        } else {
-            surplus = []
+        let now = ProcessInfo.processInfo.systemUptime
+        surplus.removeAll { !source.isConnected || now - $0.time > 3 }
+        if source.isConnected, let system, let input {
+            surplus.append((input - system, now))
         }
-        return PowerReading(source: source, system: system, input: input, surplus: surplus)
+        return PowerReading(source: source, system: system, input: input, surplus: surplus.map(\.watts))
     }
 
     private func smcValue(_ key: String) -> Double? {
@@ -92,10 +92,10 @@ extension PowerReading {
             return
         }
         self.input = input
-        if !source.isCharging {
-            battery = 0
-        } else if !surplus.isEmpty {
-            battery = max(0, surplus.reduce(0, +) / Double(surplus.count))
-        }
+        guard !surplus.isEmpty else { return }
+        // Negative if the adapter is too weak and the battery has to help.
+        let average = surplus.reduce(0, +) / Double(surplus.count)
+        // The two measurements never match exactly, so a small rest is not a flow.
+        battery = !source.isCharging && abs(average) < 1 ? 0 : average
     }
 }

@@ -32,7 +32,7 @@ final class StatusImageTests: XCTestCase {
     func testWidthDoesNotDependOnTheNumbers() {
         for font in FontStyle.allCases {
             for layout in Layout.allCases {
-                for sections: Set<Section> in [[.network], [.cpu, .memory], [.cpu]] {
+                for sections: Set<Section> in [[.network], [.cpu, .memory], [.cpu], [.power]] {
                     XCTAssertEqual(StatusImage(readings: Readings(), sections: sections, layout: layout, font: font).make().size,
                                    image(sections, layout: layout, graph: .off, font: font).size)
                 }

@@ -20,13 +20,15 @@ public struct RateMeter {
     public init() {}
 
     /// `time` is in seconds and must come from a clock that never runs backwards.
-    public mutating func update(counters: [String: ByteCounters], time: Double) -> Rate {
+    /// Only the interfaces that `isIncluded` accepts add to the rate. The others are
+    /// remembered too, so that they count from the first moment they get included.
+    public mutating func update(counters: [String: ByteCounters], time: Double, isIncluded: (String) -> Bool = { _ in true }) -> Rate {
         defer { previous = (counters, time) }
         guard let previous, time > previous.time else { return .zero }
 
         var received: UInt64 = 0
         var sent: UInt64 = 0
-        for (name, now) in counters {
+        for (name, now) in counters where isIncluded(name) {
             // An interface that just appeared has no baseline yet.
             guard let before = previous.counters[name] else { continue }
             // A smaller value means the counter was reset.

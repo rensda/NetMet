@@ -21,6 +21,8 @@ Ein Klick auf die Anzeige öffnet das Menü. Ganz oben stehen dort die genauen W
 
 Unter „In der Menüleiste“ lassen sich Bandbreite, CPU, RAM und Strom einzeln ein- und ausschalten. Unter „Aktualisierung“ lässt sich einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
 
+Reicht der Platz in der Menüleiste nicht, blendet macOS die Anzeige aus. Dann NetMet im Programme-Ordner noch einmal öffnen: Das Menü erscheint an der Maus, und einzelne Werte lassen sich ausschalten.
+
 Unter „Upload und Download“ lassen sich Upload und Download getrennt oder zusammen als Summe anzeigen. Unter „Graph“ gibt es vier Designs für den Verlauf der letzten 60 Messungen (bei Balken der letzten 17), oder nur die Zahlen. „Farbe“ und „Schrift“ ändern das Aussehen der Zahlen, die Farbe gilt auch für den Graphen.
 
 Aus dem Programme-Ordner geöffnet, startet NetMet künftig bei der Anmeldung automatisch mit. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
@@ -58,3 +60,9 @@ Einmalig einrichten:
 2. Als Repository-Secret `SPARKLE_PRIVATE_KEY` bei GitHub speichern und zusätzlich sicher aufbewahren. Geht der Schlüssel verloren oder ändert er sich, nehmen installierte Apps keine Updates mehr an.
 
 Neue Version veröffentlichen: bei GitHub unter Actions den Workflow „Release“ auf `main` starten und eine höhere Versionsnummer eingeben, zum Beispiel `1.1.0`. Der Ablauf baut App und DMG, signiert das Update und veröffentlicht alles als Release.
+
+## Lizenz
+
+Copyright © 2026 Rene Leitner. NetMet ist Open Source unter der [GNU General Public License, Version 3](LICENSE): Jeder darf es nutzen, ändern und weitergeben. Wer eine geänderte Version weitergibt, muss ihren Quellcode unter derselben Lizenz mitliefern.
+
+Für Updates nutzt NetMet [Sparkle](https://github.com/sparkle-project/Sparkle), ebenfalls Open Source ([Lizenz](https://github.com/sparkle-project/Sparkle/blob/2.x/LICENSE)). Beide Lizenztexte liegen der App bei.
