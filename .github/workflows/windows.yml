@@ -24,12 +24,22 @@ jobs:
         env:
           GIT_DEFAULT_HASH: sha256 # This repository uses SHA-256 object names.
       - name: Install the build tools
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: |
-          # The package servers sometimes do not answer.
-          options=(-o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
-          sudo apt-get "${options[@]}" update
-          sudo apt-get "${options[@]}" install -y --no-install-recommends gcc-mingw-w64-x86-64 wixl msitools
+          # The runner's own package mirror is sometimes very slow: give it two
+          # minutes, then take the packages from Ubuntu's main server.
+          packages=(gcc-mingw-w64-x86-64 wixl msitools)
+          fetch() {
+            sudo timeout "$1" apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update &&
+              sudo timeout "$1" apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 \
+                install -y --no-install-recommends --download-only "${packages[@]}"
+          }
+          if ! fetch 120; then
+            sudo grep -rl azure.archive.ubuntu.com /etc/apt |
+              xargs -r sudo sed -i 's/azure\.archive\.ubuntu\.com/archive.ubuntu.com/g'
+            fetch 360
+          fi
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Build versions that try an update
         run: scripts/windows-test-update.sh
       - name: Build the installer
