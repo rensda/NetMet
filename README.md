@@ -41,10 +41,10 @@ Aus dem Programme-Ordner geöffnet, startet NetMet künftig bei der Anmeldung au
 
 ### Unterschiede unter Windows
 
-Die Anzeige sitzt in der Taskleiste links neben dem Infobereich mit der Uhr. Ein Klick mit der linken oder rechten Maustaste öffnet das Menü. Es erscheint auch, wenn NetMet noch einmal geöffnet wird.
+Die Anzeige sitzt in der Taskleiste, normalerweise links neben dem Infobereich mit der Uhr. Ein Klick mit der linken oder rechten Maustaste öffnet das Menü. Es erscheint auch, wenn NetMet noch einmal geöffnet wird.
 
 - NetMet erscheint nur in der Taskleiste des Hauptbildschirms.
-- Windows 11 kann in der Taskleiste keinen Platz reservieren. Ist sie sehr voll, kann die Anzeige App-Symbole verdecken.
+- Windows 11 kann in der Taskleiste keinen Platz reservieren. Reicht er neben dem Infobereich nicht, weicht die Anzeige in eine freie Lücke weiter links aus. Ist die Taskleiste ganz voll, verdeckt sie Symbole.
 - Neuere Windows-Versionen erlauben die Taskleiste am linken oder rechten Bildschirmrand. Dort zeigt NetMet nichts an.
 
 ## Updates

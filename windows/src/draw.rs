@@ -149,7 +149,8 @@ impl Artist {
     }
 
     /// `scale` is the number of pixels per unit, `dark` the color of the taskbar.
-    pub fn display(&self, readings: &Readings, look: &Look, formatter: &Formatter, scale: f32, dark: bool) -> Result<Image> {
+    /// A `solid` background keeps the text readable in front of buttons.
+    pub fn display(&self, readings: &Readings, look: &Look, formatter: &Formatter, scale: f32, dark: bool, solid: bool) -> Result<Image> {
         let columns = columns(readings, look, formatter, dark);
         let graph = look.graph != Graph::Off && look.shows(Section::Network);
         let mut x = MARGIN + if graph { GRAPH_WIDTH + GAP } else { 0.0 };
@@ -162,6 +163,11 @@ impl Artist {
         let width = x - COLUMN_GAP + MARGIN;
 
         self.image(width, HEIGHT, scale, || {
+            if solid {
+                let area = D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, width, HEIGHT), radiusX: 4.0, radiusY: 4.0 };
+                // SAFETY: Drawing call between BeginDraw and EndDraw.
+                unsafe { self.target.FillRoundedRectangle(&area, &self.brush(if dark { 0x202020 } else { 0xEEEEEE }, 1.0)?) };
+            }
             if graph {
                 self.graph(readings, look, dark)?;
             }
@@ -470,7 +476,7 @@ mod tests {
         let mut canvas = vec![0u32; width * row * looks.len()];
         for (index, (look, power)) in looks.iter().enumerate() {
             for (dark, background, left) in [(true, 0x20, 0), (false, 0xEE, width / 2)] {
-                let mut image = artist.display(&readings(*power), look, &formatter, scale, dark).unwrap();
+                let mut image = artist.display(&readings(*power), look, &formatter, scale, dark, false).unwrap();
                 let (w, h) = (image.width as usize, image.height as usize);
                 assert!(w < width / 2 && h <= row, "{w}x{h}");
                 let pixels = image.pixels();
@@ -510,7 +516,7 @@ mod tests {
         let mut idle = readings(None);
         idle.history = RateHistory::new(1.0);
         idle.cpu = None;
-        let width = |readings: &Readings| artist.display(readings, &look, &formatter, 1.0, true).unwrap().width;
+        let width = |readings: &Readings| artist.display(readings, &look, &formatter, 1.0, true, false).unwrap().width;
         assert_eq!(width(&idle), width(&readings(None)));
     }
 }

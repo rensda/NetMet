@@ -1,7 +1,8 @@
 //! The window inside the Windows taskbar. Windows 11 offers no official way to add one,
-//! so it becomes a child of the taskbar's window, next to the notification area.
+//! so it becomes a child of the taskbar's window, next to the notification area if there is room.
 
 use crate::draw::{HEIGHT, Image};
+use crate::space;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -14,8 +15,6 @@ pub const CLASS: PCWSTR = w!("NetMetTaskbar");
 pub struct Taskbar {
     pub bar: HWND,
     pub window: HWND,
-    /// The size of the last image in pixels.
-    size: (i32, i32),
 }
 
 impl Taskbar {
@@ -38,7 +37,7 @@ impl Taskbar {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
-            Ok(Self { bar, window, size: (0, 0) })
+            Ok(Self { bar, window })
         }
     }
 
@@ -58,7 +57,7 @@ impl Taskbar {
         (width > height && height > 0 && dpi > 0).then(|| (dpi as f32 / 96.0).min(height as f32 / HEIGHT))
     }
 
-    pub fn show(&mut self, image: &mut Image) -> Result<()> {
+    pub fn show(&self, image: &mut Image, x: i32) -> Result<()> {
         // Clicks on fully transparent pixels would go to the taskbar behind.
         image.pixels().iter_mut().filter(|pixel| **pixel >> 24 == 0).for_each(|pixel| *pixel = 1 << 24);
         let size = SIZE { cx: image.width, cy: image.height };
@@ -78,29 +77,45 @@ impl Taskbar {
                 ULW_ALPHA,
             )?;
         }
-        self.size = (image.width, image.height);
-        self.place();
+        self.place(x, image.height);
         Ok(())
     }
 
-    /// Moves the window next to the notification area and in front of the taskbar's own content.
-    pub fn place(&self) {
+    /// Where a display of `width` pixels goes, and whether it has to cover buttons there.
+    pub fn find_place(&self, width: i32) -> Option<(i32, bool)> {
+        let bar = rect(self.bar)?;
+        let buttons = space::known_buttons();
+        let end = self
+            .child(w!("TrayNotifyWnd"))
+            .filter(|tray| tray.right > tray.left)
+            .map(|tray| tray.left)
+            // Should Windows no longer have this window, go by the buttons in the notification area.
+            .or_else(|| buttons.iter().filter(|button| button.in_tray).map(|button| button.left).min())
+            .filter(|end| *end > bar.left)
+            // Until they are known, leave the usual space for the icons and the clock.
+            .map_or(bar.right - bar.left - 6 * (bar.bottom - bar.top), |end| end - bar.left);
+        let buttons: Vec<_> = buttons.iter().map(|button| (button.left - bar.left, button.right - bar.left)).collect();
+        Some(match space::free_place(&buttons, end, width) {
+            Some(x) => (x, false),
+            None => ((end - width).max(0), true),
+        })
+    }
+
+    fn child(&self, class: PCWSTR) -> Option<RECT> {
+        // SAFETY: Plain call with valid arguments.
+        unsafe { FindWindowExW(Some(self.bar), None, class, None) }.ok().and_then(rect)
+    }
+
+    /// Moves the window to `x`, in front of the taskbar's own content.
+    fn place(&self, x: i32, height: i32) {
         let Some(bar) = rect(self.bar) else { return };
-        let (width, height) = self.size;
-        let child = |class| {
-            // SAFETY: Plain call with valid arguments.
-            unsafe { FindWindowExW(Some(self.bar), None, class, None) }.ok().and_then(rect)
-        };
-        let end = child(w!("TrayNotifyWnd"))
-            .filter(|tray| tray.right > tray.left && tray.left > bar.left)
-            // Should Windows no longer have this window, leave the usual space for the icons and the clock.
-            .map_or(bar.right - bar.left - 6 * (bar.bottom - bar.top), |tray| tray.left - bar.left);
         // On touch devices the window of the taskbar can be higher than its visible part at the bottom.
-        let visible = child(w!("Start"))
+        let visible = self
+            .child(w!("Start"))
             .map(|start| start.bottom - start.top)
             .filter(|visible| *visible >= height && *visible < bar.bottom - bar.top)
             .unwrap_or(bar.bottom - bar.top);
-        let (x, y) = ((end - width).max(0), bar.bottom - bar.top - visible + (visible - height) / 2);
+        let y = bar.bottom - bar.top - visible + (visible - height) / 2;
 
         let current = rect(self.window).map(|window| (window.left - bar.left, window.top - bar.top));
         // SAFETY: Plain calls that accept windows that are gone.

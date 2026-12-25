@@ -247,8 +247,8 @@
         <mxCell id="wbar" value="Fenster" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
           <mxGeometry x="480" y="212" width="160" height="54" as="geometry"/>
         </mxCell>
-        <mxCell id="wbar-text" value="Kind von Shell_TrayWnd" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wbar">
-          <mxGeometry x="0" y="29" width="160" height="15" as="geometry"/>
+        <mxCell id="wbar-text" value="sucht freien Platz,&#xa;Kind von Shell_TrayWnd" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wbar">
+          <mxGeometry x="0" y="22" width="160" height="28" as="geometry"/>
         </mxCell>
         <mxCell id="wspark" value="WinSparkle" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=68;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
           <mxGeometry x="680" y="36" width="180" height="230" as="geometry"/>

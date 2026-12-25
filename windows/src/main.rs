@@ -5,6 +5,7 @@ mod draw;
 mod look;
 mod measure;
 mod sources;
+mod space;
 mod startup;
 mod taskbar;
 mod update;
@@ -34,6 +35,8 @@ pub const VERSION: &str = match option_env!("NETMET_VERSION") {
 const MAIN_CLASS: PCWSTR = w!("NetMetMain");
 /// Sent by a second NetMet, which then quits: open the menu.
 const OPEN_MENU: u32 = WM_APP + 1;
+/// Sent when a button in the taskbar has moved.
+const BUTTONS_MOVED: u32 = WM_APP + 2;
 const TIMER: usize = 1;
 const FIRST_TIMER: usize = 2;
 const HIDDEN_ADAPTERS: &str = "hiddenAdapters";
@@ -133,6 +136,7 @@ fn main() -> Result<()> {
         app.measure();
         app.start_timer();
         APP.set(Some(app));
+        space::watch(window, BUTTONS_MOVED);
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
@@ -159,6 +163,9 @@ unsafe extern "system" fn main_procedure(window: HWND, message: u32, wparam: WPA
             });
         }
         OPEN_MENU => open_menu(),
+        BUTTONS_MOVED => {
+            with_app(App::draw);
+        }
         // A plugged in cable shows at once, even at a slow refresh rate.
         WM_POWERBROADCAST if wparam.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
             with_app(|app| {
@@ -258,12 +265,16 @@ impl App {
         if !self.taskbar.as_ref().is_some_and(Taskbar::is_alive) {
             self.join_taskbar();
         }
-        let Some(taskbar) = &mut self.taskbar else { return };
+        let Some(taskbar) = &self.taskbar else { return };
         let Some(scale) = taskbar.scale() else { return taskbar.hide() };
+        let display = |solid| self.artist.display(&self.readings, &self.look, &self.formatter, scale, self.dark, solid);
         // If Windows is short of memory, the old image stays until the next refresh.
-        if let Ok(mut image) = self.artist.display(&self.readings, &self.look, &self.formatter, scale, self.dark) {
-            let _ = taskbar.show(&mut image);
+        let Ok(mut image) = display(false) else { return };
+        let Some((x, covers_buttons)) = taskbar.find_place(image.width) else { return };
+        if covers_buttons && let Ok(solid) = display(true) {
+            image = solid;
         }
+        let _ = taskbar.show(&mut image, x);
     }
 
     /// At start, and again after the Explorer has been restarted.

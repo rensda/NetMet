@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
 Add-Type -Namespace Test -Name Native -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string name, IntPtr title);
@@ -61,6 +61,33 @@ function DisplayIsVisible {
     $window = Display
     $window -ne [IntPtr]::Zero -and [Test.Native]::IsWindowVisible($window) -and (Bounds $window).Width -gt 0
 }
+# The buttons of the taskbar as screen readers see them.
+function Buttons {
+    $button = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+    $found = [Windows.Automation.AutomationElement]::FromHandle((Taskbar)).FindAll('Descendants', $button)
+    foreach ($element in $found) {
+        $rect = $element.Current.BoundingRectangle
+        if (-not $rect.IsEmpty) {
+            [pscustomobject]@{ Left = [int]$rect.Left; Right = [int]$rect.Right; Class = $element.Current.ClassName; Name = $element.Current.Name }
+        }
+    }
+}
+# The Windows 11 runner still shows the privacy questions of a new user, and no taskbar until they are answered.
+function SkipFirstRun {
+    $questions = Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost*, WebExperienceHost* -ErrorAction Ignore
+    if (-not $questions) { return }
+    Write-Host "Skipping the first run questions: $($questions.ProcessName -join ', ')"
+    $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+    New-Item $policy -Force | Out-Null
+    Set-ItemProperty $policy DisablePrivacyExperience 1 -Type DWord
+    $oobe = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE'
+    Set-ItemProperty $oobe PrivacyConsentStatus 1 -Type DWord
+    $questions | Stop-Process -Force -ErrorAction Ignore
+    Start-Sleep 3
+    Get-Process explorer -ErrorAction Ignore | Stop-Process -Force
+    Start-Sleep 5
+    if ((Taskbar) -eq [IntPtr]::Zero) { Start-Process explorer.exe }
+}
 function Capture($rectangle) {
     $image = New-Object Drawing.Bitmap $rectangle.Width, $rectangle.Height
     $graphics = [Drawing.Graphics]::FromImage($image)
@@ -101,7 +128,8 @@ function Msiexec($name, [string[]]$arguments) {
     Assert ($process.ExitCode -eq 0) "msiexec ($name) reports success (exit code $($process.ExitCode))"
 }
 function Products {
-    @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction Ignore |
+    # The runner's user is an administrator without UAC. For those, Windows Installer writes a per-user package to HKLM.
+    @(Get-ItemProperty ('HKCU:', 'HKLM:' | ForEach-Object { "$_\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" }) -ErrorAction Ignore |
         Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'NetMet' })
 }
 function InstalledVersion { (Products | ForEach-Object DisplayVersion) -join ', ' }
@@ -126,6 +154,8 @@ $server = $null
 try {
     Step 'Taskbar'
     Write-Host (Get-CimInstance Win32_OperatingSystem | ForEach-Object { "$($_.Caption) $($_.Version) $($_.OSArchitecture)" })
+    Write-Host "Processes: $((Get-Process | Where-Object SessionId -eq (Get-Process -Id $PID).SessionId | ForEach-Object ProcessName | Sort-Object -Unique) -join ', ')"
+    SkipFirstRun
     if ((Taskbar) -eq [IntPtr]::Zero) {
         Write-Host 'Explorer is not running, starting it.'
         Start-Process explorer.exe
@@ -155,10 +185,15 @@ try {
     $bar = Bounds (Taskbar)
     $tray = Bounds ([Test.Native]::FindWindowExW((Taskbar), [IntPtr]::Zero, 'TrayNotifyWnd', [IntPtr]::Zero))
     Write-Host "Display: $display, taskbar: $bar, notification area: $tray"
+    $buttons = @(Buttons)
+    $buttons | Format-Table | Out-String | Write-Host
     TaskbarScreenshot taskbar
     Screenshot screen
     Assert $bar.Contains($display) 'The display lies inside the taskbar'
     Assert ($tray.Width -gt 0 -and $display.Right -le $tray.Left + 2) 'The display is left of the notification area'
+    Assert ($buttons.Count -gt 3) 'The taskbar has buttons'
+    $covered = @($buttons | Where-Object { $_.Left -lt $display.Right -and $_.Right -gt $display.Left })
+    Assert ($covered.Count -eq 0) "The display covers no buttons $($covered.Name -join ', ')"
     # A window can exist and still be hidden behind the taskbar's own content.
     $after = Capture $bar
     $changed = 0
