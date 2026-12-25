@@ -1,22 +1,29 @@
 //! Reads the raw values from Windows.
 
 use crate::measure::{ByteCounters, Memory, Power, Ticks};
-use std::collections::HashMap;
 use std::ffi::c_void;
+use windows::Win32::Devices::DeviceAndDriverInstallation::{
+    CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_ListW, CR_SUCCESS,
+};
 use windows::Win32::Foundation::{FILETIME, HANDLE, NTSTATUS, WIN32_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
 use windows::Win32::Storage::FileSystem::{
     BusTypeFileBackedVirtual, BusTypeSpaces, BusTypeVirtual, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    OPEN_EXISTING,
+    GetDriveTypeW, GetLogicalDrives, OPEN_EXISTING,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
-    DISK_PERFORMANCE, IOCTL_DISK_PERFORMANCE, IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY,
+    DISK_EXTENT, DISK_PERFORMANCE, GUID_DEVINTERFACE_DISK, IOCTL_DISK_PERFORMANCE, IOCTL_STORAGE_GET_DEVICE_NUMBER,
+    IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
 };
 use windows::Win32::System::Power::{CallNtPowerInformation, SYSTEM_BATTERY_STATE, SystemBatteryState};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
+use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE};
 use windows::core::{HSTRING, Owned};
+
+/// From winioctl.h, missing in the `windows` crate.
+const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x56_0000;
 
 pub struct Adapter {
     /// Stays the same across restarts.
@@ -60,42 +67,117 @@ fn adapter(row: &MIB_IF_ROW2) -> Adapter {
     }
 }
 
-/// What was read from and written to each drive, by its number.
-pub fn disks() -> HashMap<String, ByteCounters> {
-    // Windows numbers the drives from 0. Numbers can be missing, for example after one was unplugged.
-    (0..32).filter_map(|number| Some((number.to_string(), disk(number)?))).collect()
+pub struct Disk {
+    /// Stays the same across restarts.
+    pub id: String,
+    pub name: String,
+    /// As in the disk management of Windows. Can be another one after a restart.
+    pub number: u32,
+    pub counters: ByteCounters,
 }
 
-fn disk(number: u32) -> Option<ByteCounters> {
-    // SAFETY: The name is valid. Asking for no access is enough to read the counters and needs no admin rights.
-    let drive = unsafe {
-        let name = HSTRING::from(format!(r"\\.\PhysicalDrive{number}"));
-        let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-        Owned::new(CreateFileW(&name, 0, share, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).ok()?)
+/// Every physical disk.
+pub fn disks() -> Vec<Disk> {
+    disk_paths().into_iter().filter_map(disk).collect()
+}
+
+/// The names under which the disks can be opened. Windows makes them from the ID of the device.
+fn disk_paths() -> Vec<String> {
+    let mut length = 0;
+    // SAFETY: Both pointers are valid, and the buffer is passed along with its size.
+    let paths = unsafe {
+        if CM_Get_Device_Interface_List_SizeW(&mut length, &GUID_DEVINTERFACE_DISK, None, CM_GET_DEVICE_INTERFACE_LIST_PRESENT)
+            != CR_SUCCESS
+        {
+            return Vec::new();
+        }
+        // Another disk can appear in between.
+        let mut paths = vec![0; length as usize + 1024];
+        if CM_Get_Device_Interface_ListW(&GUID_DEVINTERFACE_DISK, None, &mut paths, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS {
+            return Vec::new();
+        }
+        paths
     };
-    // The defaults ask for the description of the device.
+    paths.split(|unit| *unit == 0).filter(|path| !path.is_empty()).map(String::from_utf16_lossy).collect()
+}
+
+fn disk(id: String) -> Option<Disk> {
+    let device = open(&id)?;
+    // The defaults ask for the description of the device. The texts follow after the structure.
     let query = STORAGE_PROPERTY_QUERY::default();
-    let device: STORAGE_DEVICE_DESCRIPTOR = ask(*drive, IOCTL_STORAGE_QUERY_PROPERTY, Some(&query))?;
-    // A mounted image or a storage space lies on other drives, where the same bytes count already.
-    if [BusTypeVirtual, BusTypeFileBackedVirtual, BusTypeSpaces].contains(&device.BusType) {
+    let mut answer = [0u8; 1024];
+    ask(*device, IOCTL_STORAGE_QUERY_PROPERTY, Some(&query), &mut answer)?;
+    // SAFETY: The buffer is longer than the structure, which consists of plain numbers.
+    let description: STORAGE_DEVICE_DESCRIPTOR = unsafe { answer.as_ptr().cast::<STORAGE_DEVICE_DESCRIPTOR>().read_unaligned() };
+    // A mounted image or a storage space lies on other disks, where the same bytes count already.
+    if [BusTypeVirtual, BusTypeFileBackedVirtual, BusTypeSpaces].contains(&description.BusType) {
         return None;
     }
-    let counters: DISK_PERFORMANCE = ask(*drive, IOCTL_DISK_PERFORMANCE, None)?;
-    Some(ByteCounters { received: counters.BytesRead as u64, sent: counters.BytesWritten as u64 })
+    let mut counters = DISK_PERFORMANCE::default();
+    ask(*device, IOCTL_DISK_PERFORMANCE, None, &mut counters)?;
+    let mut number = STORAGE_DEVICE_NUMBER::default();
+    ask(*device, IOCTL_STORAGE_GET_DEVICE_NUMBER, None, &mut number)?;
+    let name = [description.VendorIdOffset, description.ProductIdOffset].map(|offset| text(&answer, offset)).join(" ");
+    Some(Disk {
+        id,
+        name: name.trim().into(),
+        number: number.DeviceNumber,
+        counters: ByteCounters { received: counters.BytesRead as u64, sent: counters.BytesWritten as u64 },
+    })
 }
 
-/// `T` must be the structure that belongs to `code`.
-fn ask<T: Default>(drive: HANDLE, code: u32, query: Option<&STORAGE_PROPERTY_QUERY>) -> Option<T> {
-    let mut answer = T::default();
+/// The text that starts at `offset`. 0 means that there is none.
+fn text(answer: &[u8], offset: u32) -> String {
+    let text = answer.get(offset as usize..).filter(|_| offset > 0).unwrap_or_default();
+    String::from_utf8_lossy(text.split(|byte| *byte == 0).next().unwrap_or_default()).trim().into()
+}
+
+/// The drive letters of each disk, by its number.
+pub fn drive_letters() -> Vec<(u32, char)> {
+    /// VOLUME_DISK_EXTENTS with room for more than one disk.
+    #[repr(C)]
+    #[derive(Default)]
+    struct Extents {
+        count: u32,
+        list: [DISK_EXTENT; 32],
+    }
+    // SAFETY: Plain call.
+    let present = unsafe { GetLogicalDrives() };
+    let mut letters = Vec::new();
+    for letter in ('A'..='Z').enumerate().filter(|(bit, _)| present >> bit & 1 == 1).map(|(_, letter)| letter) {
+        // SAFETY: The name is valid. A network drive is left alone because it can take long to answer.
+        if ![DRIVE_FIXED, DRIVE_REMOVABLE].contains(&unsafe { GetDriveTypeW(&HSTRING::from(format!(r"{letter}:\"))) }) {
+            continue;
+        }
+        let mut extents = Extents::default();
+        if let Some(volume) = open(&format!(r"\\.\{letter}:"))
+            && ask(*volume, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, None, &mut extents).is_some()
+        {
+            letters.extend(extents.list.iter().take(extents.count as usize).map(|extent| (extent.DiskNumber, letter)));
+        }
+    }
+    letters.sort();
+    letters.dedup();
+    letters
+}
+
+/// Opens a disk or volume without access to its contents. That is enough for `ask` and needs no admin rights.
+fn open(name: &str) -> Option<Owned<HANDLE>> {
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    // SAFETY: The name is valid.
+    unsafe { Some(Owned::new(CreateFileW(&HSTRING::from(name), 0, share, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).ok()?)) }
+}
+
+/// `T` must be plain numbers in the order that belongs to `code`.
+fn ask<T>(device: HANDLE, code: u32, query: Option<&STORAGE_PROPERTY_QUERY>, answer: &mut T) -> Option<()> {
     let query_size = query.map_or(0, |query| size_of_val(query) as u32);
     let query = query.map(|query| (&raw const *query).cast::<c_void>());
     let mut length = 0;
-    // SAFETY: Both buffers are valid and their sizes are passed along. The structures consist of plain numbers.
+    // SAFETY: Both buffers are valid and their sizes are passed along.
     unsafe {
-        DeviceIoControl(drive, code, query, query_size, Some((&raw mut answer).cast()), size_of::<T>() as u32, Some(&mut length), None)
+        DeviceIoControl(device, code, query, query_size, Some((&raw mut *answer).cast()), size_of::<T>() as u32, Some(&mut length), None)
     }
-    .ok()?;
-    Some(answer)
+    .ok()
 }
 
 pub fn cpu_ticks() -> Option<Ticks> {
@@ -149,8 +231,7 @@ mod tests {
 
     #[test]
     fn counters_see_what_is_written() {
-        let written = || disks().values().map(|disk| disk.sent).sum::<u64>();
-        println!("{:?}", disks());
+        let written = || disks().iter().map(|disk| disk.counters.sent).sum::<u64>();
         let before = written();
         let path = std::env::temp_dir().join("netmet-disk-test");
         let file = std::fs::File::create(&path).unwrap();
@@ -161,6 +242,30 @@ mod tests {
         let counted = written() - before;
         println!("wrote 50000000 bytes, counted {counted}");
         assert!((50_000_000..500_000_000).contains(&counted));
+    }
+
+    #[test]
+    fn disks_can_be_told_apart() {
+        let start = std::time::Instant::now();
+        let disks = disks();
+        println!("disks read in {:?}", start.elapsed());
+        let letters = drive_letters();
+        for disk in &disks {
+            println!("{}: {:?} {} {:?}", disk.number, disk.name, disk.id, disk.counters);
+        }
+        println!("letters: {letters:?}");
+        assert!(disks.iter().all(|disk| !disk.name.is_empty()));
+        assert!(disks.iter().any(|disk| letters.contains(&(disk.number, 'C'))));
+        let mut ids: Vec<_> = disks.iter().map(|disk| &disk.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), disks.len());
+    }
+
+    #[test]
+    fn texts_after_the_description_of_a_device() {
+        let answer = b"....Msft    \0Virtual Disk    \0";
+        assert_eq!([4, 13, 0, 99].map(|offset| text(answer, offset)), ["Msft", "Virtual Disk", "", ""]);
     }
 
     /// Needs internet access, so it only runs when NETMET_LIVE_TEST is set (as in CI).

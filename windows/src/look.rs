@@ -365,7 +365,7 @@ impl Look {
     }
 }
 
-/// A stored list. For adapters it holds what the user unchecked, so that a newly connected one counts by default.
+/// A stored list. For adapters and disks it holds what the user unchecked, so that a newly connected one counts by default.
 #[derive(Clone, Default)]
 pub struct List(Vec<String>);
 

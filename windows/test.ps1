@@ -296,6 +296,29 @@ try {
     CloseMenu
     Assert (@(Get-Process NetMet).Count -eq 1 -and (Get-Process NetMet).Id -eq $id) 'The second NetMet has quit'
 
+    Step 'Choice of disks'
+    # The items of the menu that was opened last, so of an open submenu.
+    function MenuItem($name) {
+        $isItem = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem)
+        $items = [Windows.Automation.AutomationElement]::FromHandle([Test.Native]::FindWindowW('#32768', [IntPtr]::Zero)).FindAll('Descendants', $isItem)
+        $items | Where-Object { $_.Current.Name -like $name } | Select-Object -First 1
+    }
+    function ToggleSystemDisk($picture) {
+        [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
+        WaitFor 'A click opens the menu' 10 { MenuIsOpen }
+        (MenuItem 'Festplatten').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        WaitFor 'The menu lists the system disk' 10 { MenuItem '*(*C:*)' }
+        Screenshot $picture
+        $disk = MenuItem '*(*C:*)'
+        Write-Host $disk.Current.Name
+        $disk.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        WaitFor 'The menu closes' 10 { -not (MenuIsOpen) }
+    }
+    ToggleSystemDisk menu-disks
+    WaitFor 'NetMet remembers that the disk does not count' 5 { @(Value $settings hiddenDisks) -like '\\?\*' }
+    ToggleSystemDisk menu-disks-hidden
+    WaitFor 'The disk counts again' 5 { $null -eq (Value $settings hiddenDisks) }
+
     Step 'All values'
     function CloseNetMet {
         [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
