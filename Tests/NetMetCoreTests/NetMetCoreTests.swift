@@ -63,3 +63,24 @@ final class NetworkCountersTests: XCTestCase {
         XCTAssertLessThan(counted, UInt64(data.count) * 2)
     }
 }
+
+final class AdapterSelectionTests: XCTestCase {
+    func testUncheckedAdapterIsLeftOutAndRemembered() throws {
+        let suite = "NetMetTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let counters = ["en0": ByteCounters(received: 1, sent: 1), "en5": ByteCounters(received: 2, sent: 2)]
+
+        XCTAssertEqual(AdapterSelection(defaults: defaults).filter(counters), counters)
+        AdapterSelection(defaults: defaults).toggle("en0")
+        XCTAssertEqual(AdapterSelection(defaults: defaults).filter(counters), ["en5": ByteCounters(received: 2, sent: 2)])
+        AdapterSelection(defaults: defaults).toggle("en0")
+        XCTAssertTrue(AdapterSelection(defaults: defaults).includes("en0"))
+    }
+
+    func testCheckingAnAdapterAgainCausesNoSpike() {
+        var meter = RateMeter()
+        _ = meter.update(counters: [:], time: 0)
+        XCTAssertEqual(meter.update(counters: ["en0": .init(received: 1_000_000, sent: 0)], time: 1), .zero)
+    }
+}

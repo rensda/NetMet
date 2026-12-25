@@ -1,22 +1,25 @@
 import AppKit
 import NetMetCore
 import ServiceManagement
+import Sparkle
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let loginItem = NSMenuItem(title: "Bei Anmeldung starten", action: #selector(toggleLoginItem), keyEquivalent: "")
     private let clock = ContinuousClock()
     private lazy var start = clock.now
     private var meter = RateMeter()
+    private let selection = AdapterSelection()
+    private var updater: SPUStandardUpdaterController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Only release builds carry the key that updates are checked against.
+        if Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil {
+            updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        }
+
         let menu = NSMenu()
         menu.delegate = self
-        loginItem.target = self
-        menu.addItem(loginItem)
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "NetMet beenden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
 
         refresh()
@@ -29,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func refresh() {
         let elapsed = start.duration(to: clock.now).components
         let time = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-        let rate = meter.update(counters: NetworkCounters.read(), time: time)
+        let rate = meter.update(counters: selection.filter(NetworkCounters.read()), time: time)
         let upload = RateFormatter.string(rate.upload)
         let download = RateFormatter.string(rate.download)
         statusItem.button?.image = StatusImage.make(upload: upload, download: download)
@@ -37,7 +40,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        let title = NSMenuItem(title: "Netzwerkadapter", action: nil, keyEquivalent: "")
+        title.isEnabled = false
+        menu.addItem(title)
+        let names = AdapterNames.read()
+        let adapters = NetworkCounters.read().keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        for id in adapters {
+            let item = menu.addItem(withTitle: names[id].map { "\($0) (\(id))" } ?? id, action: #selector(toggleAdapter), keyEquivalent: "")
+            item.target = self
+            item.representedObject = id
+            item.state = selection.includes(id) ? .on : .off
+        }
+        menu.addItem(.separator())
+
+        let loginItem = menu.addItem(withTitle: "Bei Anmeldung starten", action: #selector(toggleLoginItem), keyEquivalent: "")
+        loginItem.target = self
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        if let updater {
+            let item = menu.addItem(withTitle: "Nach Updates suchen …", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
+            item.target = updater
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "NetMet beenden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @objc private func toggleAdapter(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        selection.toggle(id)
     }
 
     @objc private func toggleLoginItem() {

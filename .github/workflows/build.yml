@@ -8,9 +8,11 @@ permissions:
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256 # This repository uses SHA-256 object names.
       - run: swift test
         env:
           NETMET_LIVE_TEST: https://codeload.github.com/swiftlang/swift-syntax/tar.gz/refs/tags/600.0.0
@@ -22,11 +24,15 @@ jobs:
           open dist/NetMet.app
           sleep 5
           pgrep -x NetMet
-          screencapture -x dist/screen.png || true
-      - run: ditto -c -k --keepParent dist/NetMet.app dist/NetMet.zip
+          screencapture -x screen.png || true
+          pkill -x NetMet
+          ditto -c -k --keepParent dist/NetMet.app NetMet.zip
+      - name: Check that the app can update itself
+        run: scripts/test-update.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: NetMet
           path: |
-            dist/NetMet.zip
-            dist/screen.png
+            NetMet.zip
+            screen.png
