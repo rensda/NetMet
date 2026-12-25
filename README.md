@@ -41,6 +41,12 @@ Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Insta
 
 **Strom:** Der Blitz zeigt, was der ganze Mac gerade verbraucht. Der Stecker erscheint, sobald ein Netzteil angeschlossen ist, und zeigt, wie viel Watt über das Kabel ankommen. Davon versorgt ein Teil den Mac, der Rest lädt den Akku; diese Ladeleistung steht im Menü. Die Werte kommen aus einer Schnittstelle, die Apple nicht dokumentiert.
 
+## Architektur
+
+[![Architektur von NetMet](docs/architecture.drawio.svg)](docs/architecture.drawio.svg)
+
+Das Bild lässt sich in [draw.io](https://app.diagrams.net) öffnen und bearbeiten. Es wird bei jeder Änderung am Aufbau mit aktualisiert: `docs/architecture.drawio` ändern, dann mit `docs/render.mjs` neu zeichnen (braucht `mxgraph@4.2.2` und Playwright).
+
 ## Selbst bauen
 
 Eine laufende Version vorher beenden. Benötigt die Xcode Command Line Tools (`xcode-select --install`).
