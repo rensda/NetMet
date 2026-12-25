@@ -377,7 +377,7 @@ try {
     try { Buttons | Format-Table | Out-String | Write-Host } catch { Write-Host "No buttons: $_" }
     if (Test-Path $settings) { Get-ItemProperty $settings | Out-String | Write-Host }
     Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction Ignore |
-        Where-Object { $_.ProviderName -in 'Application Error', 'MsiInstaller', 'Windows Error Reporting' } |
+        Where-Object { $_.ProviderName -in 'Application Error', '.NET Runtime', 'MsiInstaller', 'Windows Error Reporting' } |
         Select-Object -First 15 | ForEach-Object { Write-Host "$($_.TimeCreated) $($_.ProviderName): $($_.Message)" }
     if (Test-Path "$Output\server.log") { Get-Content "$Output\server.log" | Write-Host }
     foreach ($file in Get-ChildItem $Output -Filter *install*.log) {
