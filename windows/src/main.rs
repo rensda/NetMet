@@ -22,6 +22,7 @@ use look::{Choice, Colors, Design, Font, Graph, Layout, List, Look, Refresh, Sec
 use measure::{CpuMeter, Formatter, Memory, Power, RateHistory, RateMeter, TemperatureUnit, percent};
 use sensors::Service;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::time::Instant;
 use taskbar::Taskbar;
 use windows::Win32::Foundation::*;
@@ -48,6 +49,7 @@ const BUTTONS_MOVED: u32 = WM_APP + 2;
 const TIMER: usize = 1;
 const FIRST_TIMER: usize = 2;
 const HIDDEN_ADAPTERS: &str = "hiddenAdapters";
+const HIDDEN_DISKS: &str = "hiddenDisks";
 
 struct App {
     window: HWND,
@@ -58,6 +60,7 @@ struct App {
     look: Look,
     refresh: Refresh,
     hidden_adapters: List,
+    hidden_disks: List,
     dark: bool,
     can_update: bool,
     start: Instant,
@@ -74,6 +77,7 @@ struct App {
 #[derive(Clone)]
 enum Action {
     Adapter(String),
+    Disk(String),
     Section(Section),
     Design(Design),
     IconSet(IconSet),
@@ -142,6 +146,7 @@ fn main() -> Result<()> {
             look: Look::load(),
             refresh,
             hidden_adapters: List::load(HIDDEN_ADAPTERS),
+            hidden_disks: List::load(HIDDEN_DISKS),
             dark: taskbar_is_dark(),
             can_update: update::start(window),
             start: Instant::now(),
@@ -291,9 +296,9 @@ impl App {
         }
         self.last_refresh = time;
         self.readings.history.push(rate);
-        let disks = sources::disks();
+        let disks: HashMap<_, _> = sources::disks().into_iter().map(|disk| (disk.id, disk.counters)).collect();
         self.readings.has_disk = !disks.is_empty();
-        self.readings.disk.push(self.disk_meter.update(disks, time, |_| true));
+        self.readings.disk.push(self.disk_meter.update(disks, time, |id| !self.hidden_disks.contains(id)));
         self.readings.cpu = sources::cpu_ticks().and_then(|ticks| self.cpu_meter.update(ticks));
         self.readings.memory = sources::memory();
         self.readings.gpus = self.gpu_reader.read(time);
@@ -418,6 +423,16 @@ impl App {
         for (section, _, title) in Section::ALL.iter().filter(|section| present.contains(&section.0)) {
             menu.item(sections, title, self.look.shows(*section), Action::Section(*section))?;
         }
+        let mut disks = sources::disks();
+        if !disks.is_empty() {
+            disks.sort_by_key(|disk| disk.number);
+            let letters = sources::drive_letters();
+            let submenu = menu.submenu(root, "Festplatten")?;
+            for disk in disks {
+                let shown = !self.hidden_disks.contains(&disk.id);
+                menu.item(submenu, &disk_title(&disk, &letters), shown, Action::Disk(disk.id))?;
+            }
+        }
         menu.choices(root, "Design", self.look.design, Action::Design)?;
         if self.look.design != Design::Text {
             menu.choices(root, "Icons", self.look.icon_set, Action::IconSet)?;
@@ -479,6 +494,10 @@ impl App {
             Action::Adapter(id) => {
                 self.hidden_adapters.toggle(&id, HIDDEN_ADAPTERS);
                 // The old values include or lack this adapter's traffic.
+                self.start_timer();
+            }
+            Action::Disk(id) => {
+                self.hidden_disks.toggle(&id, HIDDEN_DISKS);
                 self.start_timer();
             }
             Action::Section(section) => {
@@ -634,6 +653,13 @@ impl Drop for Menu {
     }
 }
 
+/// Product and drive letters, such as "Samsung SSD 990 PRO 2TB (C:, D:)".
+fn disk_title(disk: &sources::Disk, letters: &[(u32, char)]) -> String {
+    let letters: Vec<_> = letters.iter().filter(|(number, _)| *number == disk.number).map(|(_, letter)| format!("{letter}:")).collect();
+    let place = if letters.is_empty() { format!("Datenträger {}", disk.number) } else { letters.join(", ") };
+    if disk.name.is_empty() { place } else { format!("{} ({place})", disk.name) }
+}
+
 fn decimal_separator() -> String {
     let mut buffer = [0; 4];
     // SAFETY: The buffer is as long as Windows allows for this value.
@@ -666,5 +692,19 @@ fn allow_dark_menus() {
             let function: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(function);
             function(ALLOW_DARK);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disks_are_named_after_product_and_letters() {
+        let disk = |name: &str, number| sources::Disk { id: "".into(), name: name.into(), number, counters: Default::default() };
+        let letters = [(0, 'C'), (1, 'D'), (0, 'E')];
+        assert_eq!(disk_title(&disk("Samsung SSD 990 PRO 2TB", 0), &letters), "Samsung SSD 990 PRO 2TB (C:, E:)");
+        assert_eq!(disk_title(&disk("SanDisk Ultra", 2), &letters), "SanDisk Ultra (Datenträger 2)");
+        assert_eq!(disk_title(&disk("", 1), &letters), "D:");
     }
 }

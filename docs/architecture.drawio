@@ -31,7 +31,7 @@
         <mxCell id="disk" value="Festplatten" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="src">
           <mxGeometry x="240" y="36" width="180" height="62" as="geometry"/>
         </mxCell>
-        <mxCell id="disk-text" value="IOBlockStorageDriver:&#xa;Bytes gelesen, geschrieben" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="disk">
+        <mxCell id="disk-text" value="IOBlockStorageDriver: Bytes,&#xa;DiskArbitration: Volumes" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="disk">
           <mxGeometry x="0" y="26" width="180" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="gpu" value="GPU" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="src">
@@ -79,7 +79,7 @@
         <mxCell id="core" value="NetMetCore" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
           <mxGeometry x="20" y="116" width="840" height="66" as="geometry"/>
         </mxCell>
-        <mxCell id="core-text" value="Messen: NetworkCounters, DiskCounters, CPUMeter, MemoryReader, GPUReader, TemperatureReader, PowerReader&#xa;Aufbereiten: RateMeter, RateHistory, RateFormatter, PercentFormatter, GigabyteFormatter, TemperatureFormatter, WattFormatter" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="core">
+        <mxCell id="core-text" value="Messen: NetworkCounters, AdapterNames, DiskCounters, DiskNames, CPUMeter, MemoryReader, GPUReader, TemperatureReader, PowerReader&#xa;Aufbereiten: RateMeter, RateHistory, RateFormatter, PercentFormatter, GigabyteFormatter, TemperatureFormatter, WattFormatter, Selection" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="core">
           <mxGeometry x="0" y="28" width="840" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="look" value="Look" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=23;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
@@ -97,7 +97,7 @@
         <mxCell id="image" value="DesignImage, StatusImage" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
           <mxGeometry x="460" y="292" width="180" height="54" as="geometry"/>
         </mxCell>
-        <mxCell id="image-text" value="neun Designs mit Icons oder Text" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="image">
+        <mxCell id="image-text" value="zehn Designs (AppKit)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="image">
           <mxGeometry x="0" y="30" width="180" height="15" as="geometry"/>
         </mxCell>
         <mxCell id="sparkle" value="Sparkle" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=23;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
@@ -235,11 +235,11 @@
         <mxCell id="wnic-text" value="GetIfTable2" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wnic">
           <mxGeometry x="0" y="33" width="180" height="15" as="geometry"/>
         </mxCell>
-        <mxCell id="wdisk" value="Festplatten" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wsrc">
+        <mxCell id="wdisk" value="Festplatten" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wsrc">
           <mxGeometry x="240" y="36" width="180" height="62" as="geometry"/>
         </mxCell>
-        <mxCell id="wdisk-text" value="IOCTL_DISK_PERFORMANCE" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wdisk">
-          <mxGeometry x="0" y="33" width="180" height="15" as="geometry"/>
+        <mxCell id="wdisk-text" value="CfgMgr32: Geräteliste,&#xa;IOCTL_DISK_PERFORMANCE" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wdisk">
+          <mxGeometry x="0" y="26" width="180" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="wgpu" value="GPU" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wsrc">
           <mxGeometry x="460" y="36" width="180" height="62" as="geometry"/>
@@ -271,7 +271,7 @@
         <mxCell id="wlook" value="Look" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=21;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
           <mxGeometry x="20" y="130" width="180" height="136" as="geometry"/>
         </mxCell>
-        <mxCell id="wlook-text" value="Darstellung, Schrift, Einheiten,&#xa;Messintervall und&#xa;sichtbare Werte, in der&#xa;Registry gespeichert" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wlook">
+        <mxCell id="wlook-text" value="Darstellung, Einheiten,&#xa;Messintervall, Auswahl von&#xa;Werten, Adaptern, Laufwerken,&#xa;in der Registry gespeichert" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wlook">
           <mxGeometry x="0" y="47" width="180" height="60" as="geometry"/>
         </mxCell>
         <mxCell id="wmain" value="App" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">

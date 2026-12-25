@@ -115,18 +115,19 @@ final class NetworkCountersTests: XCTestCase {
     }
 }
 
-final class AdapterSelectionTests: XCTestCase {
+final class SelectionTests: XCTestCase {
     func testUncheckedAdapterIsLeftOutAndRemembered() throws {
         let suite = "NetMetTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        XCTAssertTrue(AdapterSelection(defaults: defaults).includes("en0"))
-        AdapterSelection(defaults: defaults).toggle("en0")
-        XCTAssertFalse(AdapterSelection(defaults: defaults).includes("en0"))
-        XCTAssertTrue(AdapterSelection(defaults: defaults).includes("en5"))
-        AdapterSelection(defaults: defaults).toggle("en0")
-        XCTAssertTrue(AdapterSelection(defaults: defaults).includes("en0"))
+        XCTAssertTrue(Selection(key: "adapters", defaults: defaults).includes("en0"))
+        Selection(key: "adapters", defaults: defaults).toggle("en0")
+        XCTAssertFalse(Selection(key: "adapters", defaults: defaults).includes("en0"))
+        XCTAssertTrue(Selection(key: "adapters", defaults: defaults).includes("en5"))
+        XCTAssertTrue(Selection(key: "disks", defaults: defaults).includes("en0"))
+        Selection(key: "adapters", defaults: defaults).toggle("en0")
+        XCTAssertTrue(Selection(key: "adapters", defaults: defaults).includes("en0"))
     }
 
     func testAdapterCountsFromTheMomentItIsChecked() {
@@ -294,13 +295,34 @@ final class GPUReaderTests: XCTestCase {
     }
 }
 
-final class DiskCountersTests: XCTestCase {
+final class DiskTests: XCTestCase {
     func testDiskImagesAreNoPhysicalDisks() {
         let image = ["Physical Interconnect": "Virtual Interface", "Physical Interconnect Location": "File"]
-        XCTAssertFalse(DiskCounters.isPhysical(connection: image, device: [:]))
-        XCTAssertFalse(DiskCounters.isPhysical(connection: [:], device: ["Product Name": "Disk Image"]))
-        XCTAssertTrue(DiskCounters.isPhysical(connection: ["Physical Interconnect": "Apple Fabric"], device: ["Product Name": "APPLE SSD AP0512Z"]))
-        XCTAssertTrue(DiskCounters.isPhysical(connection: [:], device: [:]))
+        XCTAssertFalse(PhysicalDisks.isPhysical(connection: image, device: [:]))
+        XCTAssertFalse(PhysicalDisks.isPhysical(connection: [:], device: ["Product Name": "Disk Image"]))
+        XCTAssertTrue(PhysicalDisks.isPhysical(connection: ["Physical Interconnect": "Apple Fabric"], device: ["Product Name": "APPLE SSD AP0512Z"]))
+        XCTAssertTrue(PhysicalDisks.isPhysical(connection: [:], device: [:]))
+    }
+
+    func testDisksWithoutASerialNumberOfTheirOwnAreToldApartByTheirPlace() {
+        let disks: [(serial: String?, path: String)] = [("S1", "a"), ("DOCK", "b"), ("DOCK", "c"), (nil, "d"), (nil, "e")]
+        XCTAssertEqual(PhysicalDisks.keys(disks), ["S1", "b", "c", "d", "e"])
+    }
+
+    func testTitlesNameTheVolumes() {
+        let device = ["Vendor Name": "Samsung ", "Product Name": "PSSD T7         "]
+        XCTAssertEqual(DiskNames.title(device: device, volumes: ["Backup", "Fotos"], part: "disk4"), "Samsung PSSD T7 (Backup, Fotos)")
+        XCTAssertEqual(DiskNames.title(device: ["Product Name": "APPLE SSD AP0512Z"], volumes: [], part: "disk0"), "APPLE SSD AP0512Z (disk0)")
+        XCTAssertEqual(DiskNames.title(device: ["Vendor Name": ""], volumes: [], part: nil), "Festplatte")
+    }
+
+    func testEveryDiskHasANameAndTheSystemVolumeIsOnOneOfThem() {
+        let start = Date()
+        let names = DiskNames.read()
+        print("disks: \(names), read in \(Date().timeIntervalSince(start)) s")
+        XCTAssertEqual(names.keys.sorted(), DiskCounters.read().keys.sorted())
+        let system = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeNameKey]).volumeName
+        XCTAssertEqual(names.values.filter { $0.contains(system ?? "?") }.count, 1)
     }
 
     /// Only prints the result: in a virtual machine there may be no disk that counts.

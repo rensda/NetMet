@@ -22,7 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private let menu = NSMenu()
     private var detailItems: [NSMenuItem] = []
     private var lastRefresh = 0.0
-    private let selection = AdapterSelection()
+    private let adapterSelection = Selection(key: "hiddenAdapters")
+    private let diskSelection = Selection(key: "hiddenDisks")
     private var updater: SPUStandardUpdaterController?
     /// Version of an update that was found but not shown yet.
     private var pendingUpdate: String?
@@ -90,13 +91,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     @objc private func refresh() {
         let elapsed = start.duration(to: clock.now).components
         let time = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-        let rate = meter.update(counters: NetworkCounters.read(), time: time, isIncluded: selection.includes)
+        let rate = meter.update(counters: NetworkCounters.read(), time: time, isIncluded: adapterSelection.includes)
         // After sleep the old values no longer lead up to the new ones.
         if time - lastRefresh > max(5, 3 * RefreshRate.current.seconds) { resetHistories() }
         lastRefresh = time
         readings.history.append(rate)
         let disks = DiskCounters.read()
-        if !disks.isEmpty { readings.diskHistory.append(diskMeter.update(counters: disks, time: time)) }
+        if !disks.isEmpty { readings.diskHistory.append(diskMeter.update(counters: disks, time: time, isIncluded: diskSelection.includes)) }
 
         readings.cpu = cpuMeter.update()
         readings.memory = memoryReader.read()
@@ -132,11 +133,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
             let item = menu.addItem(withTitle: adapterTitle(id, name: names[id]), action: #selector(toggleAdapter), keyEquivalent: "")
             item.target = self
             item.representedObject = id
-            item.state = selection.includes(id) ? .on : .off
+            item.state = adapterSelection.includes(id) ? .on : .off
         }
         menu.addItem(.separator())
 
         menu.addItem(sectionsItem())
+        if let disks = disksItem() { menu.addItem(disks) }
         menu.addItem(submenu("Design", action: #selector(chooseDesign)) { (_: Design, _) in })
         if Design.current != .text {
             menu.addItem(submenu("Icons", action: #selector(chooseIcons)) { (_: IconSet, _) in })
@@ -222,6 +224,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         return parent
     }
 
+    private func disksItem() -> NSMenuItem? {
+        let disks = DiskNames.read().sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }
+        guard !disks.isEmpty else { return nil }
+        let menu = NSMenu()
+        for (id, title) in disks {
+            let item = menu.addItem(withTitle: title, action: #selector(toggleDisk), keyEquivalent: "")
+            item.target = self
+            item.representedObject = id
+            item.state = diskSelection.includes(id) ? .on : .off
+        }
+        let parent = NSMenuItem(title: "Festplatten", action: nil, keyEquivalent: "")
+        parent.submenu = menu
+        return parent
+    }
+
     @objc private func toggleSection(_ sender: NSMenuItem) {
         guard let section = (sender.representedObject as? String).flatMap(Section.init) else { return }
         Section.toggle(section)
@@ -235,8 +252,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
 
     @objc private func toggleAdapter(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
-        selection.toggle(id)
+        adapterSelection.toggle(id)
         // The old values include or lack this adapter's traffic.
+        startTimer()
+    }
+
+    @objc private func toggleDisk(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        diskSelection.toggle(id)
         startTimer()
     }
 

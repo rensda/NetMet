@@ -31,7 +31,7 @@ Zu jeder neuen Version gibt es eine DMG und eine MSI. Alle Versionen stehen unte
 
 ## Bedienung
 
-Ein Klick auf die Anzeige öffnet das Menü. Ganz oben stehen dort die genauen Werte. Darunter lässt sich anhaken, welche Netzwerkadapter zählen. Neue Adapter zählen automatisch mit.
+Ein Klick auf die Anzeige öffnet das Menü. Ganz oben stehen dort die genauen Werte. Darunter lässt sich anhaken, welche Netzwerkadapter zählen, und unter „Festplatten“, welche Laufwerke. Neue Adapter und Laufwerke zählen automatisch mit.
 
 Unter „In der Menüleiste“ (Windows: „In der Taskleiste“) lässt sich jeder Wert einzeln ein- und ausschalten:
 
@@ -119,7 +119,7 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 
 **RAM:** Belegter Speicher wie in der Aktivitätsanzeige, also ohne Dateicache.
 
-**Festplatte:** Was alle Laufwerke zusammen gerade lesen und schreiben, auch externe. Die Einheit (kB/s, MB/s oder GB/s) richtet sich wie bei der Bandbreite nach dem höchsten Wert der letzten 10 Sekunden. Eingebundene Disk-Images zählen nicht doppelt.
+**Festplatte:** Was die angehakten Laufwerke zusammen gerade lesen und schreiben, auch externe. Im Menü steht jedes mit seinen Volumes, zum Beispiel „Samsung PSSD T7 (Backup)“. NetMet merkt sich die Auswahl anhand der Seriennummer. Meldet ein externes Laufwerk keine eigene, gilt sie nur für denselben Anschluss. Die Einheit (kB/s, MB/s oder GB/s) richtet sich wie bei der Bandbreite nach dem höchsten Wert der letzten 10 Sekunden. Eingebundene Disk-Images zählen nicht doppelt.
 
 **GPU:** Die Auslastung, die der Grafiktreiber meldet.
 
@@ -135,7 +135,7 @@ Unter Windows gilt abweichend:
 
 - **CPU:** Die Auslastung aller Kerne nach `GetSystemTimes`. Der Task-Manager kann andere Werte zeigen.
 - **RAM:** „In Verwendung“ wie im Task-Manager.
-- **Festplatte:** Alle eingebauten und angeschlossenen Laufwerke. Virtuelle und Speicherplätze zählen nicht extra, denn sie liegen auf anderen Laufwerken. Zählt Windows nicht mit, ist der Wert ausgeblendet.
+- **Festplatte:** Alle eingebauten und angeschlossenen Laufwerke, im Menü mit ihren Laufwerksbuchstaben. Ein Speicherplatz steht dort als ein Laufwerk. Eingebundene Images stehen dort nicht, denn sie liegen auf anderen Laufwerken. Die Auswahl gilt, solange Windows das Laufwerk als dasselbe Gerät erkennt; an einem anderen Anschluss kann es als neues zählen. Zählt Windows nicht mit, ist der Wert ausgeblendet.
 - **GPU:** Die Auslastung des am stärksten beschäftigten Teils der Grafikkarte.
 - **VRAM:** Der belegte Speicher der Grafikkarte. Hat sie weniger als 1 GB eigenen, wie bei Grafik im Prozessor, zählt der gemeinsam genutzte Speicher mit.
 - **GPU-Temperatur:** Kommt vom Grafiktreiber. Meldet er keine, ist der Wert ausgeblendet.
