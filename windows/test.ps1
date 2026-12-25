@@ -255,6 +255,23 @@ try {
     Assert ($changed -gt 100) "The display can be seen on the screen ($changed pixels changed)"
     Assert ((Get-Process NetMet).Id -eq $id) 'NetMet kept running'
 
+    Step 'Menu'
+    function MenuIsOpen { [Test.Native]::FindWindowW('#32768', [IntPtr]::Zero) -ne [IntPtr]::Zero }
+    function CloseMenu {
+        [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero), 0x1F, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CANCELMODE
+        WaitFor 'The menu closes' 10 { -not (MenuIsOpen) }
+    }
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($display.Left + 20, $display.Top + 10)
+    [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
+    WaitFor 'A click opens the menu' 10 { MenuIsOpen }
+    Start-Sleep 1
+    Screenshot menu
+    CloseMenu
+    Start-Process $exe
+    WaitFor 'Opening NetMet again opens the menu' 10 { MenuIsOpen }
+    CloseMenu
+    Assert (@(Get-Process NetMet).Count -eq 1 -and (Get-Process NetMet).Id -eq $id) 'The second NetMet has quit'
+
     Step 'Restart of the taskbar'
     $old = Taskbar
     Get-Process explorer | Stop-Process -Force
