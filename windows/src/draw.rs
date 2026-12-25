@@ -25,6 +25,8 @@ pub struct Readings {
 pub const HEIGHT: f32 = 36.0;
 /// The height texts may take while they are measured. More than any of them needs.
 const LAYOUT_HEIGHT: f32 = 100.0;
+/// Kept free above and below the text of a line, because Windows moves text to whole pixels.
+const INK_MARGIN: f32 = 0.5;
 const MARGIN: f32 = 8.0;
 const GRAPH_WIDTH: f32 = 48.0;
 const GAP: f32 = 8.0;
@@ -158,14 +160,15 @@ impl Artist {
     /// `scale` is the number of pixels per unit, `dark` the color of the taskbar.
     /// A `solid` background keeps the text readable in front of buttons.
     pub fn display(&self, readings: &Readings, look: &Look, formatter: &Formatter, scale: f32, dark: bool, solid: bool) -> Result<Image> {
-        let columns = columns(readings, look, formatter, dark);
+        let mut columns = columns(readings, look, formatter, dark);
         let small = look.size.units().0;
         let style = Style { font: look.font, weight: self.weight(look.font, look.weight), symbol: small };
         let line_height = (small + 4.0).min(HEIGHT / 2.0);
         let graph = look.graph != Graph::Off && look.shows(Section::Network);
         let mut x = MARGIN + if graph { GRAPH_WIDTH + GAP } else { 0.0 };
         let mut placed = Vec::new();
-        for column in &columns {
+        for column in &mut columns {
+            column.size = self.fitting_size(column, style)?;
             let width = self.column_width(column, style)?;
             placed.push((column, x, width));
             x += width + COLUMN_GAP;
@@ -285,11 +288,26 @@ impl Artist {
         }
     }
 
-    /// How far below its origin the visible part of a text starts and ends.
+    /// How far below its origin the visible part of a text starts and ends. The same for all values, so that they move alike.
     fn ink(&self, text: &str, style: Style, size: f32) -> Result<(f32, f32)> {
+        let tallest = if text.starts_with(['↑', '↓', '↕']) { text } else { "/,%" };
         // SAFETY: Plain call. The values say how far the ink reaches out of the layout's area.
-        let overhang = unsafe { self.text_layout(text, style, size)?.0.GetOverhangMetrics() }?;
+        let overhang = unsafe { self.text_layout(tallest, style, size)?.0.GetOverhangMetrics() }?;
         Ok((-overhang.top, LAYOUT_HEIGHT + overhang.bottom))
+    }
+
+    /// The size of a column. A few fonts are too tall for the largest one and get as large as fits.
+    fn fitting_size(&self, column: &Column, style: Style) -> Result<f32> {
+        let space = HEIGHT / column.lines.len() as f32 - 2.0 * INK_MARGIN;
+        let mut share = 1f32;
+        for line in &column.lines {
+            let label = if let Label::Text(label) = line.label { label } else { "" };
+            for text in [label, &line.text] {
+                let (top, bottom) = self.ink(text, style, column.size)?;
+                share = share.min(space / (bottom - top));
+            }
+        }
+        Ok(column.size * share)
     }
 
     fn column_width(&self, column: &Column, style: Style) -> Result<f32> {
@@ -315,8 +333,8 @@ impl Artist {
             let (layout, width, height) = self.text_layout(text, style, size)?;
             // Fonts differ in line height. Centering keeps all of them in place. At the largest size, slashes and
             // arrows can then reach out of the line, so the text moves until they fit. All values move alike.
-            let (top, bottom) = self.ink(if text.starts_with(['↑', '↓', '↕']) { text } else { "/,%" }, style, size)?;
-            let (highest, lowest) = (area.top + 0.25 - top, area.bottom - 0.25 - bottom);
+            let (top, bottom) = self.ink(text, style, size)?;
+            let (highest, lowest) = (area.top + INK_MARGIN - top, area.bottom - INK_MARGIN - bottom);
             let y = (middle - height / 2.0).min(lowest).max(highest);
             let origin = Vector2 { x: x(width), y };
             // SAFETY: Drawing call between BeginDraw and EndDraw.
@@ -547,7 +565,14 @@ mod tests {
                 let pixels = image.pixels();
                 assert!(pixels.iter().any(|pixel| pixel >> 24 == 255), "nothing drawn");
                 let mut edges = pixels[..w].iter().chain(&pixels[w * (h - 1)..]);
-                assert!(edges.all(|pixel| pixel >> 24 < 128), "cut off: {:?} {:?} {:?}", look.font, look.size, look.weight);
+                assert!(
+                    edges.all(|pixel| pixel >> 24 < 128),
+                    "cut off: {:?} {:?} {:?} {:?}",
+                    look.font,
+                    look.size,
+                    look.weight,
+                    look.layout
+                );
                 for y in 0..row {
                     for x in 0..width / 2 {
                         let top = (row - h) / 2;
