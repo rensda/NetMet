@@ -306,6 +306,8 @@ try {
     function ToggleSystemDisk($picture) {
         [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
         WaitFor 'A click opens the menu' 10 { MenuIsOpen }
+        # The items can only be read a moment after the menu appears.
+        WaitFor 'The menu offers a choice of disks' 10 { MenuItem 'Festplatten' }
         (MenuItem 'Festplatten').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
         WaitFor 'The menu lists the system disk' 10 { MenuItem '*(*C:*)' }
         Screenshot $picture

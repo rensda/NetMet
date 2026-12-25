@@ -11,10 +11,17 @@ enum IORegistry {
         property(key, of: entry) as? [String: Any]
     }
 
-    /// Looks for the property in everything that `entry` is connected through.
-    static func inheritedProperty(_ key: String, of entry: io_registry_entry_t) -> Any? {
+    /// The property of the closest device of this class that `entry` is connected through.
+    static func property(_ key: String, ofClosest className: String, above entry: io_registry_entry_t) -> Any? {
+        var iterator: io_iterator_t = 0
         let options = IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
-        return IORegistryEntrySearchCFProperty(entry, kIOServicePlane, key as CFString, kCFAllocatorDefault, options)
+        guard IORegistryEntryCreateIterator(entry, kIOServicePlane, options, &iterator) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(iterator) }
+        while case let ancestor = IOIteratorNext(iterator), ancestor != 0 {
+            defer { IOObjectRelease(ancestor) }
+            if IOObjectConformsTo(ancestor, className) != 0 { return property(key, of: ancestor) }
+        }
+        return nil
     }
 
     /// Calls `body` with everything that is connected through `entry`.

@@ -20,7 +20,9 @@ enum PhysicalDisks {
             let device = IORegistry.dictionary("Device Characteristics", of: parent) ?? [:]
             guard isPhysical(connection: connection, device: device),
                   let path = IORegistryEntryCopyPath(driver, kIOServicePlane)?.takeRetainedValue() as String? else { continue }
-            disks.append((text("Serial Number", in: device) ?? IORegistry.inheritedProperty("USB Serial Number", of: driver) as? String, path))
+            // Not from further up: a hub or dock can have a serial number as well.
+            let usbSerial = IORegistry.property("USB Serial Number", ofClosest: "IOUSBHostDevice", above: driver) as? String
+            disks.append((text("Serial Number", in: device) ?? usbSerial, path))
             values.append(read(driver, device))
         }
         let pairs = zip(keys(disks), values).compactMap { key, value in value.map { (key, $0) } }

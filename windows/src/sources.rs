@@ -8,8 +8,8 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 use windows::Win32::Foundation::{FILETIME, HANDLE, NTSTATUS, WIN32_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
 use windows::Win32::Storage::FileSystem::{
-    BusTypeFileBackedVirtual, BusTypeSpaces, BusTypeVirtual, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    GetDriveTypeW, GetLogicalDrives, OPEN_EXISTING,
+    BusTypeFileBackedVirtual, BusTypeVirtual, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW,
+    GetLogicalDrives, OPEN_EXISTING,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
@@ -109,8 +109,9 @@ fn disk(id: String) -> Option<Disk> {
     ask(*device, IOCTL_STORAGE_QUERY_PROPERTY, Some(&query), &mut answer)?;
     // SAFETY: The buffer is longer than the structure, which consists of plain numbers.
     let description: STORAGE_DEVICE_DESCRIPTOR = unsafe { answer.as_ptr().cast::<STORAGE_DEVICE_DESCRIPTOR>().read_unaligned() };
-    // A mounted image or a storage space lies on other disks, where the same bytes count already.
-    if [BusTypeVirtual, BusTypeFileBackedVirtual, BusTypeSpaces].contains(&description.BusType) {
+    // A mounted image lies on another disk, where the same bytes count already. A storage space does count, because
+    // Windows hides the disks below it.
+    if [BusTypeVirtual, BusTypeFileBackedVirtual].contains(&description.BusType) {
         return None;
     }
     let mut counters = DISK_PERFORMANCE::default();
@@ -260,6 +261,30 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), disks.len());
+    }
+
+    /// Needs a storage space on mounted images, so it only runs when NETMET_SPACE is its drive letter (as in CI).
+    #[test]
+    fn a_storage_space_counts_instead_of_the_disks_below() {
+        let Some(letter) = std::env::var("NETMET_SPACE").ok().and_then(|letter| letter.chars().next()) else { return };
+        let space = || {
+            let letters = drive_letters();
+            disks().into_iter().find(|disk| letters.contains(&(disk.number, letter))).unwrap()
+        };
+        let before = space().counters.sent;
+        let mut file = std::fs::File::create(format!(r"{letter}:\NetMetTest")).unwrap();
+        std::io::Write::write_all(&mut file, &vec![0xa5; 20_000_000]).unwrap();
+        file.sync_all().unwrap();
+        let after = space();
+        println!("wrote 20000000 bytes, counted {} on {:?}", after.counters.sent - before, after.name);
+        assert!(after.counters.sent - before >= 20_000_000);
+        for path in disk_paths() {
+            let mut description = STORAGE_DEVICE_DESCRIPTOR::default();
+            let query = STORAGE_PROPERTY_QUERY::default();
+            ask(*open(&path).unwrap(), IOCTL_STORAGE_QUERY_PROPERTY, Some(&query), &mut description).unwrap();
+            println!("{path}: {:?}", description.BusType);
+            assert_ne!(description.BusType, BusTypeFileBackedVirtual);
+        }
     }
 
     #[test]

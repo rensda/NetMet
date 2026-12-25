@@ -77,9 +77,23 @@ jobs:
           persist-credentials: false
         env:
           GIT_DEFAULT_HASH: sha256
-      - run: cargo test --locked
+      - name: Create a storage space on two mounted images
+        shell: pwsh
+        run: |
+          foreach ($i in 1, 2) {
+            "create vdisk file=$env:RUNNER_TEMP\space$i.vhdx maximum=8192 type=expandable", 'attach vdisk' | Set-Content "$env:RUNNER_TEMP\space.txt"
+            diskpart /s "$env:RUNNER_TEMP\space.txt"
+          }
+          $images = Get-PhysicalDisk -CanPool $true | Where-Object BusType -eq 'File Backed Virtual'
+          [void](New-StoragePool -FriendlyName NetMet -StorageSubSystemFriendlyName 'Windows Storage*' -PhysicalDisks $images)
+          New-VirtualDisk -StoragePoolFriendlyName NetMet -FriendlyName NetMet -ResiliencySettingName Mirror -Size 4GB |
+            Get-Disk | Initialize-Disk -PassThru | New-Partition -DriveLetter S -UseMaximumSize | Format-Volume
+          Get-PhysicalDisk | Format-Table
+          Get-Disk | Format-Table
+      - run: cargo test --locked -- --show-output
         working-directory: windows
         env:
+          NETMET_SPACE: S
           NETMET_LIVE_TEST: https://codeload.github.com/swiftlang/swift-syntax/tar.gz/refs/tags/600.0.0
           NETMET_LOOKS_FILE: ${{ github.workspace }}\looks.bmp
       - name: Show all designs
