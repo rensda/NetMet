@@ -1,13 +1,14 @@
 //! Finds free space in the taskbar. Windows 11 reserves none for other programs, so NetMet
 //! looks where the buttons are and keeps out of their way.
 
+use crate::taskbar::find_bar;
 use std::sync::Mutex;
 use std::time::Duration;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::UI::Accessibility::*;
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
-use windows::core::{Result, w};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::core::Result;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Button {
@@ -61,7 +62,7 @@ pub fn known_buttons() -> Vec<Button> {
 fn buttons(automation: &IUIAutomation) -> Result<Vec<Button>> {
     // SAFETY: Plain calls with valid arguments.
     unsafe {
-        let bar = automation.ElementFromHandle(FindWindowW(w!("Shell_TrayWnd"), None)?)?;
+        let bar = automation.ElementFromHandle(find_bar()?)?;
         let kind = |kind: UIA_CONTROLTYPE_ID| automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &kind.0.into());
         let condition = automation.CreateOrCondition(&kind(UIA_ButtonControlTypeId)?, &kind(UIA_EditControlTypeId)?)?;
         // Fetches all positions at once instead of asking the Explorer for each one.

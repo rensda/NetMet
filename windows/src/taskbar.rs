@@ -22,7 +22,7 @@ impl Taskbar {
     pub fn new() -> Result<Self> {
         // SAFETY: Plain calls with valid arguments. The class is registered at start.
         unsafe {
-            let bar = FindWindowW(w!("Shell_TrayWnd"), None)?;
+            let bar = find_bar()?;
             let window = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                 CLASS,
@@ -138,6 +138,26 @@ impl Drop for Taskbar {
     fn drop(&mut self) {
         // SAFETY: Fails harmlessly if the Explorer has already taken the window with it.
         let _ = unsafe { DestroyWindow(self.window) };
+    }
+}
+
+/// The window of the taskbar on the main screen.
+pub fn find_bar() -> Result<HWND> {
+    // SAFETY: Plain calls that accept windows that are gone.
+    unsafe {
+        FindWindowW(w!("Shell_TrayWnd"), None).or_else(|error| {
+            // While the start menu is open, FindWindow can miss the taskbar. Going from window to window does not.
+            let mut next = GetWindow(GetDesktopWindow(), GW_CHILD);
+            while let Ok(window) = next {
+                let mut name = [0; 32];
+                let length = GetClassNameW(window, &mut name) as usize;
+                if name[..length] == *w!("Shell_TrayWnd").as_wide() {
+                    return Ok(window);
+                }
+                next = GetWindow(window, GW_HWNDNEXT);
+            }
+            Err(error)
+        })
     }
 }
 

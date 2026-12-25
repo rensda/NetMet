@@ -22,6 +22,17 @@ Add-Type -Namespace Test -Name Native -MemberDefinition @'
 delegate bool Callback(IntPtr window, IntPtr l);
 [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr l);
 [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Callback callback, IntPtr l);
+[DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint relation);
+[DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
+/// FindWindow and EnumWindows can miss the taskbar, for example while the start menu is open. Going from window to window does not.
+public static IntPtr Taskbar() {
+    var name = new System.Text.StringBuilder(256);
+    for (var window = GetWindow(GetDesktopWindow(), 5); window != IntPtr.Zero; window = GetWindow(window, 2)) {
+        GetClassNameW(window, name, 256);
+        if (name.ToString() == "Shell_TrayWnd") return window;
+    }
+    return IntPtr.Zero;
+}
 public static string Describe(IntPtr window) {
     var name = new System.Text.StringBuilder(256);
     GetClassNameW(window, name, 256);
@@ -87,7 +98,7 @@ function Bounds($window) {
     [void][Test.Native]::GetWindowRect($window, [ref]$rect)
     [Drawing.Rectangle]::FromLTRB($rect.Left, $rect.Top, $rect.Right, $rect.Bottom)
 }
-function Taskbar { [Test.Native]::FindWindowW('Shell_TrayWnd', [IntPtr]::Zero) }
+function Taskbar { [Test.Native]::Taskbar() }
 function Display {
     $taskbar = Taskbar
     if ($taskbar -eq [IntPtr]::Zero) { return [IntPtr]::Zero } # Otherwise it would search all top-level windows.
@@ -220,6 +231,7 @@ try {
     $display = Bounds (Display)
     $bar = Bounds (Taskbar)
     $tray = Bounds ([Test.Native]::FindWindowExW((Taskbar), [IntPtr]::Zero, 'TrayNotifyWnd', [IntPtr]::Zero))
+    Write-Host "FindWindow finds the taskbar: $([Test.Native]::FindWindowW('Shell_TrayWnd', [IntPtr]::Zero) -ne [IntPtr]::Zero)"
     Write-Host "Display: $display, taskbar: $bar, notification area: $tray"
     $buttons = @(Buttons)
     $buttons | Format-Table | Out-String | Write-Host
@@ -295,6 +307,7 @@ try {
     Write-Host "Installed: $(InstalledVersion)"
     Get-Process NetMet, msiexec, explorer -ErrorAction Ignore | Format-Table Id, ProcessName, StartTime, MainWindowTitle | Out-String | Write-Host
     [Test.Native]::Windows() | Write-Host
+    Write-Host "Taskbar: $(Taskbar), with FindWindow: $([Test.Native]::FindWindowW('Shell_TrayWnd', [IntPtr]::Zero))"
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     Write-Host "At the place of the clock: $([Test.Native]::At($screen.Right - 100, $screen.Bottom - 20) -join ' in ')"
     $main = [Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero)
