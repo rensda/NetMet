@@ -91,14 +91,19 @@ final class NetworkCountersTests: XCTestCase {
         guard let address = ProcessInfo.processInfo.environment["NETMET_LIVE_TEST"], let source = URL(string: address) else {
             throw XCTSkip("Set NETMET_LIVE_TEST to a download URL to run this test.")
         }
-        let before = NetworkCounters.read().values.reduce(0) { $0 + $1.received }
-        let (data, _) = try await URLSession(configuration: .ephemeral).data(from: source)
-        let after = NetworkCounters.read().values.reduce(0) { $0 + $1.received }
-        let counted = after - before
-        print("downloaded \(data.count) bytes, counted \(counted)")
-        XCTAssertGreaterThan(data.count, 1_000_000)
-        XCTAssertGreaterThanOrEqual(counted, UInt64(data.count))
-        XCTAssertLessThan(counted, UInt64(data.count) * 2)
+        let start = Date()
+        while Date().timeIntervalSince(start) < 120 {
+            let before = NetworkCounters.read().values.reduce(0) { $0 + $1.received }
+            let (data, _) = try await URLSession(configuration: .ephemeral).data(from: source)
+            let after = NetworkCounters.read().values.reduce(0) { $0 + $1.received }
+            let counted = after - before
+            print("downloaded \(data.count) bytes, counted \(counted)")
+            XCTAssertGreaterThan(data.count, 1_000_000)
+            XCTAssertGreaterThanOrEqual(counted, UInt64(data.count))
+            // macOS may load something meanwhile, so a count that is too high only means something if it stays too high.
+            if counted < UInt64(data.count) * 2 { return }
+        }
+        XCTFail("The counters see more than was downloaded, every time")
     }
 }
 

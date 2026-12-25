@@ -252,7 +252,8 @@ try {
     # Other programs can still open windows at this point, which moves the buttons. NetMet looks where they are every two
     # seconds, so buttons and display only fit together once both have settled.
     WaitFor 'The display covers no buttons' 20 {
-        $script:buttons = @(Buttons)
+        # A button can disappear while it is being read.
+        try { $script:buttons = @(Buttons) } catch { Write-Host $_; return $false }
         $script:display = Bounds (Display)
         $script:covered = @($buttons | Where-Object { $_.Left -lt $display.Right -and $_.Right -gt $display.Left })
         if ($covered) { Write-Host "Covered at $(${display}): $($covered.Name -join ', ')" }
