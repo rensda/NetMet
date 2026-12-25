@@ -15,6 +15,20 @@ extension MenuChoice {
     }
 }
 
+enum Design: String, MenuChoice {
+    case tiles, text
+
+    static let defaultsKey = "design"
+    static let standard = tiles
+
+    var title: String {
+        switch self {
+        case .tiles: "Felder mit Verlauf"
+        case .text: "Nur Text"
+        }
+    }
+}
+
 enum Layout: String, MenuChoice {
     case separate, combined
 

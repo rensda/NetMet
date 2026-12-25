@@ -3,6 +3,7 @@
 
 mod draw;
 mod gpu;
+mod icons;
 mod look;
 mod measure;
 mod sensors;
@@ -10,11 +11,12 @@ mod sources;
 mod space;
 mod startup;
 mod taskbar;
+mod tiles;
 mod update;
 
-use draw::{Artist, Readings};
+use draw::{Artist, Loads, Readings};
 use gpu::{Gpu, GpuReader};
-use look::{Choice, Colors, Font, Graph, Layout, List, Look, Refresh, Section, Size, VideoMemoryUnit, Weight};
+use look::{Choice, Colors, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, VideoMemoryUnit, Weight};
 use measure::{CpuMeter, Formatter, Memory, Power, RateHistory, RateMeter, TemperatureUnit, percent};
 use sensors::Service;
 use std::cell::RefCell;
@@ -71,6 +73,7 @@ struct App {
 enum Action {
     Adapter(String),
     Section(Section),
+    Design(Design),
     Layout(Layout),
     Graph(Graph),
     Colors(Colors),
@@ -154,6 +157,7 @@ fn main() -> Result<()> {
                 has_gpu_temperature: false,
                 sensors: None,
                 power: None,
+                loads: Loads::default(),
             },
             menu_is_open: false,
         };
@@ -271,6 +275,7 @@ impl App {
     fn forget_rates(&mut self) {
         let empty = RateHistory::new(self.refresh.seconds());
         (self.readings.history, self.readings.disk) = (empty.clone(), empty);
+        self.readings.loads = Loads::default();
     }
 
     fn measure(&mut self) {
@@ -289,6 +294,7 @@ impl App {
         self.readings.cpu = sources::cpu_ticks().and_then(|ticks| self.cpu_meter.update(ticks));
         self.readings.memory = sources::memory();
         self.readings.gpus = self.gpu_reader.read(time);
+        self.readings.remember_loads();
         if self.look.shows(Section::GpuTemperature) {
             self.read_gpu_temperatures();
         }
@@ -409,8 +415,12 @@ impl App {
         for (section, _, title) in Section::ALL.iter().filter(|section| present.contains(&section.0)) {
             menu.item(sections, title, self.look.shows(*section), Action::Section(*section))?;
         }
+        menu.choices(root, "Design", self.look.design, Action::Design)?;
         menu.choices(root, "Upload und Download", self.look.layout, Action::Layout)?;
-        menu.choices(root, "Graph", self.look.graph, Action::Graph)?;
+        // The tiles have curves of their own.
+        if self.look.design == Design::Text {
+            menu.choices(root, "Graph", self.look.graph, Action::Graph)?;
+        }
         let colors = menu.choices(root, "Farbe", self.look.colors, Action::Colors)?;
         // SAFETY: Plain call with a valid window.
         let dot_size = unsafe { GetDpiForWindow(self.taskbar.as_ref().map_or(self.window, |taskbar| taskbar.bar)) }.max(96) as i32 / 6;
@@ -472,6 +482,7 @@ impl App {
                     self.read_gpu_temperatures();
                 }
             }
+            Action::Design(choice) => choose(&mut self.look.design, choice),
             Action::Layout(choice) => choose(&mut self.look.layout, choice),
             Action::Graph(choice) => choose(&mut self.look.graph, choice),
             Action::Colors(choice) => choose(&mut self.look.colors, choice),

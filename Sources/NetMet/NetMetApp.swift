@@ -84,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         let interval = RefreshRate.current.seconds
         readings.history = RateHistory(interval: interval)
         readings.diskHistory = RateHistory(interval: interval)
+        readings.loads = LoadHistories()
     }
 
     @objc private func refresh() {
@@ -102,13 +103,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         readings.gpu = gpuReader.read()
         readings.temperatures = temperatureReader.read()
         readings.power = powerReader.read()
+        readings.recordLoads()
         updateImage()
     }
 
     private func updateImage() {
         let image = StatusImage(
             readings: readings, sections: Section.visible(), badge: pendingUpdate != nil,
-            layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current, temperatureUnit: .current,
+            design: .current, layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current, temperatureUnit: .current,
             videoMemoryUnit: .current
         )
         statusItem.button?.image = image.make()
@@ -135,8 +137,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         menu.addItem(.separator())
 
         menu.addItem(sectionsItem())
+        menu.addItem(submenu("Design", action: #selector(chooseDesign)) { (_: Design, _) in })
         menu.addItem(submenu("Upload und Download", action: #selector(chooseLayout)) { (_: Layout, _) in })
-        menu.addItem(submenu("Graph", action: #selector(chooseGraph)) { (_: GraphStyle, _) in })
+        // The tiles have their own curves.
+        if Design.current == .text {
+            menu.addItem(submenu("Graph", action: #selector(chooseGraph)) { (_: GraphStyle, _) in })
+        }
         menu.addItem(submenu("Farbe", action: #selector(chooseColors)) { (choice: ColorScheme, item) in
             guard choice != .automatic else { return }
             item.image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
@@ -253,6 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         return parent
     }
 
+    @objc private func chooseDesign(_ sender: NSMenuItem) { choose(Design.self, from: sender) }
     @objc private func chooseLayout(_ sender: NSMenuItem) { choose(Layout.self, from: sender) }
     @objc private func chooseGraph(_ sender: NSMenuItem) { choose(GraphStyle.self, from: sender) }
     @objc private func chooseColors(_ sender: NSMenuItem) { choose(ColorScheme.self, from: sender) }

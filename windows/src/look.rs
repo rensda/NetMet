@@ -27,6 +27,20 @@ pub trait Choice: Copy + PartialEq + 'static {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Design {
+    /// One tile per device with an icon and a curve behind the numbers.
+    Tiles,
+    /// Columns of text, with an optional graph.
+    Text,
+}
+
+impl Choice for Design {
+    const KEY: &'static str = "design";
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Tiles, "tiles", "Felder mit Verlauf"), (Self::Text, "text", "Nur Text")];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Layout {
     Separate,
     Combined,
@@ -310,6 +324,7 @@ impl Section {
 
 #[derive(Clone)]
 pub struct Look {
+    pub design: Design,
     pub layout: Layout,
     pub graph: Graph,
     pub colors: Colors,
@@ -332,6 +347,7 @@ impl Look {
             sections.push(Section::Network);
         }
         Self {
+            design: Design::load(),
             layout: Layout::load(),
             graph: Graph::load(),
             colors: Colors::load(),
@@ -406,6 +422,7 @@ mod tests {
     #[test]
     fn the_last_visible_section_stays_on() {
         let mut look = Look {
+            design: Design::Tiles,
             layout: Layout::Separate,
             graph: Graph::Off,
             colors: Colors::Automatic,

@@ -2,6 +2,8 @@
 
 Zeigt Netzwerkbandbreite, Festplatte, CPU, RAM, GPU, Temperaturen und Stromverbrauch live in der macOS-Menüleiste und in der Taskleiste von Windows 11.
 
+![Die Anzeige von NetMet: farbige Felder mit Icons, Werten und Verlaufskurven für Netzwerk, Festplatte, CPU, GPU, RAM und Mainboard](docs/display.png)
+
 Auf dem Mac nur für Apple Silicon, ab macOS 13.
 
 ## Installieren
@@ -35,13 +37,17 @@ Unter „In der Menüleiste“ (Windows: „In der Taskleiste“) lässt sich je
 
 | Wert | In der Anzeige | Anfangs |
 | --- | --- | --- |
-| Bandbreite | ↑ und ↓ | an |
-| Festplatte | „L“ für Lesen, „S“ für Schreiben | aus |
-| CPU und RAM | Prozent | an |
-| GPU | Prozent | aus |
-| VRAM | GB oder Prozent | aus |
-| Temperatur von CPU und GPU, unter Windows auch Mainboard | °C oder °F | aus |
-| Strom | Watt | an |
+| Bandbreite | ↑ Upload, ↓ Download, ohne Icon | an |
+| Festplatte | Laufwerk-Icon, ↑ Lesen, ↓ Schreiben | aus |
+| CPU | Prozessor-Icon, Prozent | an |
+| RAM | Speicher-Icon, Prozent | an |
+| GPU | Grafikkarten-Icon, Prozent | aus |
+| VRAM | beim Grafikkarten-Icon, GB oder Prozent | aus |
+| Temperatur von CPU und GPU | beim Icon des Geräts, Grad | aus |
+| Temperatur des Mainboards (nur Windows) | Platinen-Icon, Grad | aus |
+| Strom | Blitz oder Stecker, Watt | an |
+
+Jedes Gerät hat ein eigenes Feld mit seinen Werten. Die Kurve dahinter zeigt den Verlauf der letzten 60 Messungen: bei Bandbreite und Festplatte beide Richtungen zusammen, bei CPU, GPU und RAM die Auslastung. Mainboard und Strom haben keine Kurve. Temperaturen werden ab 80 °C orange und ab 90 °C rot.
 
 Neuere Werte sind anfangs aus, damit die Anzeige nach einem Update nicht plötzlich breiter wird. Ganz oben im Menü stehen außer der Bandbreite trotzdem immer alle Werte, die NetMet auf dem Gerät messen kann.
 
@@ -49,7 +55,9 @@ Unter „Temperatur“ lassen sich alle Temperaturen zwischen Celsius und Fahren
 
 Reicht auf dem Mac der Platz in der Menüleiste nicht, blendet macOS die Anzeige aus. Dann NetMet im Programme-Ordner noch einmal öffnen: Das Menü erscheint an der Maus, und einzelne Werte lassen sich ausschalten.
 
-Unter „Upload und Download“ lassen sich Upload und Download getrennt oder zusammen als Summe anzeigen. Unter „Graph“ gibt es vier Designs für den Verlauf der letzten 60 Messungen (bei Balken der letzten 17), oder nur die Zahlen. „Farbe“, „Schrift“, „Schriftgröße“ und „Schriftdicke“ ändern das Aussehen der Zahlen, die Farbe gilt auch für den Graphen. Es gibt vier Größen; größere Schrift macht die Anzeige breiter. Dicken, die eine Schrift nicht hat, sind im Menü ausgegraut.
+Unter „Design“ lässt sich statt „Felder mit Verlauf“ auch „Nur Text“ wählen, die Anzeige mit Beschriftungen wie „CPU“ und „RAM“ statt der Felder und Icons. Bei der Festplatte steht dort „L“ für Lesen und „S“ für Schreiben.
+
+Unter „Upload und Download“ lassen sich Upload und Download getrennt oder zusammen als Summe anzeigen. „Graph“ gibt es nur beim Design „Nur Text“: vier Arten für den Verlauf der letzten 60 Messungen (bei Balken der letzten 17), oder nur die Zahlen. „Schrift“, „Schriftgröße“ und „Schriftdicke“ ändern das Aussehen der Zahlen. „Farbe“ färbt die Felder, bei „Automatisch“ hat jedes Gerät seine eigene Farbe. Beim Design „Nur Text“ färbt sie Zahlen und Graph. Es gibt vier Größen; größere Schrift macht die Anzeige breiter. Dicken, die eine Schrift nicht hat, sind im Menü ausgegraut.
 
 Auf dem Mac startet NetMet künftig bei der Anmeldung automatisch mit, sobald es aus dem Programme-Ordner geöffnet wurde, unter Windows nach der Installation mit der MSI. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
 
@@ -175,5 +183,7 @@ Copyright © 2026 Rene Leitner. NetMet ist Open Source unter der [GNU General Pu
 Für Updates nutzt NetMet [Sparkle](https://github.com/sparkle-project/Sparkle), ebenfalls Open Source ([Lizenz](https://github.com/sparkle-project/Sparkle/blob/2.x/LICENSE)). Beide Lizenztexte liegen der App bei.
 
 Die Windows-Version nutzt [WinSparkle](https://github.com/vslavik/winsparkle) (MIT) und [windows-rs](https://github.com/microsoft/windows-rs) (MIT oder Apache 2.0). Der Dienst für CPU- und Mainboard-Temperatur nutzt [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL 2.0) und den Treiber [PawnIO](https://github.com/namazso/PawnIO) (GPL 2 oder neuer), dessen Installationsprogramm NetMet als eigene Datei unverändert mitliefert. Der Treiber ist Open Source. Zum Installationsprogramm liegt in [seinem Repository](https://github.com/namazso/PawnIO.Setup) kein Quellcode, weitergeben darf man es unverändert. Die Lizenzhinweise liegen der MSI bei.
+
+Die Icons für CPU und GPU stammen von [Tabler Icons](https://github.com/tabler/tabler-icons) (MIT), die für RAM, Mainboard und Strom von [Lucide](https://github.com/lucide-icons/lucide) (ISC). Festplatte und Pfeile sind selbst gezeichnet. Die Lizenztexte liegen beiden Apps bei.
 
 Die MSI entsteht mit [msitools](https://gitlab.gnome.org/GNOME/msitools) (LGPL 2.1 oder neuer).

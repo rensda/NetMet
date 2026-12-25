@@ -1,12 +1,13 @@
 import AppKit
 import NetMetCore
 
-/// The menu bar image: an optional graph, then up to six columns of one or two lines.
+/// The menu bar image. In the text design: an optional graph, then up to six columns of one or two lines.
 struct StatusImage {
     var readings: Readings
     var sections = Set(Section.allCases)
     /// Shows a dot at the right edge.
     var badge = false
+    var design = Design.standard
     var layout = Layout.standard
     var graph = GraphStyle.standard
     var colors = ColorScheme.standard
@@ -16,7 +17,7 @@ struct StatusImage {
     var temperatureUnit = TemperatureUnit.standard
     var videoMemoryUnit = VideoMemoryUnit.standard
 
-    private static let height: CGFloat = 22
+    static let height: CGFloat = 22
     private static let graphWidth: CGFloat = 36
     private static let gap: CGFloat = 5
     private static let columnGap: CGFloat = 9
@@ -26,18 +27,26 @@ struct StatusImage {
 
     private var showsGraph: Bool { graph != .off && sections.contains(.network) }
 
-    private func nsFont(_ column: Column) -> NSFont {
-        let wanted = font.font(size: column.isLarge ? size.oneLine : size.twoLines, weight: weight)
+    /// The font for text that uses the height of one line or, if it `isLarge`, of both.
+    func fittingFont(isLarge: Bool) -> NSFont {
+        let wanted = font.font(size: isLarge ? size.oneLine : size.twoLines, weight: weight)
         // At the largest size, a few fonts are too tall for two lines. They get as large as fits.
-        let share = (Self.height / (column.isLarge ? 1 : 2) - 2 * StatusImage.Line.margin) / wanted.ink.height
+        let share = (Self.height / (isLarge ? 1 : 2) - 2 * StatusImage.Line.margin) / wanted.ink.height
         return share < 1 ? font.font(size: wanted.pointSize * share, weight: weight) : wanted
     }
 
     func make() -> NSImage {
+        switch design {
+        case .tiles: TileImage(look: self).make()
+        case .text: makeText()
+        }
+    }
+
+    private func makeText() -> NSImage {
         var x = showsGraph ? Self.graphWidth + Self.gap : 0
         var placed: [(column: Column, x: CGFloat, width: CGFloat)] = []
         for column in columns {
-            let width = column.width(font: nsFont(column))
+            let width = column.width(font: fittingFont(isLarge: column.isLarge))
             placed.append((column, x, width))
             x += width + Self.columnGap
         }
@@ -50,7 +59,7 @@ struct StatusImage {
                 let lineHeight = Self.height / CGFloat(column.lines.count)
                 for (index, line) in column.lines.enumerated() {
                     let y = Self.height - CGFloat(index + 1) * lineHeight
-                    line.draw(font: nsFont(column), in: NSRect(x: x, y: y, width: width, height: lineHeight))
+                    line.draw(font: fittingFont(isLarge: column.isLarge), in: NSRect(x: x, y: y, width: width, height: lineHeight))
                 }
             }
             if badge {
@@ -90,6 +99,7 @@ struct StatusImage {
         var isLarge = false
     }
 
+    /// Also what VoiceOver reads in every design.
     var columns: [Column] {
         var columns: [Column] = []
         if sections.contains(.network) {
@@ -158,11 +168,11 @@ struct StatusImage {
         ]
     }
 
-    private func percent(_ share: Double?) -> String {
+    func percent(_ share: Double?) -> String {
         share.map { PercentFormatter.string($0) } ?? "– %"
     }
 
-    private var videoMemory: String {
+    var videoMemory: String {
         let memory = readings.gpu?.memory
         switch videoMemoryUnit {
         case .gigabytes: return memory.map { GigabyteFormatter.string($0.used) } ?? "– GB"
@@ -170,11 +180,11 @@ struct StatusImage {
         }
     }
 
-    private func degrees(_ celsius: Double?) -> String {
+    func degrees(_ celsius: Double?) -> String {
         celsius.map { TemperatureFormatter.string($0, unit: temperatureUnit) } ?? "– \(temperatureUnit.symbol)"
     }
 
-    private func watts(_ value: Double?) -> String {
+    func watts(_ value: Double?) -> String {
         value.map { WattFormatter.string($0) } ?? "– W"
     }
 
@@ -275,7 +285,7 @@ struct StatusImage {
 extension StatusImage.Column {
     func width(font: NSFont) -> CGFloat {
         let label = (labelSamples + lines.map(\.label)).map { $0.width(font: font) }.max() ?? 0
-        let text = (samples + lines.map(\.text)).map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        let text = (samples + lines.map(\.text)).map { font.width(of: $0) }.max() ?? 0
         return ceil(label + font.pointSize / 2 + text)
     }
 }
@@ -285,17 +295,11 @@ extension StatusImage.Line {
     static let margin: CGFloat = 0.35
 
     func draw(font: NSFont, in rect: NSRect) {
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-        let size = (text as NSString).size(withAttributes: attributes)
-        let baseline = self.baseline(font: font, height: size.height, in: rect)
-        // Without options, the origin is the start of the baseline.
-        func draw(_ text: String, x: CGFloat) {
-            (text as NSString).draw(with: NSRect(x: x, y: baseline, width: 0, height: 0), options: [], attributes: attributes)
-        }
-        draw(text, x: rect.maxX - size.width)
+        let baseline = font.baseline(in: rect)
+        font.draw(text, at: NSPoint(x: rect.maxX - font.width(of: text), y: baseline), color: color)
         switch label {
         case .text(let label):
-            draw(label, x: rect.minX)
+            font.draw(label, at: NSPoint(x: rect.minX, y: baseline), color: color)
         case .symbol(let name):
             guard let image = StatusImage.Label.image(name, font: font, color: color) else { return }
             // At the largest size, symbols are higher than a line.
@@ -304,19 +308,29 @@ extension StatusImage.Line {
             image.draw(in: NSRect(x: rect.minX, y: rect.midY - size.height / 2, width: size.width, height: size.height))
         }
     }
+}
+
+extension NSFont {
+    func width(of text: String) -> CGFloat {
+        (text as NSString).size(withAttributes: [.font: self]).width
+    }
+
+    /// `origin` is the start of the baseline.
+    func draw(_ text: String, at origin: NSPoint, color: NSColor) {
+        // Without options, the rectangle starts at the baseline.
+        (text as NSString).draw(with: NSRect(origin: origin, size: .zero), options: [], attributes: [.font: self, .foregroundColor: color])
+    }
 
     /// Fonts differ in line height. Centering keeps all of them in place. At the largest size,
     /// slashes and arrows can then reach out of the line, so the baseline moves until they fit.
-    private func baseline(font: NSFont, height: CGFloat, in rect: NSRect) -> CGFloat {
-        let centered = rect.midY + height / 2 - NSLayoutManager().defaultBaselineOffset(for: font)
-        let ink = font.ink
-        let lowest = rect.minY + Self.margin - ink.minY
-        let highest = rect.maxY - Self.margin - ink.maxY
-        return max(min(centered, highest), lowest)
+    func baseline(in line: NSRect) -> CGFloat {
+        let height = ("0" as NSString).size(withAttributes: [.font: self]).height
+        let centered = line.midY + height / 2 - NSLayoutManager().defaultBaselineOffset(for: self)
+        let ink = self.ink
+        let margin = StatusImage.Line.margin
+        return max(min(centered, line.maxY - margin - ink.maxY), line.minY + margin - ink.minY)
     }
-}
 
-private extension NSFont {
     /// The area that the tallest characters of the display cover, relative to the baseline.
     /// The slash stands between letters, because the system font draws it differently there.
     var ink: CGRect {
@@ -334,7 +348,7 @@ extension StatusImage.Label {
 
     func width(font: NSFont) -> CGFloat {
         switch self {
-        case .text(let text): (text as NSString).size(withAttributes: [.font: font]).width
+        case .text(let text): font.width(of: text)
         case .symbol(let name): Self.image(name, font: font, color: .black)?.size.width ?? 0
         }
     }

@@ -75,6 +75,14 @@ final class RateFormatterTests: XCTestCase {
         XCTAssertEqual(history.rates.count, RateHistory.capacity)
         XCTAssertEqual(history.rates.first?.download, 1)
     }
+
+    func testLoadHistorySkipsMissingValuesAndKeepsTheNewest() {
+        var history = LoadHistory()
+        for value in [nil, 0.25, nil, 1.5] as [Double?] { history.append(value) }
+        XCTAssertEqual(history.values, [0.25, 1])
+        for _ in 0..<RateHistory.capacity { history.append(0.5) }
+        XCTAssertEqual(history.values, Array(repeating: 0.5, count: RateHistory.capacity))
+    }
 }
 
 final class NetworkCountersTests: XCTestCase {

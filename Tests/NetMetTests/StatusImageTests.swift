@@ -12,16 +12,23 @@ final class StatusImageTests: XCTestCase {
         }
         var diskHistory = RateHistory()
         diskHistory.append(Rate(download: 12_300_000, upload: 450_000))
-        return Readings(history: history, diskHistory: diskHistory, cpu: 0.12, memory: MemoryUsage(used: 63, total: 100),
+        var readings = Readings(history: history, diskHistory: diskHistory, cpu: 0.12, memory: MemoryUsage(used: 63, total: 100),
                         gpu: GPUReading(load: 0.34, memory: MemoryUsage(used: 3 << 30, total: 36 << 30)), temperatures: Temperatures(cpu: 52.2, gpu: 48),
                         power: PowerReading(system: 8.4, input: connected ? 45.2 : 0, isConnected: connected))
+        for second in 0..<40 {
+            readings.loads.cpu.append(0.3 + 0.25 * sin(Double(second) / 3))
+            readings.loads.gpu.append(second < 20 ? 0.05 : 0.95)
+            readings.loads.memory.append(0.63)
+            readings.loads.videoMemory.append(0.08)
+        }
+        return readings
     }
 
-    private func image(_ sections: Set<Section> = [.network], connected: Bool = true, layout: Layout = .separate, graph: GraphStyle = .area,
+    private func image(_ sections: Set<Section> = [.network], design: Design = .text, connected: Bool = true, layout: Layout = .separate, graph: GraphStyle = .area,
                        colors: ColorScheme = .automatic, font: FontStyle = .system,
                        size: FontSize = .standard, weight: FontWeight = .standard, unit: TemperatureUnit = .celsius,
                        videoMemoryUnit: VideoMemoryUnit = .gigabytes) -> NSImage {
-        StatusImage(readings: readings(connected: connected), sections: sections, layout: layout, graph: graph, colors: colors, font: font,
+        StatusImage(readings: readings(connected: connected), sections: sections, design: design, layout: layout, graph: graph, colors: colors, font: font,
                     size: size, weight: weight, temperatureUnit: unit, videoMemoryUnit: videoMemoryUnit).make()
     }
 
@@ -39,7 +46,7 @@ final class StatusImageTests: XCTestCase {
         for font in FontStyle.allCases {
             for layout in Layout.allCases {
                 for sections: Set<Section> in [[.network], [.cpu, .memory], [.cpu], [.power]] {
-                    XCTAssertEqual(StatusImage(readings: Readings(), sections: sections, layout: layout, font: font).make().size,
+                    XCTAssertEqual(StatusImage(readings: Readings(), sections: sections, design: .text, layout: layout, font: font).make().size,
                                    image(sections, layout: layout, graph: .off, font: font).size)
                 }
             }
@@ -50,7 +57,7 @@ final class StatusImageTests: XCTestCase {
         for font in FontStyle.allCases {
             for unit in TemperatureUnit.allCases {
                 for sections: Set<Section> in [[.disk], [.gpu], [.videoMemory], [.gpu, .videoMemory], [.cpuTemperature], [.cpuTemperature, .gpuTemperature]] {
-                    XCTAssertEqual(StatusImage(readings: Readings(), sections: sections, font: font, temperatureUnit: unit).make().size,
+                    XCTAssertEqual(StatusImage(readings: Readings(), sections: sections, design: .text, font: font, temperatureUnit: unit).make().size,
                                    image(sections, graph: .off, font: font, unit: unit).size)
                 }
             }
@@ -61,7 +68,7 @@ final class StatusImageTests: XCTestCase {
         let everything = Set(Section.allCases)
         for size in FontSize.allCases {
             for weight in FontWeight.allCases {
-                XCTAssertEqual(StatusImage(readings: Readings(), sections: everything, size: size, weight: weight).make().size,
+                XCTAssertEqual(StatusImage(readings: Readings(), sections: everything, design: .text, size: size, weight: weight).make().size,
                                image(everything, graph: .off, size: size, weight: weight).size)
             }
         }
@@ -75,23 +82,31 @@ final class StatusImageTests: XCTestCase {
 
     /// Two lines have 11 points each. Solid ink in the outermost rows would mean that text is cut off.
     func testTheLargestTextIsNotCutOff() throws {
-        for font in FontStyle.allCases {
-            for layout in Layout.allCases {
-                let image = image(Set(Section.allCases), layout: layout, graph: .off, font: font, size: .largest, weight: .bold)
-                let scale = 4
-                let bitmap = try XCTUnwrap(NSBitmapImageRep(
-                    bitmapDataPlanes: nil, pixelsWide: Int(image.size.width) * scale, pixelsHigh: Int(image.size.height) * scale, bitsPerSample: 8,
-                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-                bitmap.size = image.size
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-                image.draw(in: NSRect(origin: .zero, size: image.size))
-                NSGraphicsContext.restoreGraphicsState()
-                for y in [0, bitmap.pixelsHigh - 1] {
-                    let ink = (0..<bitmap.pixelsWide).filter { (bitmap.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.75 }
-                    XCTAssertTrue(ink.isEmpty, "\(font) \(layout): ink in row \(y) at \(ink.map { $0 / scale })")
+        for design in Design.allCases {
+            for font in FontStyle.allCases {
+                for layout in Layout.allCases {
+                    for sections: Set<Section> in [Set(Section.allCases), [.cpu, .network]] {
+                        let image = image(sections, design: design, layout: layout, graph: .off, font: font, size: .largest, weight: .bold)
+                        try checkEdges(image, "\(design) \(font) \(layout)")
+                    }
                 }
             }
+        }
+    }
+
+    private func checkEdges(_ image: NSImage, _ name: String) throws {
+        let scale = 4
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(image.size.width) * scale, pixelsHigh: Int(image.size.height) * scale, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = image.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        image.draw(in: NSRect(origin: .zero, size: image.size))
+        NSGraphicsContext.restoreGraphicsState()
+        for y in [0, bitmap.pixelsHigh - 1] {
+            let ink = (0..<bitmap.pixelsWide).filter { (bitmap.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.75 }
+            XCTAssertTrue(ink.isEmpty, "\(name): ink in row \(y) at \(ink.map { $0 / scale })")
         }
     }
 
@@ -135,7 +150,7 @@ final class StatusImageTests: XCTestCase {
         XCTAssertEqual(texts(StatusImage(readings: Readings(), sections: sections, videoMemoryUnit: .percent)), [["– %", "– %"]])
         for font in FontStyle.allCases {
             for unit in VideoMemoryUnit.allCases {
-                XCTAssertEqual(StatusImage(readings: Readings(), sections: sections, font: font, videoMemoryUnit: unit).make().size,
+                XCTAssertEqual(StatusImage(readings: Readings(), sections: sections, design: .text, font: font, videoMemoryUnit: unit).make().size,
                                image(sections, graph: .off, font: font, videoMemoryUnit: unit).size)
             }
         }
@@ -151,6 +166,98 @@ final class StatusImageTests: XCTestCase {
         let single = StatusImage(readings: readings(), sections: [.memory, .videoMemory, .cpuTemperature]).columns
         XCTAssertEqual(single.map { $0.lines.map(\.text) }, [["63 %"], [GigabyteFormatter.string(3 << 30)], ["52 °C"]])
         XCTAssertTrue(single.allSatisfy(\.isLarge))
+    }
+
+    // MARK: Tiles
+
+    private func tiles(_ readings: Readings, _ sections: Set<Section>, layout: Layout = .separate, unit: TemperatureUnit = .celsius) -> [TileImage.Tile] {
+        TileImage(look: StatusImage(readings: readings, sections: sections, layout: layout, temperatureUnit: unit)).tiles
+    }
+
+    private func texts(_ tiles: [TileImage.Tile]) -> [[[String]]] {
+        tiles.map { $0.rows.map { $0.map { "\($0.number) \($0.unit)" } } }
+    }
+
+    func testTheWidthOfTilesDoesNotDependOnTheNumbers() {
+        let everything = Set(Section.allCases)
+        let choices: [Set<Section>] = Section.allCases.map { [$0] } + [everything, [.gpu, .videoMemory], [.cpu, .cpuTemperature]]
+        func check(_ look: StatusImage) {
+            var idle = look
+            idle.readings = Readings()
+            XCTAssertEqual(idle.make().size, look.make().size, "\(look.sections) \(look.font) \(look.size) \(look.weight)")
+        }
+        for font in FontStyle.allCases {
+            for sections in choices {
+                for unit in TemperatureUnit.allCases {
+                    check(StatusImage(readings: readings(), sections: sections, design: .tiles, font: font, temperatureUnit: unit,
+                                      videoMemoryUnit: unit == .celsius ? .gigabytes : .percent))
+                }
+            }
+            for size in FontSize.allCases {
+                for weight in FontWeight.allCases {
+                    check(StatusImage(readings: readings(), sections: everything, design: .tiles, layout: .combined, font: font, size: size, weight: weight))
+                }
+            }
+        }
+    }
+
+    func testTilesGroupTheValuesByDevice() {
+        let readings = readings(), gigabytes = GigabyteFormatter.string(3 << 30)
+        let all = tiles(readings, Set(Section.allCases))
+        XCTAssertEqual(all.map(\.icon), [nil, .disk, .cpu, .gpu, .memory, nil])
+        XCTAssertEqual(Array(texts(all)[2...4]), [[["12 %"], ["52 °"]], [["34 %", "48 °"], [gigabytes]], [["63 %"]]])
+        XCTAssertFalse(all.contains(where: \.isLarge))
+        XCTAssertEqual(texts(tiles(readings, [.gpu, .gpuTemperature])), [[["34 %"], ["48 °"]]])
+        XCTAssertEqual(texts(tiles(readings, [.gpuTemperature, .videoMemory])), [[["48 °"], [gigabytes]]])
+        XCTAssertEqual(texts(tiles(readings, [.videoMemory])), [[[gigabytes]]])
+        XCTAssertEqual(texts(tiles(readings, [.cpuTemperature], unit: .fahrenheit)), [[["126 °"]]])
+        XCTAssertTrue(tiles(readings, [.cpu]).allSatisfy(\.isLarge))
+        XCTAssertEqual(texts(tiles(Readings(), [.cpu, .cpuTemperature, .gpu, .videoMemory, .memory, .power])),
+                       [[["– %"], ["– °"]], [["– %"], ["– GB"]], [["– %"]], [["– W"]]])
+    }
+
+    func testTileArrowsAndCurves() {
+        var readings = Readings()
+        readings.history.append(Rate(download: 25_000, upload: 12_500))
+        readings.history.append(Rate(download: 75_000, upload: 0))
+        readings.diskHistory.append(Rate(download: 250_000, upload: 250_000))
+        let separate = tiles(readings, [.network, .disk])
+        XCTAssertEqual(separate.map { $0.rows.map { $0.map(\.icon) } }, [[[.up], [.down]], [[.up], [.down]]])
+        XCTAssertEqual(separate.map(\.curve), [[0.5, 1], [0.5]])
+        XCTAssertEqual(separate.last?.rows.first?.first?.number, "250")
+        let combined = tiles(readings, [.network], layout: .combined)
+        XCTAssertEqual(combined.map { $0.rows.map { $0.map(\.icon) } }, [[[.both]]])
+        XCTAssertEqual(texts(combined), [[["600 kbit/s"]]])
+
+        let loads = self.readings().loads
+        XCTAssertEqual(tiles(self.readings(), [.gpu, .videoMemory]).map(\.curve), [loads.gpu.values])
+        XCTAssertEqual(tiles(self.readings(), [.videoMemory]).map(\.curve), [loads.videoMemory.values])
+        XCTAssertEqual(tiles(self.readings(), [.cpuTemperature]).map(\.curve), [[]])
+    }
+
+    func testHotTemperaturesAreColoredInBothUnits() {
+        for unit in TemperatureUnit.allCases {
+            for (celsius, color) in [(79.9, TileImage.textColor), (80, TileImage.warmColor), (90, TileImage.hotColor)] {
+                let readings = Readings(temperatures: Temperatures(cpu: celsius, gpu: 20))
+                let cells = tiles(readings, [.cpuTemperature, .gpuTemperature], unit: unit).flatMap(\.rows).flatMap { $0 }
+                XCTAssertEqual(cells.map(\.color), [color, TileImage.textColor])
+            }
+        }
+    }
+
+    func testTilesAreNeverATemplate() {
+        for colors in ColorScheme.allCases {
+            XCTAssertFalse(image(design: .tiles, colors: colors).isTemplate)
+        }
+    }
+
+    func testIconsStayInsideTheirSquare() {
+        let square = NSRect(x: 0, y: 0, width: 24, height: 24)
+        for icon in Icon.allCases {
+            let path = icon.path(in: square)
+            XCTAssertGreaterThan(path.elementCount, 3)
+            XCTAssertTrue(square.contains(path.bounds.insetBy(dx: -path.lineWidth / 2, dy: -path.lineWidth / 2)), "\(icon) \(path.bounds)")
+        }
     }
 
     func testEveryNamedFontComesWithMacOS() {
@@ -198,6 +305,17 @@ final class StatusImageTests: XCTestCase {
             images.append(image(added, graph: .off, unit: unit, videoMemoryUnit: unit == .celsius ? .gigabytes : .percent))
             images.append(image([.disk, .gpu, .cpuTemperature], graph: .off, colors: .greenPurple, unit: unit))
         }
+        let everything = Set(Section.allCases)
+        images += [image(everything, design: .tiles), image(everything, design: .tiles, connected: false, layout: .combined, unit: .fahrenheit, videoMemoryUnit: .percent)]
+        images += [ColorScheme.blue, .blueOrange, .tealPink].map { image(everything, design: .tiles, colors: $0) }
+        images += FontSize.allCases.map { image(everything, design: .tiles, size: $0) }
+        images += FontWeight.allCases.map { image(everything, design: .tiles, weight: $0) }
+        images += FontStyle.allCases.map { image(everything, design: .tiles, font: $0, size: .large) }
+        images += Section.allCases.map { image([$0], design: .tiles) }
+        images.append(image([.network, .cpu, .memory, .power], design: .tiles))
+        var hot = readings()
+        hot.temperatures = Temperatures(cpu: 93, gpu: 84)
+        images.append(StatusImage(readings: hot, sections: everything, badge: true, design: .tiles).make())
         let row: CGFloat = 26
         let barWidth: CGFloat = 640
         let size = NSSize(width: 2 * barWidth, height: row * CGFloat(images.count))
