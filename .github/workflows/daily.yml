@@ -3,8 +3,6 @@ on:
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-2cfxxo] # TEMPORARY: try the workflow before the merge.
 permissions:
   contents: read
 concurrency:
