@@ -18,9 +18,10 @@ final class StatusImageTests: XCTestCase {
     }
 
     private func image(_ sections: Set<Section> = [.network], connected: Bool = true, layout: Layout = .separate, graph: GraphStyle = .area,
-                       colors: ColorScheme = .automatic, font: FontStyle = .system, unit: TemperatureUnit = .celsius) -> NSImage {
+                       colors: ColorScheme = .automatic, font: FontStyle = .system,
+                       size: FontSize = .standard, weight: FontWeight = .standard, unit: TemperatureUnit = .celsius) -> NSImage {
         StatusImage(readings: readings(connected: connected), sections: sections, layout: layout, graph: graph, colors: colors, font: font,
-                    temperatureUnit: unit).make()
+                    size: size, weight: weight, temperatureUnit: unit).make()
     }
 
     private func texts(_ image: StatusImage) -> [[String]] {
@@ -50,6 +51,44 @@ final class StatusImageTests: XCTestCase {
                 for sections: Set<Section> in [[.disk], [.gpu], [.videoMemory], [.gpu, .videoMemory], [.cpuTemperature], [.cpuTemperature, .gpuTemperature]] {
                     XCTAssertEqual(StatusImage(readings: Readings(), sections: sections, font: font, temperatureUnit: unit).make().size,
                                    image(sections, graph: .off, font: font, unit: unit).size)
+                }
+            }
+        }
+    }
+
+    func testWidthDoesNotDependOnTheNumbersInAnySizeAndWeight() {
+        let everything = Set(Section.allCases)
+        for size in FontSize.allCases {
+            for weight in FontWeight.allCases {
+                XCTAssertEqual(StatusImage(readings: Readings(), sections: everything, size: size, weight: weight).make().size,
+                               image(everything, graph: .off, size: size, weight: weight).size)
+            }
+        }
+    }
+
+    func testLargerSizesAreWider() {
+        let widths = FontSize.allCases.map { image(graph: .off, size: $0).size.width }
+        XCTAssertEqual(widths, widths.sorted())
+        XCTAssertEqual(Set(widths).count, widths.count)
+    }
+
+    /// Two lines have 11 points each. Solid ink in the outermost rows would mean that text is cut off.
+    func testTheLargestTextIsNotCutOff() throws {
+        for font in FontStyle.allCases {
+            for layout in Layout.allCases {
+                let image = image(Set(Section.allCases), layout: layout, graph: .off, font: font, size: .largest, weight: .bold)
+                let scale = 4
+                let bitmap = try XCTUnwrap(NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: Int(image.size.width) * scale, pixelsHigh: Int(image.size.height) * scale, bitsPerSample: 8,
+                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+                bitmap.size = image.size
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+                image.draw(in: NSRect(origin: .zero, size: image.size))
+                NSGraphicsContext.restoreGraphicsState()
+                for y in [0, bitmap.pixelsHigh - 1] {
+                    let ink = (0..<bitmap.pixelsWide).filter { (bitmap.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.75 }
+                    XCTAssertTrue(ink.isEmpty, "\(font) \(layout): ink in row \(y) at \(ink.map { $0 / scale })")
                 }
             }
         }
@@ -93,17 +132,31 @@ final class StatusImageTests: XCTestCase {
             ["Upload", "Download"], ["Festplatte liest", "Festplatte schreibt"], ["CPU", "RAM"], ["GPU", "VRAM"],
             ["CPU-Temperatur", "GPU-Temperatur"], ["Verbrauch", "Netzteil liefert"],
         ])
-        XCTAssertEqual(all.map(\.fontSize), [9, 9, 9, 9, 9, 9])
+        XCTAssertFalse(all.contains(where: \.isLarge))
         let single = StatusImage(readings: readings(), sections: [.memory, .videoMemory, .cpuTemperature]).columns
         XCTAssertEqual(single.map { $0.lines.map(\.text) }, [["63 %"], ["9 %"], ["52 °C"]])
-        XCTAssertEqual(single.map(\.fontSize), [12, 12, 12])
+        XCTAssertTrue(single.allSatisfy(\.isLarge))
     }
 
     func testEveryNamedFontComesWithMacOS() {
         for font in FontStyle.allCases {
-            guard let name = font.fontName else { continue }
-            XCTAssertEqual(font.font(size: 9).fontName, name)
+            for (weight, name) in font.fontNames ?? [:] {
+                XCTAssertEqual(font.font(size: 9, weight: weight).fontName, name)
+            }
         }
+    }
+
+    func testAMissingWeightFallsBackToTheStandard() {
+        for font in FontStyle.allCases {
+            XCTAssertTrue(font.has(.standard))
+            for weight in FontWeight.allCases where !font.has(weight) {
+                XCTAssertEqual(font.font(size: 9, weight: weight), font.font(size: 9))
+            }
+        }
+    }
+
+    func testSystemFontWeightsDiffer() {
+        XCTAssertEqual(Set(FontWeight.allCases.map { FontStyle.system.font(size: 9, weight: $0).fontName }).count, FontWeight.allCases.count)
     }
 
     func testSymbolsExist() {
@@ -120,6 +173,10 @@ final class StatusImageTests: XCTestCase {
             + GraphStyle.allCases.map { image(layout: .combined, graph: $0) }
             + [.automatic, .blueOrange, .tealPink].map { image(Set(Section.allCases), colors: $0) }
             + [image(Set(Section.allCases), connected: false), image([.cpu, .memory, .power], graph: .off), image([.cpu], graph: .off)]
+            + FontSize.allCases.map { image(Set(Section.allCases), size: $0) }
+            + FontSize.allCases.map { image([.cpu, .power], layout: .combined, size: $0) }
+            + FontWeight.allCases.map { image(Set(Section.allCases), graph: .off, weight: $0) }
+            + FontStyle.allCases.map { image(Set(Section.allCases), graph: .off, font: $0, size: .largest, weight: .bold) }
         let added: Set<Section> = [.disk, .gpu, .videoMemory, .cpuTemperature, .gpuTemperature]
         for unit in TemperatureUnit.allCases {
             images.append(image(Set(Section.allCases), layout: .combined, colors: .blueOrange, unit: unit))
@@ -127,7 +184,7 @@ final class StatusImageTests: XCTestCase {
             images.append(image([.disk, .gpu, .cpuTemperature], graph: .off, colors: .greenPurple, unit: unit))
         }
         let row: CGFloat = 26
-        let barWidth: CGFloat = 480
+        let barWidth: CGFloat = 640
         let size = NSSize(width: 2 * barWidth, height: row * CGFloat(images.count))
         let bitmap = try XCTUnwrap(NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 3, pixelsHigh: Int(size.height) * 3, bitsPerSample: 8,

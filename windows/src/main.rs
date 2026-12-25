@@ -14,7 +14,7 @@ mod update;
 
 use draw::{Artist, Readings};
 use gpu::{Gpu, GpuReader};
-use look::{Choice, Colors, Font, Graph, Layout, List, Look, Refresh, Section};
+use look::{Choice, Colors, Font, Graph, Layout, List, Look, Refresh, Section, Size, Weight};
 use measure::{CpuMeter, Formatter, Memory, Power, RateHistory, RateMeter, TemperatureUnit, percent};
 use sensors::Service;
 use std::cell::RefCell;
@@ -75,6 +75,8 @@ enum Action {
     Graph(Graph),
     Colors(Colors),
     Font(Font),
+    Size(Size),
+    Weight(Weight),
     Refresh(Refresh),
     TemperatureUnit(TemperatureUnit),
     /// Asks the user something, so the app must not be borrowed meanwhile. See `open_menu`.
@@ -415,6 +417,14 @@ impl App {
             menu.image(colors, position, self.artist.dot(*choice, dot_size, apps_are_dark())?.into_bitmap())?;
         }
         menu.choices(root, "Schrift", self.look.font, Action::Font)?;
+        menu.choices(root, "Schriftgröße", self.look.size, Action::Size)?;
+        let weight = self.artist.weight(self.look.font, self.look.weight);
+        let weights = menu.choices(root, "Schriftdicke", weight, Action::Weight)?;
+        for (position, choice) in Weight::ALL.iter().enumerate() {
+            if !self.artist.has_weight(self.look.font, choice.0) {
+                menu.disable(weights, position);
+            }
+        }
         let temperature = menu.choices(root, "Temperatur", self.look.temperature, Action::TemperatureUnit)?;
         let service = sensors::service();
         if service != Service::Unavailable {
@@ -462,6 +472,8 @@ impl App {
             Action::Graph(choice) => choose(&mut self.look.graph, choice),
             Action::Colors(choice) => choose(&mut self.look.colors, choice),
             Action::Font(choice) => choose(&mut self.look.font, choice),
+            Action::Size(choice) => choose(&mut self.look.size, choice),
+            Action::Weight(choice) => choose(&mut self.look.weight, choice),
             Action::Refresh(choice) => {
                 choose(&mut self.refresh, choice);
                 self.start_timer();
@@ -553,6 +565,10 @@ impl Menu {
             self.item(submenu, title, *choice == current, action(*choice))?;
         }
         Ok(submenu)
+    }
+
+    fn disable(&self, menu: HMENU, position: usize) {
+        let _ = unsafe { EnableMenuItem(menu, position as u32, MF_BYPOSITION | MF_GRAYED) };
     }
 
     fn image(&mut self, menu: HMENU, position: usize, image: HBITMAP) -> Result<()> {

@@ -116,26 +116,35 @@ enum FontStyle: String, MenuChoice {
         }
     }
 
-    /// Fonts that come with macOS. Nil for the variants of the system font.
-    var fontName: String? {
+    /// Fonts that come with macOS, by weight. Nil for the variants of the system font, which have every weight.
+    var fontNames: [FontWeight: String]? {
         switch self {
         case .system, .rounded, .monospaced, .serif: nil
-        case .avenir: "AvenirNext-Medium"
-        case .helvetica: "HelveticaNeue-Medium"
-        case .futura: "Futura-Medium"
-        case .din: "DINAlternate-Bold"
-        case .optima: "Optima-Bold"
-        case .typewriter: "AmericanTypewriter"
+        case .avenir: [.standard: "AvenirNext-Medium", .regular: "AvenirNext-Regular", .semibold: "AvenirNext-DemiBold", .bold: "AvenirNext-Bold"]
+        case .helvetica: [.standard: "HelveticaNeue-Medium", .light: "HelveticaNeue-Light", .regular: "HelveticaNeue", .bold: "HelveticaNeue-Bold"]
+        case .futura: [.standard: "Futura-Medium", .bold: "Futura-Bold"]
+        case .din: [.standard: "DINAlternate-Bold"]
+        case .optima: [.standard: "Optima-Bold", .regular: "Optima-Regular"]
+        case .typewriter: [.standard: "AmericanTypewriter", .light: "AmericanTypewriter-Light", .semibold: "AmericanTypewriter-Semibold", .bold: "AmericanTypewriter-Bold"]
         }
     }
 
-    func font(size: CGFloat) -> NSFont {
-        let system = NSFont.systemFont(ofSize: size, weight: .medium)
+    func has(_ weight: FontWeight) -> Bool {
+        fontNames.map { $0[weight] != nil } ?? true
+    }
+
+    /// The weight that gets drawn: few fonts have all of them.
+    func available(_ weight: FontWeight) -> FontWeight {
+        has(weight) ? weight : .standard
+    }
+
+    func font(size: CGFloat, weight: FontWeight = .standard) -> NSFont {
+        let system = NSFont.systemFont(ofSize: size, weight: weight.systemWeight)
         let descriptor: NSFontDescriptor? = switch self {
         case .rounded: system.fontDescriptor.withDesign(.rounded)
         case .monospaced: system.fontDescriptor.withDesign(.monospaced)
         case .serif: system.fontDescriptor.withDesign(.serif)
-        default: fontName.flatMap { NSFont(name: $0, size: size) }?.fontDescriptor
+        default: fontNames?[available(weight)].flatMap { NSFont(name: $0, size: size) }?.fontDescriptor
         }
         // Digits of equal width keep the numbers from jittering.
         let fixedDigits = (descriptor ?? system.fontDescriptor).addingAttributes([
@@ -145,6 +154,67 @@ enum FontStyle: String, MenuChoice {
             ]],
         ])
         return NSFont(descriptor: fixedDigits, size: size) ?? system
+    }
+}
+
+enum FontSize: String, MenuChoice {
+    case small, standard, large, largest
+
+    static let defaultsKey = "fontSize"
+
+    var title: String {
+        switch self {
+        case .small: "Klein"
+        case .standard: "Standard"
+        case .large: "Groß"
+        case .largest: "Sehr groß"
+        }
+    }
+
+    /// For columns of two lines. More than 11 points do not fit twice into the menu bar.
+    var twoLines: CGFloat {
+        switch self {
+        case .small: 8
+        case .standard: 9
+        case .large: 10
+        case .largest: 11
+        }
+    }
+
+    /// For columns of one line.
+    var oneLine: CGFloat {
+        switch self {
+        case .small: 10.5
+        case .standard: 12
+        case .large: 14
+        case .largest: 16
+        }
+    }
+}
+
+enum FontWeight: String, MenuChoice {
+    case light, regular, standard, semibold, bold
+
+    static let defaultsKey = "fontWeight"
+
+    var title: String {
+        switch self {
+        case .light: "Leicht"
+        case .regular: "Normal"
+        case .standard: "Standard"
+        case .semibold: "Halbfett"
+        case .bold: "Fett"
+        }
+    }
+
+    var systemWeight: NSFont.Weight {
+        switch self {
+        case .light: .light
+        case .regular: .regular
+        case .standard: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        }
     }
 }
 
