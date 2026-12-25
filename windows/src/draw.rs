@@ -313,8 +313,8 @@ impl Artist {
         let brush = self.brush(line.color, 1.0)?;
         // Fonts differ in line height. Centering keeps all of them in place.
         let centered = middle - self.text_layout("/,%", style, size)?.2 / 2.0;
-        // At the largest size, slashes can then reach out of the line, so the text moves until they fit.
-        let (top, bottom) = self.ink("/,%", style, size)?;
+        // At the largest size, slashes and arrows can then reach out of the line, so the text moves until they fit.
+        let (top, bottom) = self.ink("/,%↑↓↕", style, size)?;
         let (highest, lowest) = (area.top + 0.25 - top, area.bottom - 0.25 - bottom);
         let y = if highest > lowest { (highest + lowest) / 2.0 } else { centered.clamp(highest, lowest) };
         let draw = |text: &str, x: &dyn Fn(f32) -> f32| -> Result<()> {

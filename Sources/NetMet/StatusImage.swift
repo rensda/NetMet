@@ -33,7 +33,10 @@ struct StatusImage {
     private var showsGraph: Bool { graph != .off && sections.contains(.network) }
 
     private func nsFont(_ column: Column) -> NSFont {
-        font.font(size: column.isLarge ? size.oneLine : size.twoLines, weight: weight)
+        let wanted = font.font(size: column.isLarge ? size.oneLine : size.twoLines, weight: weight)
+        // At the largest size, a few fonts are too tall for two lines. They get as large as fits.
+        let share = (Self.height / (column.isLarge ? 1 : 2) - 2 * StatusImage.Line.margin) / wanted.ink.height
+        return share < 1 ? font.font(size: wanted.pointSize * share, weight: weight) : wanted
     }
 
     func make() -> NSImage {
@@ -246,6 +249,9 @@ extension StatusImage.Column {
 }
 
 extension StatusImage.Line {
+    /// Kept free above and below the text of a line.
+    static let margin: CGFloat = 0.2
+
     func draw(font: NSFont, in rect: NSRect) {
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         let size = (text as NSString).size(withAttributes: attributes)
@@ -268,14 +274,21 @@ extension StatusImage.Line {
     }
 
     /// Fonts differ in line height. Centering keeps all of them in place. At the largest size,
-    /// slashes can then reach out of the line, so the baseline moves until they fit.
+    /// slashes and arrows can then reach out of the line, so the baseline moves until they fit.
     private func baseline(font: NSFont, height: CGFloat, in rect: NSRect) -> CGFloat {
         let centered = rect.midY + height / 2 - NSLayoutManager().defaultBaselineOffset(for: font)
-        let tallest = CTLineCreateWithAttributedString(NSAttributedString(string: "/,%", attributes: [.font: font]))
-        let ink = CTLineGetBoundsWithOptions(tallest, .useGlyphPathBounds)
-        let lowest = rect.minY + 0.3 - ink.minY
-        let highest = rect.maxY - 0.3 - ink.maxY
-        return lowest > highest ? (lowest + highest) / 2 : min(max(centered, lowest), highest)
+        let ink = font.ink
+        let lowest = rect.minY + Self.margin - ink.minY
+        let highest = rect.maxY - Self.margin - ink.maxY
+        return max(min(centered, highest), lowest)
+    }
+}
+
+private extension NSFont {
+    /// The area that the tallest characters of the display cover, relative to the baseline.
+    var ink: CGRect {
+        let tallest = NSAttributedString(string: "/,%↑↓↕", attributes: [.font: self])
+        return CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(tallest), .useGlyphPathBounds)
     }
 }
 
