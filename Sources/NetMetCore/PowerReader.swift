@@ -1,0 +1,101 @@
+import CSMC
+import Foundation
+import IOKit
+import IOKit.ps
+
+/// Reads live power values. They come from the SMC because the battery's own
+/// values in the I/O Registry only change every 20 to 60 seconds.
+public final class PowerReader {
+    private let smc = netmet_smc_open()
+    /// Recent differences between input and use, see PowerReading.init(source:...).
+    private var surplus: [Double] = []
+
+    public init() {}
+
+    deinit {
+        if smc != 0 { IOServiceClose(smc) }
+    }
+
+    /// Nil if this Mac reports no power values, as in a virtual machine.
+    public func read() -> PowerReading? {
+        let source = PowerSource.read()
+        var system = smcValue("PSTR") // The whole Mac.
+        var input = smcValue("PDTR") // What the cable delivers.
+        if system == 0 { system = nil } // A running Mac always uses power.
+        if system == nil || input == nil, let telemetry = batteryTelemetry() {
+            system = system ?? telemetry.system
+            input = input ?? telemetry.input
+        }
+        guard system != nil || source.hasBattery else { return nil }
+
+        if source.isConnected, source.isCharging, let system, let input {
+            surplus = Array((surplus + [input - system]).suffix(3))
+        } else {
+            surplus = []
+        }
+        return PowerReading(source: source, system: system, input: input, surplus: surplus)
+    }
+
+    private func smcValue(_ key: String) -> Double? {
+        var value: Float = 0
+        guard netmet_smc_read_float(smc, key, &value), (0...1000).contains(value) else { return nil }
+        return Double(value)
+    }
+
+    private func batteryTelemetry() -> (system: Double?, input: Double?)? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        let property = IORegistryEntryCreateCFProperty(service, "PowerTelemetryData" as CFString, kCFAllocatorDefault, 0)
+        guard let values = property?.takeRetainedValue() as? [String: Any] else { return nil }
+        func watts(_ key: String) -> Double? {
+            (values[key] as? NSNumber).map { Double($0.int64Value) / 1000 }.flatMap { (0...1000).contains($0) ? $0 : nil }
+        }
+        return (watts("SystemLoad").flatMap { $0 == 0 ? nil : $0 }, watts("SystemPowerIn"))
+    }
+}
+
+/// What macOS says about the battery and the power adapter. Changes at once when a cable is plugged in.
+struct PowerSource: Equatable {
+    var hasBattery = false
+    var isConnected = false
+    var isCharging = false
+    var adapterRating: Int?
+
+    static func read() -> PowerSource {
+        var result = PowerSource()
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return result }
+        for source in list {
+            guard let values = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+                  values[kIOPSTypeKey] as? String == kIOPSInternalBatteryType else { continue }
+            result.hasBattery = true
+            result.isConnected = values[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue
+            result.isCharging = values[kIOPSIsChargingKey] as? Bool ?? false
+        }
+        if result.isConnected, let adapter = IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any] {
+            result.adapterRating = (adapter[kIOPSPowerAdapterWattsKey] as? NSNumber)?.intValue
+        }
+        return result
+    }
+}
+
+extension PowerReading {
+    /// The battery gets what the cable delivers beyond the Mac's own use. The two
+    /// are measured up to a second apart, so `surplus` holds several differences
+    /// to average. The SMC's battery value (PPBR) is not reliable while charging.
+    init(source: PowerSource, system: Double?, input: Double?, surplus: [Double]) {
+        self.init(system: system, adapterRating: source.adapterRating, isConnected: source.hasBattery && source.isConnected)
+        guard source.hasBattery else { return } // On desktop Macs the input is just the use again.
+        if !source.isConnected {
+            battery = system.map { -$0 }
+            return
+        }
+        self.input = input
+        if !source.isCharging {
+            battery = 0
+        } else if !surplus.isEmpty {
+            battery = max(0, surplus.reduce(0, +) / Double(surplus.count))
+        }
+    }
+}

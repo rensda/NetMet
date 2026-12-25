@@ -1,9 +1,18 @@
 import AppKit
 import NetMetCore
 
-/// The menu bar image: an optional graph, then upload above download or their sum.
+/// Everything measured in one refresh.
+struct Readings {
+    var history = RateHistory()
+    var cpu: Double?
+    var memory: MemoryUsage?
+    var power: PowerReading?
+}
+
+/// The menu bar image: an optional graph, then up to three columns of one or two lines.
 struct StatusImage {
-    var history: RateHistory
+    var readings: Readings
+    var sections = Set(Section.allCases)
     /// Shows a dot at the right edge.
     var badge = false
     var layout = Layout.standard
@@ -14,29 +23,36 @@ struct StatusImage {
     private static let height: CGFloat = 22
     private static let graphWidth: CGFloat = 36
     private static let gap: CGFloat = 5
+    private static let columnGap: CGFloat = 9
     private static let barPitch: CGFloat = 2
     /// Below this peak (100 kbit/s) the graph stops scaling up, so idle traffic stays flat.
     private static let minimumScale = 12_500.0
 
+    private var showsGraph: Bool { graph != .off && sections.contains(.network) }
+
     func make() -> NSImage {
-        let font = font.font(size: layout == .combined ? 12 : 9)
-        let lines = lines
-        // Wide enough for the longest text, so that the width never changes.
-        let textWidth = ["↓ 99,9 Mbit/s", "↓ 99,9 Gbit/s", "↓ 999 kbit/s"]
-            .map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) }.max()! + 3
-        let textX = graph == .off ? 0 : Self.graphWidth + Self.gap
-        let size = NSSize(width: textX + textWidth + (badge ? 8 : 0), height: Self.height)
+        var x = showsGraph ? Self.graphWidth + Self.gap : 0
+        var placed: [(column: Column, x: CGFloat, width: CGFloat)] = []
+        for column in columns {
+            let width = column.width(font: font.font(size: column.fontSize))
+            placed.append((column, x, width))
+            x += width + Self.columnGap
+        }
+        let textEnd = x - Self.columnGap
+        let size = NSSize(width: textEnd + (badge ? 8 : 0), height: Self.height)
 
         let image = NSImage(size: size, flipped: false) { _ in
-            drawGraph()
-            let lineHeight = Self.height / CGFloat(lines.count)
-            for (index, line) in lines.enumerated() {
-                let y = Self.height - CGFloat(index + 1) * lineHeight
-                draw(line, font: font, in: NSRect(x: textX, y: y, width: textWidth, height: lineHeight))
+            if showsGraph { drawGraph() }
+            for (column, x, width) in placed {
+                let lineHeight = Self.height / CGFloat(column.lines.count)
+                for (index, line) in column.lines.enumerated() {
+                    let y = Self.height - CGFloat(index + 1) * lineHeight
+                    line.draw(font: font.font(size: column.fontSize), in: NSRect(x: x, y: y, width: width, height: lineHeight))
+                }
             }
             if badge {
-                colors.download.setFill()
-                NSBezierPath(ovalIn: NSRect(x: textX + textWidth + 3, y: Self.height / 2 - 2.5, width: 5, height: 5)).fill()
+                colors.primary.setFill()
+                NSBezierPath(ovalIn: NSRect(x: textEnd + 3, y: Self.height / 2 - 2.5, width: 5, height: 5)).fill()
             }
             return true
         }
@@ -45,31 +61,77 @@ struct StatusImage {
         return image
     }
 
+    // MARK: Text
+
+    enum Label: Equatable {
+        case text(String)
+        case symbol(String)
+    }
+
     struct Line {
-        var arrow: String
+        var label: Label
         var text: String
+        /// Read out by VoiceOver.
+        var name: String
         var color: NSColor
     }
 
-    /// From top to bottom.
-    var lines: [Line] {
-        func line(_ arrow: String, _ value: (Rate) -> Double, _ color: NSColor) -> Line {
+    struct Column {
+        /// From top to bottom.
+        var lines: [Line]
+        /// The longest texts that can appear, so that the width never changes.
+        var samples: [String]
+        var fontSize: CGFloat
+    }
+
+    var columns: [Column] {
+        var columns: [Column] = []
+        if sections.contains(.network) {
+            columns.append(Column(lines: networkLines, samples: ["99,9 Mbit/s", "99,9 Gbit/s", "999 kbit/s"], fontSize: layout == .combined ? 12 : 9))
+        }
+
+        var load: [Line] = []
+        if sections.contains(.cpu) {
+            load.append(Line(label: .text("CPU"), text: percent(readings.cpu), name: "CPU", color: colors.secondary))
+        }
+        if sections.contains(.memory) {
+            load.append(Line(label: .text("RAM"), text: percent(readings.memory?.share), name: "RAM", color: colors.primary))
+        }
+        if !load.isEmpty {
+            columns.append(Column(lines: load, samples: ["100 %"], fontSize: load.count == 1 ? 12 : 9))
+        }
+
+        if sections.contains(.power) {
+            var lines = [Line(label: .symbol("bolt.fill"), text: watts(readings.power?.system), name: "Verbrauch", color: colors.secondary)]
+            if let power = readings.power, power.isConnected {
+                lines.append(Line(label: .symbol("powerplug.fill"), text: watts(power.input), name: "Netzteil liefert", color: colors.primary))
+            }
+            // Always small, so that plugging in the cable does not resize the text.
+            columns.append(Column(lines: lines, samples: ["99,9 W", "– W"], fontSize: 9))
+        }
+        return columns
+    }
+
+    private var networkLines: [Line] {
+        func line(_ arrow: String, _ name: String, _ value: (Rate) -> Double, _ color: NSColor) -> Line {
+            let history = readings.history
             let text = RateFormatter.string(value(history.rates.last ?? .zero), peak: history.recentPeak(value))
-            return Line(arrow: arrow, text: text, color: color)
+            return Line(label: .text(arrow), text: text, name: name, color: color)
         }
         switch layout {
-        case .separate: return [line("↑", \.upload, colors.upload), line("↓", \.download, colors.download)]
-        case .combined: return [line("↕", \.total, colors.download)]
+        case .separate:
+            return [line("↑", "Upload", \.upload, colors.secondary), line("↓", "Download", \.download, colors.primary)]
+        case .combined:
+            return [line("↕", "Bandbreite", \.total, colors.primary)]
         }
     }
 
-    private func draw(_ line: Line, font: NSFont, in rect: NSRect) {
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: line.color]
-        // Fonts differ in line height. Centering keeps all of them in place.
-        let size = (line.text as NSString).size(withAttributes: attributes)
-        let y = rect.midY - size.height / 2
-        (line.arrow as NSString).draw(at: NSPoint(x: rect.minX, y: y), withAttributes: attributes)
-        (line.text as NSString).draw(at: NSPoint(x: rect.maxX - size.width, y: y), withAttributes: attributes)
+    private func percent(_ share: Double?) -> String {
+        share.map { "\(Int(($0 * 100).rounded())) %" } ?? "– %"
+    }
+
+    private func watts(_ value: Double?) -> String {
+        value.map { WattFormatter.string($0) } ?? "– W"
     }
 
     // MARK: Graph, newest value on the right
@@ -81,8 +143,9 @@ struct StatusImage {
     private func drawGraph() {
         // The sum takes the place of the download. It has no second curve.
         let combined = layout == .combined
-        let first = history.rates.map { combined ? $0.total : $0.download }
-        let second = combined ? [] : history.rates.map(\.upload)
+        let rates = readings.history.rates
+        let first = rates.map { combined ? $0.total : $0.download }
+        let second = combined ? [] : rates.map(\.upload)
         let peak = (first + second).reduce(Self.minimumScale, max)
         let downloads = first.map { CGFloat($0 / peak) }
         let uploads = second.map { CGFloat($0 / peak) }
@@ -91,25 +154,29 @@ struct StatusImage {
             return
         case .area:
             drawBaseline(y: area.minY)
-            fill(downloads, from: area.minY, height: area.height, color: colors.download.withAlphaComponent(0.5))
-            stroke(uploads, color: colors.upload)
+            fill(downloads, from: area.minY, height: area.height, color: colors.primary.withAlphaComponent(0.5))
+            stroke(uploads, color: colors.secondary)
         case .line:
             drawBaseline(y: area.minY)
-            stroke(uploads, color: colors.upload.withAlphaComponent(0.5))
-            stroke(downloads, color: colors.download)
+            stroke(uploads, color: colors.secondary.withAlphaComponent(0.5))
+            stroke(downloads, color: colors.primary)
         case .bars:
             drawBaseline(y: area.minY)
             drawBars(downloads: downloads, uploads: combined ? downloads.map { _ in 0 } : uploads)
         case .mirrored:
             // Upload grows upwards from the middle, download downwards. The sum grows both ways.
-            fill(combined ? downloads : uploads, from: area.midY, height: area.height / 2, color: colors.upload.withAlphaComponent(combined ? 1 : 0.6))
-            fill(downloads, from: area.midY, height: -area.height / 2, color: colors.download)
+            if combined {
+                fill(downloads, from: area.midY, height: area.height / 2, color: colors.primary)
+            } else {
+                fill(uploads, from: area.midY, height: area.height / 2, color: colors.secondary.withAlphaComponent(0.6))
+            }
+            fill(downloads, from: area.midY, height: -area.height / 2, color: colors.primary)
             drawBaseline(y: area.midY)
         }
     }
 
     private func drawBaseline(y: CGFloat) {
-        colors.download.withAlphaComponent(0.3).setFill()
+        colors.primary.withAlphaComponent(0.3).setFill()
         NSRect(x: area.minX, y: y - 0.25, width: area.width, height: 0.5).fill()
     }
 
@@ -144,7 +211,7 @@ struct StatusImage {
         path.stroke()
     }
 
-    /// One bar per second for as many seconds as fit, upload stacked on download.
+    /// One bar per refresh for as many as fit, upload stacked on download.
     private func drawBars(downloads: [CGFloat], uploads: [CGFloat]) {
         let count = Int(area.width / Self.barPitch)
         let bars = Array(zip(downloads, uploads).suffix(count))
@@ -153,10 +220,50 @@ struct StatusImage {
         for (index, bar) in bars.enumerated() {
             let x = area.maxX - CGFloat(bars.count - index) * Self.barPitch
             let downloadHeight = area.height * bar.0 / scale
-            colors.download.setFill()
+            colors.primary.setFill()
             NSRect(x: x, y: area.minY, width: Self.barPitch - 0.5, height: downloadHeight).fill()
-            colors.upload.withAlphaComponent(0.6).setFill()
+            colors.secondary.withAlphaComponent(0.6).setFill()
             NSRect(x: x, y: area.minY + downloadHeight, width: Self.barPitch - 0.5, height: area.height * bar.1 / scale).fill()
+        }
+    }
+}
+
+extension StatusImage.Column {
+    func width(font: NSFont) -> CGFloat {
+        let label = lines.map { $0.label.width(font: font) }.max() ?? 0
+        let text = (samples + lines.map(\.text)).map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return ceil(label + font.pointSize / 2 + text)
+    }
+}
+
+extension StatusImage.Line {
+    func draw(font: NSFont, in rect: NSRect) {
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        // Fonts differ in line height. Centering keeps all of them in place.
+        let size = (text as NSString).size(withAttributes: attributes)
+        let y = rect.midY - size.height / 2
+        (text as NSString).draw(at: NSPoint(x: rect.maxX - size.width, y: y), withAttributes: attributes)
+        switch label {
+        case .text(let label):
+            (label as NSString).draw(at: NSPoint(x: rect.minX, y: y), withAttributes: attributes)
+        case .symbol(let name):
+            guard let image = StatusImage.Label.image(name, font: font, color: color) else { return }
+            image.draw(in: NSRect(x: rect.minX, y: rect.midY - image.size.height / 2, width: image.size.width, height: image.size.height))
+        }
+    }
+}
+
+extension StatusImage.Label {
+    static func image(_ name: String, font: NSFont, color: NSColor) -> NSImage? {
+        let configuration = NSImage.SymbolConfiguration(pointSize: font.pointSize - 1, weight: .medium)
+            .applying(.init(paletteColors: [color]))
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
+    }
+
+    func width(font: NSFont) -> CGFloat {
+        switch self {
+        case .text(let text): (text as NSString).size(withAttributes: [.font: font]).width
+        case .symbol(let name): Self.image(name, font: font, color: .black)?.size.width ?? 0
         }
     }
 }

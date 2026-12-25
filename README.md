@@ -1,6 +1,6 @@
 # NetMet
 
-Zeigt die aktuelle Netzwerkbandbreite live in der macOS-Menüleiste: oben Upload, unten Download, jede Sekunde aktualisiert.
+Zeigt Netzwerkbandbreite, CPU, RAM und Stromverbrauch live in der macOS-Menüleiste.
 
 Nur für Apple Silicon, ab macOS 13.
 
@@ -17,9 +17,11 @@ Zu jeder neuen Version gibt es eine DMG. Alle Versionen stehen unter [Releases](
 
 ## Bedienung
 
-Ein Klick auf die Anzeige öffnet das Menü. Dort lässt sich anhaken, welche Netzwerkadapter zählen. Neue Adapter zählen automatisch mit.
+Ein Klick auf die Anzeige öffnet das Menü. Ganz oben stehen dort die genauen Werte. Darunter lässt sich anhaken, welche Netzwerkadapter zählen. Neue Adapter zählen automatisch mit.
 
-Unter „Anzeige“ lassen sich Upload und Download getrennt oder zusammen als Summe anzeigen. Unter „Graph“ gibt es vier Designs für den Verlauf der letzten 60 Sekunden (bei Balken der letzten 17), oder nur die Zahlen. „Farbe“ und „Schrift“ ändern das Aussehen der Zahlen, die Farbe gilt auch für den Graphen.
+Unter „In der Menüleiste“ lassen sich Bandbreite, CPU, RAM und Strom einzeln ein- und ausschalten. Unter „Aktualisierung“ lässt sich einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
+
+Unter „Upload und Download“ lassen sich Upload und Download getrennt oder zusammen als Summe anzeigen. Unter „Graph“ gibt es vier Designs für den Verlauf der letzten 60 Messungen (bei Balken der letzten 17), oder nur die Zahlen. „Farbe“ und „Schrift“ ändern das Aussehen der Zahlen, die Farbe gilt auch für den Graphen.
 
 Aus dem Programme-Ordner geöffnet, startet NetMet künftig bei der Anmeldung automatisch mit. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
 
@@ -29,7 +31,13 @@ Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Insta
 
 ## Was gemessen wird
 
-Der Verkehr der angehakten Adapter: WLAN, Ethernet und USB-Tethering, auch im lokalen Netz. Die Einheit (kbit/s, Mbit/s oder Gbit/s) richtet sich nach dem höchsten Wert der letzten 10 Sekunden, bei getrennter Anzeige für Upload und Download einzeln. VPN-Verkehr wird nicht doppelt gezählt.
+**Bandbreite:** Der Verkehr der angehakten Adapter: WLAN, Ethernet und USB-Tethering, auch im lokalen Netz. Die Einheit (kbit/s, Mbit/s oder Gbit/s) richtet sich nach dem höchsten Wert der letzten 10 Sekunden, bei getrennter Anzeige für Upload und Download einzeln. VPN-Verkehr wird nicht doppelt gezählt.
+
+**CPU:** Die Auslastung aller Kerne zusammen.
+
+**RAM:** Belegter Speicher wie in der Aktivitätsanzeige, also ohne Dateicache.
+
+**Strom:** Der Blitz zeigt, was der ganze Mac gerade verbraucht. Der Stecker erscheint, sobald ein Netzteil angeschlossen ist, und zeigt, wie viel Watt über das Kabel ankommen. Davon versorgt ein Teil den Mac, der Rest lädt den Akku; diese Ladeleistung steht im Menü. Die Werte kommen aus einer Schnittstelle, die Apple nicht dokumentiert.
 
 ## Selbst bauen
 

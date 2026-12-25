@@ -9,7 +9,8 @@ let package = Package(
     ],
     targets: [
         .target(name: "CNetCounters"),
-        .target(name: "NetMetCore", dependencies: ["CNetCounters"]),
+        .target(name: "CSMC", linkerSettings: [.linkedFramework("IOKit")]),
+        .target(name: "NetMetCore", dependencies: ["CNetCounters", "CSMC"]),
         .executableTarget(
             name: "NetMet",
             dependencies: ["NetMetCore", .product(name: "Sparkle", package: "Sparkle")],

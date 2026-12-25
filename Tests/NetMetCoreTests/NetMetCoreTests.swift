@@ -48,7 +48,7 @@ final class RateFormatterTests: XCTestCase {
         }
         XCTAssertEqual(shown(afterDownloading: 10_000), "80 kbit/s")
         XCTAssertEqual(shown(afterDownloading: 5_000_000), "40.0 Mbit/s")
-        for _ in 1..<RateHistory.unitWindow {
+        for _ in 1..<Int(RateHistory.unitSeconds) {
             XCTAssertEqual(shown(afterDownloading: 25_000), "0.2 Mbit/s")
         }
         XCTAssertEqual(shown(afterDownloading: 25_000), "200 kbit/s")
@@ -107,5 +107,84 @@ final class AdapterSelectionTests: XCTestCase {
         var meter = RateMeter()
         _ = meter.update(counters: [:], time: 0)
         XCTAssertEqual(meter.update(counters: ["en0": .init(received: 1_000_000, sent: 0)], time: 1), .zero)
+    }
+}
+
+final class SystemLoadTests: XCTestCase {
+    func testCPUShareComesFromTheTicksInBetween() {
+        var meter = CPUMeter()
+        XCTAssertNil(meter.update(.init(busy: 100, idle: 100)))
+        XCTAssertEqual(meter.update(.init(busy: 125, idle: 175)), 0.25)
+        XCTAssertEqual(meter.update(.init(busy: 125, idle: 175)), 0.25, "No new ticks keep the last value")
+    }
+
+    func testCPUCountersMayWrapAround() {
+        var meter = CPUMeter()
+        _ = meter.update(.init(busy: .max - 9, idle: .max - 29))
+        XCTAssertEqual(meter.update(.init(busy: 0, idle: 0)), 0.25)
+    }
+
+    func testLiveValuesArePlausible() throws {
+        var meter = CPUMeter()
+        _ = meter.update()
+        Thread.sleep(forTimeInterval: 0.5)
+        let cpu = try XCTUnwrap(meter.update())
+        XCTAssertTrue((0...1).contains(cpu))
+        let memory = try XCTUnwrap(MemoryReader().read())
+        XCTAssertEqual(memory.total, ProcessInfo.processInfo.physicalMemory)
+        XCTAssertTrue((0.05...1).contains(memory.share), "\(memory)")
+    }
+}
+
+final class WattFormatterTests: XCTestCase {
+    func testRounding() {
+        let locale = Locale(identifier: "de_DE")
+        for (watts, expected) in [(8.44, "8,4 W"), (0, "0,0 W"), (-0.01, "0,0 W"), (99.94, "99,9 W"), (99.96, "100 W"), (140, "140 W")] {
+            XCTAssertEqual(WattFormatter.string(watts, locale: locale), expected)
+        }
+    }
+}
+
+final class RefreshIntervalTests: XCTestCase {
+    func testUnitLooksBackTheSameTimeAtEveryRate() {
+        for (interval, readings) in [(0.5, 20), (1, 10), (5, 2), (10, 1)] {
+            var history = RateHistory(interval: interval)
+            history.append(Rate(download: 100, upload: 0))
+            for _ in 1..<readings { history.append(.zero) }
+            XCTAssertEqual(history.recentPeak(\.download), 100)
+            history.append(.zero)
+            XCTAssertEqual(history.recentPeak(\.download), 0)
+        }
+    }
+}
+
+final class PowerReadingTests: XCTestCase {
+    private let plugged = PowerSource(hasBattery: true, isConnected: true, isCharging: true, adapterRating: 67)
+
+    func testChargingPowerIsTheAverageSurplus() {
+        let reading = PowerReading(source: plugged, system: 8, input: 45, surplus: [36, 38, 37])
+        XCTAssertEqual(reading, PowerReading(system: 8, input: 45, battery: 37, adapterRating: 67, isConnected: true))
+    }
+
+    func testFullBatteryDoesNotCharge() {
+        var source = plugged
+        source.isCharging = false
+        XCTAssertEqual(PowerReading(source: source, system: 8, input: 10, surplus: []).battery, 0)
+    }
+
+    func testOnBatteryTheUseComesFromTheBattery() {
+        let reading = PowerReading(source: PowerSource(hasBattery: true), system: 6, input: 0, surplus: [])
+        XCTAssertEqual(reading, PowerReading(system: 6, battery: -6))
+    }
+
+    func testDesktopMacOnlyShowsItsUse() {
+        let reading = PowerReading(source: PowerSource(), system: 20, input: 20, surplus: [])
+        XCTAssertEqual(reading, PowerReading(system: 20))
+    }
+
+    func testReadingNeverFailsBadly() {
+        let reading = PowerReader().read()
+        print("power on this Mac: \(String(describing: reading)), \(PowerSource.read())")
+        if let system = reading?.system { XCTAssertGreaterThan(system, 0) }
     }
 }
