@@ -74,7 +74,7 @@ final class StatusImageTests: XCTestCase {
                 NSGraphicsContext.restoreGraphicsState()
                 for y in [0, bitmap.pixelsHigh - 1] {
                     let ink = (0..<bitmap.pixelsWide).filter { (bitmap.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.5 }
-                    XCTAssertTrue(ink.isEmpty, "\(font) \(layout): ink in row \(y)")
+                    XCTAssertTrue(ink.isEmpty, "\(font) \(layout): ink in row \(y) at \(ink.map { $0 / scale })")
                 }
             }
         }

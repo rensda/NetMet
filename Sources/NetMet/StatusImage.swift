@@ -248,16 +248,16 @@ extension StatusImage.Column {
 extension StatusImage.Line {
     func draw(font: NSFont, in rect: NSRect) {
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-        // Fonts differ in line height. Centering keeps all of them in place.
         let size = (text as NSString).size(withAttributes: attributes)
-        let centered = rect.midY - size.height / 2
-        // At the largest size, slashes and commas would reach below the line. There is room left above.
-        let lowest = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(NSAttributedString(string: "/,", attributes: attributes)), .useGlyphPathBounds).minY
-        let y = max(centered, rect.minY + 0.5 + font.descender - lowest)
-        (text as NSString).draw(at: NSPoint(x: rect.maxX - size.width, y: y), withAttributes: attributes)
+        let baseline = self.baseline(font: font, height: size.height, in: rect)
+        // Without options, the origin is the start of the baseline.
+        func draw(_ text: String, x: CGFloat) {
+            (text as NSString).draw(with: NSRect(x: x, y: baseline, width: 0, height: 0), options: [], attributes: attributes)
+        }
+        draw(text, x: rect.maxX - size.width)
         switch label {
         case .text(let label):
-            (label as NSString).draw(at: NSPoint(x: rect.minX, y: y), withAttributes: attributes)
+            draw(label, x: rect.minX)
         case .symbol(let name):
             guard let image = StatusImage.Label.image(name, font: font, color: color) else { return }
             // At the largest size, symbols are higher than a line.
@@ -265,6 +265,17 @@ extension StatusImage.Line {
             let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
             image.draw(in: NSRect(x: rect.minX, y: rect.midY - size.height / 2, width: size.width, height: size.height))
         }
+    }
+
+    /// Fonts differ in line height. Centering keeps all of them in place. At the largest size,
+    /// slashes can then reach out of the line, so the baseline moves until they fit.
+    private func baseline(font: NSFont, height: CGFloat, in rect: NSRect) -> CGFloat {
+        let centered = rect.midY + height / 2 - NSLayoutManager().defaultBaselineOffset(for: font)
+        let tallest = CTLineCreateWithAttributedString(NSAttributedString(string: "/,%", attributes: [.font: font]))
+        let ink = CTLineGetBoundsWithOptions(tallest, .useGlyphPathBounds)
+        let lowest = rect.minY + 0.3 - ink.minY
+        let highest = rect.maxY - 0.3 - ink.maxY
+        return lowest > highest ? (lowest + highest) / 2 : min(max(centered, lowest), highest)
     }
 }
 
