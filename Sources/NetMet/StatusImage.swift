@@ -1,15 +1,7 @@
 import AppKit
 import NetMetCore
 
-/// Everything measured in one refresh.
-struct Readings {
-    var history = RateHistory()
-    var cpu: Double?
-    var memory: MemoryUsage?
-    var power: PowerReading?
-}
-
-/// The menu bar image: an optional graph, then up to three columns of one or two lines.
+/// The menu bar image: an optional graph, then up to six columns of one or two lines.
 struct StatusImage {
     var readings: Readings
     var sections = Set(Section.allCases)
@@ -19,6 +11,7 @@ struct StatusImage {
     var graph = GraphStyle.standard
     var colors = ColorScheme.standard
     var font = FontStyle.standard
+    var temperatureUnit = TemperatureUnit.standard
 
     private static let height: CGFloat = 22
     private static let graphWidth: CGFloat = 36
@@ -91,17 +84,17 @@ struct StatusImage {
         if sections.contains(.network) {
             columns.append(Column(lines: networkLines, samples: ["99,9 Mbit/s", "99,9 Gbit/s", "999 kbit/s"], fontSize: layout == .combined ? 12 : 9))
         }
+        if sections.contains(.disk) {
+            columns.append(Column(lines: diskLines, samples: ["99,9 MB/s", "99,9 GB/s", "999 kB/s"], fontSize: 9))
+        }
 
-        var load: [Line] = []
-        if sections.contains(.cpu) {
-            load.append(Line(label: .text("CPU"), text: percent(readings.cpu), name: "CPU", color: colors.secondary))
-        }
-        if sections.contains(.memory) {
-            load.append(Line(label: .text("RAM"), text: percent(readings.memory?.share), name: "RAM", color: colors.primary))
-        }
-        if !load.isEmpty {
-            columns.append(Column(lines: load, samples: ["100 %"], fontSize: load.count == 1 ? 12 : 9))
-        }
+        let pairs = [
+            pair((.cpu, "CPU", percent(readings.cpu)), (.memory, "RAM", percent(readings.memory?.share)), sample: "100 %"),
+            pair((.gpu, "GPU", percent(readings.gpu?.load)), (.videoMemory, "VRAM", percent(readings.gpu?.memory?.share)), sample: "100 %"),
+            pair((.cpuTemperature, "CPU", degrees(readings.temperatures.cpu)), (.gpuTemperature, "GPU", degrees(readings.temperatures.gpu)),
+                 sample: temperatureUnit == .celsius ? "100 °C" : "212 °F"),
+        ]
+        columns += pairs.compactMap { $0 }
 
         if sections.contains(.power) {
             var lines = [Line(label: .symbol("bolt.fill"), text: watts(readings.power?.system), name: "Verbrauch", color: colors.secondary)]
@@ -114,11 +107,20 @@ struct StatusImage {
         return columns
     }
 
+    private typealias Value = (section: Section, label: String, text: String)
+
+    /// Two values that belong together, or just one of them in a larger size. Nil if both are switched off.
+    private func pair(_ upper: Value, _ lower: Value, sample: String) -> Column? {
+        var lines: [Line] = []
+        for (value, color) in [(upper, colors.secondary), (lower, colors.primary)] where sections.contains(value.section) {
+            lines.append(Line(label: .text(value.label), text: value.text, name: value.section.title, color: color))
+        }
+        return lines.isEmpty ? nil : Column(lines: lines, samples: [sample], fontSize: lines.count == 1 ? 12 : 9)
+    }
+
     private var networkLines: [Line] {
         func line(_ arrow: String, _ name: String, _ value: (Rate) -> Double, _ color: NSColor) -> Line {
-            let history = readings.history
-            let text = RateFormatter.string(value(history.rates.last ?? .zero), peak: history.recentPeak(value))
-            return Line(label: .text(arrow), text: text, name: name, color: color)
+            Line(label: .text(arrow), text: readings.history.text(value, unit: .bits), name: name, color: color)
         }
         switch layout {
         case .separate:
@@ -128,8 +130,22 @@ struct StatusImage {
         }
     }
 
+    private var diskLines: [Line] {
+        // "L" is for "Lesen" and "S" for "Schreiben".
+        let read = readings.diskHistory.text(\.download, unit: .bytes)
+        let written = readings.diskHistory.text(\.upload, unit: .bytes)
+        return [
+            Line(label: .text("L"), text: read, name: "Festplatte liest", color: colors.secondary),
+            Line(label: .text("S"), text: written, name: "Festplatte schreibt", color: colors.primary),
+        ]
+    }
+
     private func percent(_ share: Double?) -> String {
-        share.map { "\(Int(($0 * 100).rounded())) %" } ?? "– %"
+        share.map { PercentFormatter.string($0) } ?? "– %"
+    }
+
+    private func degrees(_ celsius: Double?) -> String {
+        celsius.map { TemperatureFormatter.string($0, unit: temperatureUnit) } ?? "– \(temperatureUnit.symbol)"
     }
 
     private func watts(_ value: Double?) -> String {

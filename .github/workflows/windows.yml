@@ -40,6 +40,8 @@ jobs:
             fetch 360
           fi
           sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: Test the choice of sensors
+        run: dotnet run --project windows/sensors/tests
       - name: Build versions that try an update
         run: scripts/windows-test-update.sh
       - name: Build the installer

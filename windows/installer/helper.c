@@ -1,7 +1,8 @@
 // Runs inside NetMet.msi, as the user who installs or removes NetMet.
 //   helper stop      closes a running NetMet
-//   helper cleanup   removes what NetMet itself wrote to the registry
+//   helper cleanup   removes what NetMet itself wrote to the registry, and the service for CPU and mainboard temperature
 #include <windows.h>
+#include <shellapi.h>
 
 static void stop(void) {
     for (int attempt = 0; attempt < 5; attempt++) {
@@ -23,7 +24,23 @@ static void stop(void) {
     }
 }
 
+// The service belongs to the whole computer, so Windows asks for admin rights. If the user says no, it stays and is
+// still listed among the installed apps.
+static void remove_service(void) {
+    WCHAR program[MAX_PATH] = L"";
+    DWORD size = sizeof program;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\NetMetSensors", L"DisplayIcon",
+                     RRF_RT_REG_SZ, NULL, program, &size) != ERROR_SUCCESS) return;
+    SHELLEXECUTEINFOW info = {
+        .cbSize = sizeof info, .fMask = SEE_MASK_NOCLOSEPROCESS, .lpVerb = L"runas", .lpFile = program, .lpParameters = L"uninstall silent", .nShow = SW_SHOWNORMAL,
+    };
+    if (!ShellExecuteExW(&info) || !info.hProcess) return;
+    WaitForSingleObject(info.hProcess, 120000);
+    CloseHandle(info.hProcess);
+}
+
 static void cleanup(void) {
+    remove_service();
     RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"NetMet");
     RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run", L"NetMet");
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\NetMet");

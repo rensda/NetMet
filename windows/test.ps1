@@ -75,6 +75,7 @@ $exe = "$folder\NetMet.exe"
 $shortcut = "$([Environment]::GetFolderPath('Programs'))\NetMet.lnk"
 $settings = 'HKCU:\Software\NetMet'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$sensorEntry = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\NetMetSensors'
 $approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 
 function Step($text) { Write-Host "== $text" }
@@ -194,6 +195,10 @@ function Uninstall($name) {
     Assert (-not (Test-Path $settings)) 'The settings are gone'
     Assert ($null -eq (Value $run NetMet)) 'The autostart entry is gone'
     Assert ($null -eq (Value $approved NetMet)) 'The autostart switch is gone'
+    Assert (-not (Get-Service NetMetSensors -ErrorAction Ignore)) 'The sensor service is gone'
+    Assert (-not (Test-Path $sensorEntry)) 'The sensor service is no longer listed among the installed apps'
+    Assert (-not (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO')) 'The driver is gone'
+    WaitFor 'The folder of the sensor service is gone' 20 { -not (Test-Path "$env:ProgramFiles\NetMet Sensoren") }
     Assert (@(Products).Count -eq 0) 'NetMet is no longer listed among the installed apps'
 }
 
@@ -272,6 +277,45 @@ try {
     CloseMenu
     Assert (@(Get-Process NetMet).Count -eq 1 -and (Get-Process NetMet).Id -eq $id) 'The second NetMet has quit'
 
+    Step 'All values'
+    function CloseNetMet {
+        [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
+        foreach ($i in 1..20) { if (Running) { Start-Sleep -Milliseconds 500 } }
+        Get-Process NetMet -ErrorAction Ignore | Stop-Process -Force
+    }
+    Assert ($null -eq (Get-Service NetMetSensors -ErrorAction Ignore)) 'Nobody gets the sensor service without asking for it'
+    # The driver has to match the processor, and the app offers it only there.
+    if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'X64') {
+        $errors = "$Output\sensors.log"
+        $setup = Start-Process "$folder\NetMetSensors.exe" -ArgumentList install, silent -PassThru -RedirectStandardError $errors
+        [void]$setup.Handle
+        if (-not $setup.WaitForExit(120000)) { throw 'Failed: the setup of the sensor service does not finish' }
+        Get-Content $errors | Write-Host
+        Assert ($setup.ExitCode -eq 0) "The sensor service was set up (exit code $($setup.ExitCode))"
+        $values = 'HKLM:\SOFTWARE\NetMet\Sensors'
+        WaitFor 'The sensor service writes values' 60 { $null -ne (Value $values Updated) }
+        $first = Value $values Updated
+        WaitFor 'The sensor service keeps measuring' 20 { (Value $values Updated) -gt $first }
+        Get-ItemProperty $values | Out-String | Write-Host # A virtual machine has no sensors.
+        & sc.exe qc NetMetSensors | Write-Host
+        & sc.exe qprivs NetMetSensors | Write-Host
+        $user = (Get-Acl $values).Access | Where-Object { $_.IdentityReference -match 'Users|Everyone|Authenticated' }
+        Assert (@($user | Where-Object { $_.RegistryRights -match 'SetValue|FullControl|WriteKey' }).Count -eq 0) 'Users cannot change the values'
+    }
+    CloseNetMet
+    Set-ItemProperty $settings shownSections ([string[]]('disk', 'gpu', 'videoMemory', 'cpuTemperature', 'gpuTemperature', 'boardTemperature')) -Type MultiString
+    Set-ItemProperty $settings temperatureUnit fahrenheit
+    Start-Process $exe
+    WaitFor 'NetMet is visible with all values' 30 { DisplayIsVisible }
+    $id = (Get-Process NetMet).Id
+    Start-Sleep 3
+    TaskbarScreenshot taskbar-all-values
+    [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
+    WaitFor 'A click opens the menu' 10 { MenuIsOpen }
+    Start-Sleep 1
+    Screenshot menu-all-values
+    CloseMenu
+
     Step 'Restart of the taskbar'
     $old = Taskbar
     Get-Process explorer | Stop-Process -Force
@@ -305,9 +349,7 @@ try {
     Assert (Running) 'NetMet still runs'
 
     Step 'Update'
-    [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero), 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
-    foreach ($i in 1..20) { if (Running) { Start-Sleep -Milliseconds 500 } }
-    Get-Process NetMet -ErrorAction Ignore | Stop-Process -Force
+    CloseNetMet
     Set-ItemProperty $settings TestSetting 'kept'
     Copy-Item "$UpdateFiles\right.xml" "$UpdateFiles\site\appcast-windows.xml"
     Start-Process $exe

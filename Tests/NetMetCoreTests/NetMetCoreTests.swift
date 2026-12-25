@@ -36,6 +36,19 @@ final class RateFormatterTests: XCTestCase {
         }
     }
 
+    func testDiskRatesAreInBytes() {
+        let cases: [(Double, String)] = [
+            (0, "0 kB/s"), (340_000, "340 kB/s"), (999_499, "999 kB/s"), (999_500, "1.0 MB/s"),
+            (12_340_000, "12.3 MB/s"), (99_960_000, "100 MB/s"), (999_500_000, "1.0 GB/s"), (1_240_000_000, "1.2 GB/s"),
+        ]
+        for (bytes, expected) in cases {
+            XCTAssertEqual(RateFormatter.string(bytes, peak: 0, unit: .bytes, locale: locale), expected)
+        }
+        XCTAssertEqual(RateFormatter.string(340_000, peak: 5_000_000, unit: .bytes, locale: locale), "0.3 MB/s")
+        // The same peak needs a larger unit in bits than in bytes.
+        XCTAssertEqual(RateFormatter.string(340_000, peak: 340_000, unit: .bits, locale: locale), "2.7 Mbit/s")
+    }
+
     func testUsesLocaleDecimalSeparator() {
         XCTAssertEqual(RateFormatter.string(1_500_000 / 8, peak: 0, locale: Locale(identifier: "de_DE")), "1,5 Mbit/s")
     }
@@ -194,5 +207,104 @@ final class PowerReadingTests: XCTestCase {
         let reading = PowerReader().read()
         print("power on this Mac: \(String(describing: reading)), \(PowerSource.read())")
         if let system = reading?.system { XCTAssertGreaterThan(system, 0) }
+    }
+}
+
+final class TemperatureFormatterTests: XCTestCase {
+    func testRoundsToWholeDegreesInBothUnits() {
+        let cases: [(Double, String, String)] = [
+            (52.2, "52 °C", "126 °F"), (99.5, "100 °C", "211 °F"), (100, "100 °C", "212 °F"),
+            (0, "0 °C", "32 °F"), (-0.4, "0 °C", "31 °F"), (-17.9, "-18 °C", "0 °F"),
+        ]
+        for (degrees, celsius, fahrenheit) in cases {
+            XCTAssertEqual(TemperatureFormatter.string(degrees, unit: .celsius), celsius)
+            XCTAssertEqual(TemperatureFormatter.string(degrees, unit: .fahrenheit), fahrenheit)
+        }
+    }
+}
+
+final class TemperatureReaderTests: XCTestCase {
+    func testAveragesOnlyPlausibleValues() {
+        let temperatures = Temperatures(cpuSensors: [50, 60, 0, 3.5, 10, 151], gpuSensors: [150, 50])
+        XCTAssertEqual(temperatures, Temperatures(cpu: 55, gpu: 100))
+        XCTAssertEqual(Temperatures(cpuSensors: [], gpuSensors: [2]), Temperatures())
+    }
+
+    func testKnowsWhichKeysBelongToWhat() {
+        let names = ["Tp01", "Te05", "Ts0S", "Ts0P", "Tg0f", "TB0T", "TW0P", "PSTR", "#KEY"]
+        XCTAssertEqual(names.filter(TemperatureReader.isCPUKey), ["Tp01", "Te05", "Ts0S"])
+        XCTAssertEqual(names.filter(TemperatureReader.isGPUKey), ["Tg0f"])
+    }
+
+    func testReadingNeverFailsBadly() {
+        let reader = TemperatureReader()
+        var first = Temperatures()
+        var second = Temperatures()
+        let clock = ContinuousClock()
+        let search = clock.measure { first = reader.read() }
+        let refresh = clock.measure { second = reader.read() }
+        print("temperatures on this Mac: \(first) in \(search), then \(second) in \(refresh)")
+        print("temperature keys on this Mac: \(reader.keys)")
+        for value in [first.cpu, first.gpu, second.cpu, second.gpu].compactMap({ $0 }) {
+            XCTAssertTrue((10...150).contains(value), "\(value)")
+        }
+    }
+}
+
+final class GPUReaderTests: XCTestCase {
+    func testReadsTheDriverStatistics() {
+        let statistics: [String: Any] = ["Device Utilization %": 34, "In use system memory": 3_000, "Alloc system memory": 9_000]
+        XCTAssertEqual(GPUReading(statistics: statistics, physicalMemory: 12_000),
+                       GPUReading(load: 0.34, memory: MemoryUsage(used: 3_000, total: 12_000)))
+    }
+
+    func testMissingAndImpossibleValuesAreLeftOut() {
+        XCTAssertNil(GPUReading(statistics: ["recoveryCount": 0], physicalMemory: 12_000))
+        XCTAssertNil(GPUReading(statistics: ["In use system memory": -1], physicalMemory: 12_000))
+        XCTAssertEqual(GPUReading(statistics: ["Device Utilization %": 101], physicalMemory: 12_000), GPUReading(load: 1))
+    }
+
+    func testReadingNeverFailsBadly() {
+        let reading = GPUReader().read()
+        print("GPU on this Mac: \(String(describing: reading))")
+        if let load = reading?.load { XCTAssertTrue((0...1).contains(load)) }
+        if let memory = reading?.memory { XCTAssertEqual(memory.total, ProcessInfo.processInfo.physicalMemory) }
+    }
+}
+
+final class DiskCountersTests: XCTestCase {
+    func testDiskImagesAreNoPhysicalDisks() {
+        let image = ["Physical Interconnect": "Virtual Interface", "Physical Interconnect Location": "File"]
+        XCTAssertFalse(DiskCounters.isPhysical(connection: image, device: [:]))
+        XCTAssertFalse(DiskCounters.isPhysical(connection: [:], device: ["Product Name": "Disk Image"]))
+        XCTAssertTrue(DiskCounters.isPhysical(connection: ["Physical Interconnect": "Apple Fabric"], device: ["Product Name": "APPLE SSD AP0512Z"]))
+        XCTAssertTrue(DiskCounters.isPhysical(connection: [:], device: [:]))
+    }
+
+    /// Only prints the result: in a virtual machine there may be no disk that counts.
+    func testCountersSeeARealWrite() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("NetMetTests-\(UUID().uuidString)")
+        XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: nil))
+        defer { try? FileManager.default.removeItem(at: file) }
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        // Past the file cache and onto the disk.
+        XCTAssertNotEqual(fcntl(handle.fileDescriptor, F_NOCACHE, 1), -1)
+        let data = Data(repeating: 0xa5, count: 20_000_000)
+
+        let before = DiskCounters.read()
+        try handle.write(contentsOf: data)
+        try handle.synchronize()
+        let after = DiskCounters.read()
+
+        var meter = RateMeter()
+        _ = meter.update(counters: before, time: 0)
+        let counted = meter.update(counters: after, time: 1)
+        print("wrote \(data.count) bytes, counted \(counted.upload) written and \(counted.download) read on \(after.count) disks: \(after)")
+        for (id, counters) in after {
+            guard let earlier = before[id] else { continue }
+            XCTAssertGreaterThanOrEqual(counters.received, earlier.received)
+            XCTAssertGreaterThanOrEqual(counters.sent, earlier.sent)
+        }
     }
 }

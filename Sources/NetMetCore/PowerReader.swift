@@ -46,8 +46,7 @@ public final class PowerReader {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
         guard service != 0 else { return nil }
         defer { IOObjectRelease(service) }
-        let property = IORegistryEntryCreateCFProperty(service, "PowerTelemetryData" as CFString, kCFAllocatorDefault, 0)
-        guard let values = property?.takeRetainedValue() as? [String: Any] else { return nil }
+        guard let values = IORegistry.dictionary("PowerTelemetryData", of: service) else { return nil }
         func watts(_ key: String) -> Double? {
             (values[key] as? NSNumber).map { Double($0.int64Value) / 1000 }.flatMap { (0...1000).contains($0) ? $0 : nil }
         }

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds the installer dist/windows/NetMet.msi. Runs on Ubuntu and needs Rust and the packages gcc-mingw-w64-x86-64, wixl and msitools.
+# Builds the installer dist/windows/NetMet.msi. Runs on Ubuntu and needs Rust, the .NET SDK
+# (8 or newer) and the packages gcc-mingw-w64-x86-64, wixl and msitools.
 # Usage: windows/package.sh <version>
 # NETMET_UPDATE_KEY replaces the public key that updates are checked against. If it is empty, the app has no update function.
 set -euo pipefail
@@ -11,8 +12,15 @@ target=x86_64-pc-windows-gnu
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-curl -sSfL --retry 3 -o "$work/winsparkle.zip" https://github.com/vslavik/winsparkle/releases/download/v0.9.4/WinSparkle-0.9.4.zip
-echo "6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976  $work/winsparkle.zip" | sha256sum --check --quiet
+fetch() { # <url> <sha256> <file>
+    curl -sSfL --retry 3 -o "$work/$3" "https://github.com/$1"
+    echo "$2  $work/$3" | sha256sum --check --quiet
+}
+fetch vslavik/winsparkle/releases/download/v0.9.4/WinSparkle-0.9.4.zip \
+    6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976 winsparkle.zip
+# The driver that reads the temperature of CPU and mainboard. A newer version also needs a new sensors/version.txt.
+fetch namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe \
+    1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032 PawnIO_setup.exe
 unzip -q "$work/winsparkle.zip" 'WinSparkle-0.9.4/*' -d "$work"
 
 NETMET_UPDATE_KEY=${NETMET_UPDATE_KEY-$(cat update-key.txt)}
@@ -23,6 +31,9 @@ cargo build --release --locked --target "$target" --target-dir ../dist/windows-b
 
 build=$work/files
 mkdir "$build"
+DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet build sensors/NetMetSensors.csproj -c Release --verbosity quiet \
+    -p:RestoreLockedMode=true -p:PawnIO="$work/PawnIO_setup.exe" -o "$work/sensors"
+cp "$work/sensors/NetMetSensors.exe" "$build/"
 cp "../dist/windows-build/$target/release/NetMet.exe" "$work/WinSparkle-0.9.4/x64/Release/WinSparkle.dll" "$build/"
 # Notepad shows them, so give them Windows line endings.
 sed 's/$/\r/' ../LICENSE > "$build/LICENSE.txt"

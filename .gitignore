@@ -2,3 +2,5 @@
 dist/
 .DS_Store
 windows/target/
+windows/sensors/**/bin/
+windows/sensors/**/obj/

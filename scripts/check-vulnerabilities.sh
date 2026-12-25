@@ -49,7 +49,16 @@ if ! grep -qE 'GHSA-43w2-9j62-hq99|RUSTSEC-2021-0003' "$tools/old.txt"; then
     cat "$tools/old.txt"
     report "The dependency scan does not recognize a known vulnerability in a crate."
 fi
-"$tools/osv-scanner" scan source -L Package.resolved -L windows/Cargo.lock || report "The dependency scan failed or found a vulnerability."
+# And for the packages of the sensor service. OSV does not know PawnIO, whose version windows/package.sh sets either.
+cat > "$tools/old/packages.lock.json" <<'LOCK'
+{"version": 1, "dependencies": {".NETFramework,Version=v4.7.2": {"Newtonsoft.Json": {"type": "Direct", "requested": "[12.0.3, )", "resolved": "12.0.3"}}}}
+LOCK
+"$tools/osv-scanner" scan source -L "$tools/old/packages.lock.json" > "$tools/old.txt" 2>&1 || true
+if ! grep -q GHSA-5crp-9r3c-p9vr "$tools/old.txt"; then
+    cat "$tools/old.txt"
+    report "The dependency scan does not recognize a known vulnerability in a NuGet package."
+fi
+"$tools/osv-scanner" scan source -L Package.resolved -L windows/Cargo.lock -L windows/sensors/packages.lock.json || report "The dependency scan failed or found a vulnerability."
 
 echo "== Secrets in the Git history"
 "$tools/gitleaks" git . --no-banner --redact || report "The secret scan failed or found a secret."

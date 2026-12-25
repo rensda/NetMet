@@ -123,6 +123,18 @@ pub struct Memory {
     pub total: u64,
 }
 
+/// How much of the time the busiest engine of a graphics card was running, from 0 to 1. The Task Manager counts the same way.
+/// `before` and `now` are running times in seconds, `elapsed` the time in between.
+pub fn busiest(before: &[f64], now: &[f64], elapsed: f64) -> Option<f64> {
+    (elapsed > 0.0).then(|| before.iter().zip(now).map(|(before, now)| (now - before) / elapsed).fold(0.0, f64::max).min(1.0))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TemperatureUnit {
+    Celsius,
+    Fahrenheit,
+}
+
 /// Windows only measures the flow into and out of the battery, not what the device
 /// takes from the cable. On battery, though, the outflow is the use of the whole device.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -161,15 +173,33 @@ impl Formatter {
     /// Formats a rate given in bytes per second as bits, for example "12.3 Mbit/s".
     /// The unit fits `peak`, the highest recent rate, rather than the momentary value.
     pub fn rate(&self, bytes_per_second: f64, peak: f64) -> String {
-        let bits = bytes_per_second * 8.0;
+        self.scaled(bytes_per_second * 8.0, peak * 8.0, ["kbit/s", "Mbit/s", "Gbit/s"])
+    }
+
+    /// The same for disks, which are measured in bytes, for example "12.3 MB/s".
+    pub fn disk_rate(&self, bytes_per_second: f64, peak: f64) -> String {
+        self.scaled(bytes_per_second, peak, ["kB/s", "MB/s", "GB/s"])
+    }
+
+    fn scaled(&self, value: f64, peak: f64, [kilo, mega, giga]: [&str; 3]) -> String {
         // The limits sit just below 1000 so that rounding never shows "1000 kbit/s".
-        let (value, unit) = match peak.max(bytes_per_second) * 8.0 {
-            peak if peak < 999_500.0 => (bits / 1e3, "kbit/s"),
-            peak if peak < 999_500_000.0 => (bits / 1e6, "Mbit/s"),
-            _ => (bits / 1e9, "Gbit/s"),
+        let (value, unit) = match peak.max(value) {
+            peak if peak < 999_500.0 => (value / 1e3, kilo),
+            peak if peak < 999_500_000.0 => (value / 1e6, mega),
+            _ => (value / 1e9, giga),
         };
-        let decimals = if unit == "kbit/s" || value >= 99.95 { 0 } else { 1 };
+        let decimals = if unit == kilo || value >= 99.95 { 0 } else { 1 };
         format!("{} {unit}", self.number(value, decimals))
+    }
+
+    /// In whole degrees, for example "52 °C".
+    pub fn temperature(&self, celsius: f64, unit: TemperatureUnit) -> String {
+        let (value, unit) = match unit {
+            TemperatureUnit::Celsius => (celsius, "°C"),
+            TemperatureUnit::Fahrenheit => (celsius * 1.8 + 32.0, "°F"),
+        };
+        // Adding zero turns "-0" into "0".
+        format!("{} {unit}", value.round() + 0.0)
     }
 
     /// One decimal below 100 watts, for example "8.4 W".
@@ -243,6 +273,39 @@ mod tests {
             assert_eq!(english().rate(bits / 8.0, 0.0), expected);
         }
         assert_eq!(Formatter { decimal: ",".into() }.rate(1_500_000.0 / 8.0, 0.0), "1,5 Mbit/s");
+    }
+
+    #[test]
+    fn disk_rates_are_in_bytes() {
+        for (rate, peak, expected) in [
+            (0.0, 0.0, "0 kB/s"),
+            (340_000.0, 0.0, "340 kB/s"),
+            (999_500.0, 0.0, "1.0 MB/s"),
+            (12_340_000.0, 0.0, "12.3 MB/s"),
+            (200_000.0, 5e6, "0.2 MB/s"),
+            (7_200_000_000.0, 0.0, "7.2 GB/s"),
+        ] {
+            assert_eq!(english().disk_rate(rate, peak), expected);
+        }
+    }
+
+    #[test]
+    fn temperatures_in_both_units() {
+        for (celsius, in_celsius, in_fahrenheit) in
+            [(52.4, "52 °C", "126 °F"), (100.0, "100 °C", "212 °F"), (-0.3, "0 °C", "31 °F"), (-17.8, "-18 °C", "0 °F")]
+        {
+            assert_eq!(english().temperature(celsius, TemperatureUnit::Celsius), in_celsius);
+            assert_eq!(english().temperature(celsius, TemperatureUnit::Fahrenheit), in_fahrenheit);
+        }
+    }
+
+    #[test]
+    fn the_busiest_engine_counts() {
+        assert_eq!(busiest(&[10.0, 5.0], &[10.5, 6.5], 2.0), Some(0.75));
+        assert_eq!(busiest(&[10.0], &[13.0], 2.0), Some(1.0), "never more than everything");
+        assert_eq!(busiest(&[10.0], &[0.0], 2.0), Some(0.0), "the driver was restarted");
+        assert_eq!(busiest(&[], &[], 2.0), Some(0.0));
+        assert_eq!(busiest(&[1.0], &[1.0], 0.0), None);
     }
 
     #[test]
