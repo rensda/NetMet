@@ -680,13 +680,18 @@ mod tests {
         looks.push((Look { layout: Layout::Combined, ..largest }, power));
         looks.push((look(vec![Section::Cpu]), None));
 
-        let (scale, width, row) = (2.0, 3600, 96);
+        let (scale, row) = (2.0, 96);
+        let mut images = Vec::new();
+        for (look, power) in &looks {
+            images.push([true, false].map(|dark| artist.display(&readings(*power), look, &formatter, scale, dark, false).unwrap()));
+        }
+        // One half for each taskbar.
+        let width = 2 * images.iter().flatten().map(|image| image.width as usize).max().unwrap();
         let mut canvas = vec![0u32; width * row * looks.len()];
-        for (index, (look, power)) in looks.iter().enumerate() {
-            for (dark, background, left) in [(true, 0x20, 0), (false, 0xEE, width / 2)] {
-                let mut image = artist.display(&readings(*power), look, &formatter, scale, dark, false).unwrap();
+        for (index, ((look, _), images)) in looks.iter().zip(&mut images).enumerate() {
+            for (image, (background, left)) in images.iter_mut().zip([(0x20, 0), (0xEE, width / 2)]) {
                 let (w, h) = (image.width as usize, image.height as usize);
-                assert!(w < width / 2 && h <= row, "{w}x{h}");
+                assert!(h <= row, "{h}");
                 let pixels = image.pixels();
                 assert!(pixels.iter().any(|pixel| pixel >> 24 == 255), "nothing drawn");
                 let mut edges = pixels[..w].iter().chain(&pixels[w * (h - 1)..]);
