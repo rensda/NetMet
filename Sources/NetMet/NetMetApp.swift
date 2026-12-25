@@ -8,7 +8,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let clock = ContinuousClock()
     private lazy var start = clock.now
+    private static let showGraphKey = "showGraph"
     private var meter = RateMeter()
+    private var history = RateHistory()
     private let selection = AdapterSelection()
     private var updater: SPUStandardUpdaterController?
 
@@ -35,9 +37,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let elapsed = start.duration(to: clock.now).components
         let time = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
         let rate = meter.update(counters: selection.filter(NetworkCounters.read()), time: time)
-        let upload = RateFormatter.string(rate.upload)
-        let download = RateFormatter.string(rate.download)
-        statusItem.button?.image = StatusImage.make(upload: upload, download: download)
+        history.append(rate)
+        updateImage()
+    }
+
+    private func updateImage() {
+        let rate = history.rates.last ?? .zero
+        let peak = history.recentPeak
+        let upload = RateFormatter.string(rate.upload, peak: peak.upload)
+        let download = RateFormatter.string(rate.download, peak: peak.download)
+        let showGraph = UserDefaults.standard.bool(forKey: Self.showGraphKey)
+        statusItem.button?.image = StatusImage.make(upload: upload, download: download, graph: showGraph ? history.rates : nil)
         statusItem.button?.setAccessibilityLabel("Download \(download), Upload \(upload)")
     }
 
@@ -57,6 +67,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
 
+        let graphItem = menu.addItem(withTitle: "Livegraph anzeigen", action: #selector(toggleGraph), keyEquivalent: "")
+        graphItem.target = self
+        graphItem.state = UserDefaults.standard.bool(forKey: Self.showGraphKey) ? .on : .off
         let loginItem = menu.addItem(withTitle: "Bei Anmeldung starten", action: #selector(toggleLoginItem), keyEquivalent: "")
         loginItem.target = self
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -71,6 +84,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleAdapter(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         selection.toggle(id)
+    }
+
+    @objc private func toggleGraph() {
+        let defaults = UserDefaults.standard
+        defaults.set(!defaults.bool(forKey: Self.showGraphKey), forKey: Self.showGraphKey)
+        updateImage()
     }
 
     /// Runs once, so unchecking the menu item later sticks. Copies outside an
@@ -98,32 +117,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.activate(ignoringOtherApps: true)
             NSAlert(error: error).runModal()
         }
-    }
-}
-
-/// Two right-aligned lines: upload above download.
-enum StatusImage {
-    private static let size = NSSize(width: 64, height: 22)
-    private static let attributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium),
-        .foregroundColor: NSColor.black,
-    ]
-
-    static func make(upload: String, download: String) -> NSImage {
-        let image = NSImage(size: size, flipped: false) { _ in
-            draw(arrow: "↑", text: upload, y: 11)
-            draw(arrow: "↓", text: download, y: 0)
-            return true
-        }
-        // macOS colors template images to match the menu bar.
-        image.isTemplate = true
-        return image
-    }
-
-    private static func draw(arrow: String, text: String, y: CGFloat) {
-        (arrow as NSString).draw(at: NSPoint(x: 0, y: y), withAttributes: attributes)
-        let width = (text as NSString).size(withAttributes: attributes).width
-        (text as NSString).draw(at: NSPoint(x: size.width - width, y: y), withAttributes: attributes)
     }
 }
 

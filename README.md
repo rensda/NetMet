@@ -16,6 +16,8 @@ open /Applications/NetMet.app
 
 Ein Klick auf die Anzeige öffnet das Menü. Dort lässt sich anhaken, welche Netzwerkadapter zählen. Neue Adapter zählen automatisch mit.
 
+„Livegraph anzeigen“ blendet neben den Zahlen den Verlauf der letzten 60 Sekunden ein: Download als Fläche, Upload als Linie.
+
 NetMet startet bei der Anmeldung automatisch mit, sobald es einmal aus dem Programme-Ordner geöffnet wurde. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
 
 ## Updates
@@ -33,4 +35,4 @@ Die App ist nicht von Apple notarisiert. macOS kann den ersten Start einer herun
 
 ## Was gemessen wird
 
-Der Verkehr der angehakten Adapter: WLAN, Ethernet und USB-Tethering, auch im lokalen Netz. Angaben in Byte pro Sekunde (1 MB = 1.000.000 Byte). VPN-Verkehr wird nicht doppelt gezählt.
+Der Verkehr der angehakten Adapter: WLAN, Ethernet und USB-Tethering, auch im lokalen Netz. Die Einheit (kbit/s, Mbit/s oder Gbit/s) richtet sich nach dem höchsten Wert der letzten 10 Sekunden, für Upload und Download getrennt. VPN-Verkehr wird nicht doppelt gezählt.

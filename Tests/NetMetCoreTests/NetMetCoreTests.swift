@@ -23,19 +23,44 @@ final class RateMeterTests: XCTestCase {
 }
 
 final class RateFormatterTests: XCTestCase {
+    private let locale = Locale(identifier: "en_US_POSIX")
+
     func testUnitsAndRounding() {
-        let locale = Locale(identifier: "en_US_POSIX")
+        // Input in bits per second.
         let cases: [(Double, String)] = [
-            (0, "0 KB/s"), (340_000, "340 KB/s"), (999_499, "999 KB/s"), (999_500, "1.0 MB/s"),
-            (12_340_000, "12.3 MB/s"), (99_960_000, "100 MB/s"), (999_500_000, "1.0 GB/s"),
+            (0, "0 kbit/s"), (340_000, "340 kbit/s"), (999_499, "999 kbit/s"), (999_500, "1.0 Mbit/s"),
+            (12_340_000, "12.3 Mbit/s"), (99_960_000, "100 Mbit/s"), (999_500_000, "1.0 Gbit/s"),
         ]
-        for (input, expected) in cases {
-            XCTAssertEqual(RateFormatter.string(input, locale: locale), expected)
+        for (bits, expected) in cases {
+            XCTAssertEqual(RateFormatter.string(bits / 8, peak: 0, locale: locale), expected)
         }
     }
 
     func testUsesLocaleDecimalSeparator() {
-        XCTAssertEqual(RateFormatter.string(1_500_000, locale: Locale(identifier: "de_DE")), "1,5 MB/s")
+        XCTAssertEqual(RateFormatter.string(1_500_000 / 8, peak: 0, locale: Locale(identifier: "de_DE")), "1,5 Mbit/s")
+    }
+
+    func testUnitFollowsRecentPeakAndDropsBackOnceTrafficCalmsDown() {
+        var history = RateHistory()
+        func shown(afterDownloading bytes: Double) -> String {
+            history.append(Rate(download: bytes, upload: 0))
+            return RateFormatter.string(bytes, peak: history.recentPeak.download, locale: locale)
+        }
+        XCTAssertEqual(shown(afterDownloading: 10_000), "80 kbit/s")
+        XCTAssertEqual(shown(afterDownloading: 5_000_000), "40.0 Mbit/s")
+        for _ in 1..<RateHistory.unitWindow {
+            XCTAssertEqual(shown(afterDownloading: 25_000), "0.2 Mbit/s")
+        }
+        XCTAssertEqual(shown(afterDownloading: 25_000), "200 kbit/s")
+    }
+
+    func testHistoryKeepsOnlyTheNewestRates() {
+        var history = RateHistory()
+        for second in 0...RateHistory.capacity {
+            history.append(Rate(download: Double(second), upload: 0))
+        }
+        XCTAssertEqual(history.rates.count, RateHistory.capacity)
+        XCTAssertEqual(history.rates.first?.download, 1)
     }
 }
 
