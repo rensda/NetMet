@@ -171,7 +171,7 @@ Gebaut wird unter Ubuntu, auch in WSL. Benötigt [Rust](https://rustup.rs) und d
 ```sh
 sudo apt install gcc-mingw-w64-x86-64 wixl msitools
 rustup target add x86_64-pc-windows-gnu
-windows/package.sh 0.0.0
+NETMET_UPDATE_KEY='' windows/package.sh 0.0.0
 ```
 
 Die MSI liegt danach unter `dist/windows/NetMet.msi`.
@@ -187,14 +187,14 @@ Einmalig einrichten:
 
 **Von Hand:** Für einen größeren Versionssprung bei GitHub unter Actions den Workflow „Release“ auf `main` starten und eine höhere Versionsnummer eingeben, zum Beispiel `1.3.0`.
 
-Beide Wege bauen die Apps für macOS und Windows mit DMG und MSI, signieren die Updates und veröffentlichen alles unter derselben Versionsnummer in einem Release.
+Beide Wege bauen die Apps für macOS und Windows mit DMG und MSI, signieren die Updates, prüfen die Signaturen und veröffentlichen alles unter derselben Versionsnummer in einem Release.
 
 ## Sicherheitsprüfung
 
-Der Workflow „Security“ läuft täglich und bei jedem Pull Request, nur mit Open-Source-Werkzeugen:
+Der Workflow „Security“ läuft täglich, bei jedem Pull Request und vor jedem Release, nur mit Open-Source-Werkzeugen:
 
 - [OSV-Scanner](https://github.com/google/osv-scanner): bekannte Schwachstellen in den Abhängigkeiten (Swift, Rust und .NET). WinSparkle und PawnIO kennt er nicht.
-- [Gitleaks](https://github.com/gitleaks/gitleaks): Schlüssel und Passwörter in der Git-Historie
+- [Gitleaks](https://github.com/gitleaks/gitleaks): Schlüssel und Passwörter in der Git-Historie, auch private Update-Schlüssel
 - [zizmor](https://github.com/zizmorcore/zizmor): unsichere Einstellungen in den Workflows
 - [Clang Static Analyzer](https://clang-analyzer.llvm.org) und AddressSanitizer: Speicherfehler im Code
 
