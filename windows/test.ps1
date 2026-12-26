@@ -67,14 +67,14 @@ public static string[] Windows() {
 [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
 public static void Click(Rect place) {
-    Note("click");
     SetCursorPos((place.Left + place.Right) / 2, (place.Top + place.Bottom) / 2);
+    Note("click on " + string.Join(" in ", At((place.Left + place.Right) / 2, (place.Top + place.Bottom) / 2)));
     mouse_event(2, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTDOWN
     mouse_event(4, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTUP
 }
 public static void RightClick(int x, int y) {
-    Note("click");
     SetCursorPos(x, y);
+    Note("right click on " + string.Join(" in ", At(x, y)));
     mouse_event(8, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_RIGHTDOWN
     mouse_event(16, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_RIGHTUP
 }
@@ -119,11 +119,12 @@ public static void Watch() {
         if (kind != 3 && id != 0) return;
         var name = new System.Text.StringBuilder(256);
         GetClassNameW(window, name, name.Capacity);
-        var what = kind == 3 ? "in front" : kind == 0x8000 ? "created" : kind == 0x8001 ? "destroyed" : kind == 0x8002 ? "shown" : "hidden";
-        if (kind == 3 || name.ToString() == "NetMetPanel") Note(name + " " + window.ToString("X") + " " + what);
+        var what = kind == 3 ? "in front" : kind == 8 ? "takes the mouse" : kind == 9 ? "leaves the mouse" : kind == 0x8000 ? "created" : kind == 0x8001 ? "destroyed" : kind == 0x8002 ? "shown" : "hidden";
+        if (kind < 0x8000 || name.ToString() == "NetMetPanel") Note(name + " " + window.ToString("X") + " " + what);
     };
     var watcher = new System.Threading.Thread(() => {
         SetWinEventHook(3, 3, IntPtr.Zero, callback, 0, 0, 0); // EVENT_SYSTEM_FOREGROUND
+        SetWinEventHook(8, 9, IntPtr.Zero, callback, 0, 0, 0); // EVENT_SYSTEM_CAPTURESTART and END
         SetWinEventHook(0x8000, 0x8003, IntPtr.Zero, callback, 0, 0, 0); // EVENT_OBJECT_CREATE to EVENT_OBJECT_HIDE
         Message message;
         while (GetMessageW(out message, IntPtr.Zero, 0, 0) > 0) { }
@@ -826,6 +827,14 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     Write-Host "Installed: $(InstalledVersion)"
     Get-Process NetMet, msiexec, explorer -ErrorAction Ignore | Format-Table Id, ProcessName, StartTime, MainWindowTitle | Out-String | Write-Host
     [Test.Native]::Windows() | Write-Host
+    $place = Bounds (Display)
+    if ($place) {
+        foreach ($i in 1, 2) {
+            Write-Host "NetMet used $((Get-Process NetMet).CPU) s of the processor, another click"
+            [Test.Native]::Click([Test.Native+Rect]@{ Left = $place.Left + 15; Right = $place.Left + 25; Top = $place.Top + 5; Bottom = $place.Top + 15 })
+            Start-Sleep 3
+        }
+    }
     [Test.Native]::Events() | Write-Host
     Write-Host "Taskbar: $(Taskbar), with FindWindow: $([Test.Native]::FindWindowW('Shell_TrayWnd', [IntPtr]::Zero))"
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
