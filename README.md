@@ -89,7 +89,9 @@ Auf dem Mac startet NetMet künftig bei der Anmeldung automatisch mit, sobald es
 
 Diese beiden Temperaturen gibt Windows nur an einen Treiber heraus. NetMet bringt dafür einen eigenen Dienst mit, der erst auf Wunsch eingerichtet wird: im Menü unter „Temperatur“ auf „CPU und Mainboard messen …“ klicken. Windows fragt einmal nach Administratorrechten.
 
-Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt die Temperaturen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Das Netzwerk nutzt er nicht, und Eingaben von anderen Programmen nimmt er nicht an.
+Die Dateien von NetMet tragen keine von Windows anerkannte Signatur, und ihr Ordner gehört dem angemeldeten Benutzer. Wer Administratorrechte erteilt, sollte dem Benutzerkonto also trauen, denn Schadsoftware dort könnte die Datei vorher austauschen.
+
+Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt die Temperaturen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Bringt ein Update einen neueren Dienst mit, bietet das Menü ganz oben an, ihn zu aktualisieren; auch das braucht Administratorrechte. Das Netzwerk nutzt er nicht, und Eingaben von anderen Programmen nimmt er nicht an.
 
 Entfernen lässt sich beides mit einem weiteren Klick auf denselben Menüpunkt oder in den Windows-Einstellungen unter „NetMet Sensoren“. Hat NetMet den Treiber dabei selbst installiert, fragt es, ob auch er weg soll, denn andere Messprogramme können ihn ebenfalls nutzen. Sonst lässt er sich in den Windows-Einstellungen unter „PawnIO“ entfernen.
 
@@ -109,7 +111,7 @@ Die Anzeige sitzt in der Taskleiste, normalerweise links neben dem Infobereich m
 
 Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Installation an ([Sparkle](https://sparkle-project.org)). Ein Punkt neben den Zahlen zeigt ein gefundenes Update an, installiert wird es über das Menü. Jedes Update und die Liste der Updates sind signiert; die App prüft beide Signaturen, die des Updates vor dem Entpacken, und lehnt andere ab. Selbst gebaute Versionen haben keine Update-Funktion.
 
-Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls täglich und mit demselben Schlüssel signiert. Ein gefundenes Update meldet es in einem eigenen Fenster statt mit einem Punkt.
+Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls täglich und mit demselben Schlüssel signiert. Signiert ist dort nur die MSI, nicht die Liste der Updates. NetMet startet den Installer deshalb mit festen Optionen und übernimmt keine aus der Liste. Ein gefundenes Update meldet es in einem eigenen Fenster statt mit einem Punkt.
 
 ## Was gemessen wird
 
@@ -133,7 +135,7 @@ Temperaturen, GPU-Werte und Watt kommen aus Schnittstellen, die Apple nicht doku
 
 Unter Windows gilt abweichend:
 
-- **CPU:** Die Auslastung aller Kerne nach `GetSystemTimes`. Der Task-Manager kann andere Werte zeigen.
+- **CPU:** Die Auslastung aller Kerne nach `GetSystemTimes`, bei mehreren Prozessorgruppen (mehr als 64 logische Prozessoren) über alle Gruppen summiert. Der Task-Manager kann andere Werte zeigen.
 - **RAM:** „In Verwendung“ wie im Task-Manager.
 - **Festplatte:** Alle eingebauten und angeschlossenen Laufwerke, im Menü mit ihren Laufwerksbuchstaben. Ein Speicherplatz steht dort als ein Laufwerk. Eingebundene Images stehen dort nicht, denn sie liegen auf anderen Laufwerken. Die Auswahl gilt, solange Windows das Laufwerk als dasselbe Gerät erkennt; an einem anderen Anschluss kann es als neues zählen. Zählt Windows nicht mit, ist der Wert ausgeblendet.
 - **GPU:** Die Auslastung des am stärksten beschäftigten Teils der Grafikkarte.
