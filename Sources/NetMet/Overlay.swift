@@ -5,13 +5,13 @@ import AppKit
 final class Overlay {
     /// Between 0 and `maximumTransparency`, so that the overlay never gets impossible to find.
     static let transparencyKey = "overlayTransparency"
-    static let maximumTransparency = 0.9
-    static let standardTransparency = 0.3
+    nonisolated static let maximumTransparency = 0.9
+    nonisolated static let standardTransparency = 0.3
     private static let enabledKey = "overlay"
     private static let originKey = "overlayOrigin"
-    static let padding = NSSize(width: 8, height: 4)
-    static let background = NSColor(white: 0.08, alpha: 0.85)
-    static let radius: CGFloat = 8
+    nonisolated static let padding = NSSize(width: 8, height: 4)
+    nonisolated static let background = NSColor(white: 0.08, alpha: 0.85)
+    nonisolated static let radius: CGFloat = 8
     /// Clear of the menu bar, also next to a notch.
     static let topMargin: CGFloat = 44
 

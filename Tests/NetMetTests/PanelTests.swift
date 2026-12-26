@@ -13,7 +13,7 @@ final class PanelSceneTests: XCTestCase {
             let value = sin(Double(index) * 12.9898 + Double(seed) * 78.233) * 43758.5
             return value - floor(value)
         }
-        func curve(_ value: (Int) -> Double) -> (Int) -> Double {
+        func curve(_ value: @escaping (Int) -> Double) -> (Int) -> Double {
             { second in
                 let place = Double(second) * 47 / 60
                 let index = min(47, Int(place)), next = min(47, index + 1)
