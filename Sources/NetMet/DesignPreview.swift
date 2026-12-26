@@ -4,6 +4,8 @@ import NetMetCore
 /// Small pictures of the designs for the menu, in the size of the menu bar.
 @MainActor
 enum DesignPreview {
+    nonisolated static let padding = NSSize(width: 4, height: 1)
+
     /// One picture per design, all of them equally wide, so that the names next to them line up.
     /// Everything else about `look` stays as it is.
     static func images(look: StatusImage) -> [Design: NSImage] {
@@ -16,17 +18,28 @@ enum DesignPreview {
             return (design, preview.make())
         }
         let width = images.map(\.1.size.width).max() ?? 0
-        return Dictionary(uniqueKeysWithValues: images.map { ($0, widened($1, to: width)) })
+        return Dictionary(uniqueKeysWithValues: images.map { ($0, plate($1, width: width)) })
     }
 
-    private static func widened(_ image: NSImage, to width: CGFloat) -> NSImage {
-        let result = NSImage(size: NSSize(width: width, height: image.size.height), flipped: false) { _ in
-            image.draw(in: NSRect(origin: .zero, size: image.size))
+    /// Places the picture on a plate, because the blue of a selected menu item would make it unreadable.
+    private static func plate(_ image: NSImage, width: CGFloat) -> NSImage {
+        let size = NSSize(width: width + 2 * padding.width, height: image.size.height + 2 * padding.height)
+        return NSImage(size: size, flipped: false) { rect in
+            NSColor.adapting(light: 0xE6E6E6, dark: 0x2B2B2B).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
+            (image.isTemplate ? tinted(image) : image).draw(in: NSRect(origin: NSPoint(x: padding.width, y: padding.height), size: image.size))
             return true
         }
-        // macOS colors template images to match the menu.
-        result.isTemplate = image.isTemplate
-        return result
+    }
+
+    /// macOS only colors a template image if nothing else is in the picture.
+    private nonisolated static func tinted(_ image: NSImage) -> NSImage {
+        NSImage(size: image.size, flipped: false) { rect in
+            image.draw(in: rect)
+            DesignImage.textColor.setFill()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
     }
 
     /// Made up, because real values can be zero, and then curves and rings would be empty.

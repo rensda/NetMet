@@ -407,7 +407,7 @@ final class StatusImageTests: XCTestCase {
             let previews = DesignPreview.images(look: StatusImage(readings: Readings(), sections: [.power], font: font, size: size))
             XCTAssertEqual(Set(previews.keys), Set(Design.allCases))
             XCTAssertEqual(Set(previews.values.map(\.size.width)).count, 1)
-            XCTAssertEqual(Set(previews.values.map(\.size.height)), [StatusImage.height])
+            XCTAssertEqual(Set(previews.values.map(\.size.height)), [StatusImage.height + 2 * DesignPreview.padding.height])
             // Every design looks different.
             XCTAssertEqual(Set(try previews.values.map { try XCTUnwrap($0.tiffRepresentation) }).count, Design.allCases.count)
         }
