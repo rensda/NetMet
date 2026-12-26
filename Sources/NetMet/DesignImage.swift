@@ -19,6 +19,8 @@ struct DesignImage {
         /// All units that can appear, so that the width never changes.
         var units: [String]
         var hasDecimals = false
+        /// Longest number without decimals to keep space for.
+        var digits = 3
         var color = DesignImage.textColor
     }
 
@@ -155,9 +157,9 @@ struct DesignImage {
         fitting(look.size.twoLines * (icon.isArrow ? 0.85 : 1.15), height: metrics.lineHeight)
     }
 
-    /// The space for the number, up to "99,9" or "100".
+    /// The space for the number, up to "99,9" or "100", or more digits in a small unit.
     private func numberWidth(_ value: Value, _ metrics: Metrics) -> CGFloat {
-        max(3 * metrics.digit + (value.hasDecimals ? metrics.separator : 0), metrics.number.width(of: value.number))
+        max(3 * metrics.digit + (value.hasDecimals ? metrics.separator : 0), CGFloat(value.digits) * metrics.digit, metrics.number.width(of: value.number))
     }
 
     private func unitFont(_ value: Value, _ metrics: Metrics) -> NSFont {
