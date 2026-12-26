@@ -117,23 +117,40 @@ final class OverlayShortcut {
         self.register = register
         shortcut = defaults.dictionary(forKey: Self.key).flatMap(Shortcut.init(stored:))
         registration = shortcut.flatMap { register($0) }
+        isActive = registration != nil
     }
 
     /// False if macOS refused the shortcut.
-    var isActive: Bool { registration != nil }
+    private(set) var isActive: Bool
 
     /// Returns false and keeps the old shortcut if macOS refuses the new one.
     func choose(_ new: Shortcut) -> Bool {
-        if new == shortcut, isActive { return true }
+        if new == shortcut, registration != nil { return true }
         guard let registration = register(new) else { return false }
         self.registration = registration
+        isActive = true
         shortcut = new
         defaults.set(new.stored, forKey: Self.key)
         return true
     }
 
+    /// The chosen keys, such as "⌃⌘K".
+    var keys: String? {
+        shortcut.map { isActive ? $0.title : "\($0.title) (nicht verfügbar)" }
+    }
+
+    /// While a new shortcut is recorded, the old one must reach the view and leave the overlay alone.
+    func pause() { registration = nil }
+
+    func resume() {
+        guard registration == nil else { return }
+        registration = shortcut.flatMap { register($0) }
+        isActive = registration != nil
+    }
+
     func remove() {
         registration = nil
+        isActive = false
         shortcut = nil
         defaults.removeObject(forKey: Self.key)
     }
@@ -141,13 +158,17 @@ final class OverlayShortcut {
 
 /// The window that waits for the keys of a new shortcut.
 @MainActor
-final class ShortcutPanel {
+final class ShortcutPanel: NSObject, NSWindowDelegate {
     private let panel: NSPanel
     private let recorder: ShortcutRecorder
 
     init(shortcut: OverlayShortcut) {
         recorder = ShortcutRecorder(shortcut: shortcut)
         panel = NSPanel(contentRect: recorder.frame, styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: true)
+        super.init()
+        // Until the window has the focus.
+        recorder.cancel()
+        panel.delegate = self
         panel.title = "Tastenkombination fürs Overlay"
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -158,7 +179,6 @@ final class ShortcutPanel {
     }
 
     func show() {
-        recorder.reset()
         let mouse = NSEvent.mouseLocation
         if let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main {
             let area = screen.visibleFrame
@@ -167,25 +187,121 @@ final class ShortcutPanel {
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(recorder)
     }
+
+    func windowDidBecomeKey(_ notification: Notification) { recorder.reset() }
+    func windowDidResignKey(_ notification: Notification) { recorder.cancel() }
 }
 
-/// Shows the keys while they are held and saves them once they are released. Otherwise they would switch the overlay right away.
-final class ShortcutRecorder: NSView {
-    static let hint = "Gewünschte Tasten drücken und loslassen. Die Kombination gilt in allen Programmen. ⌫ entfernt sie."
-    static let savedHint = "Gespeichert. Die Kombination gilt in allen Programmen. ⌫ entfernt sie."
-    static let removedHint = "Entfernt. Für eine neue Kombination die gewünschten Tasten drücken."
-    static let invalidHint = "Bitte ⌘ oder ⌃ dazunehmen oder eine Taste von F1 bis F20 wählen."
-    static let refusedHint = "macOS nimmt diese Kombination nicht an. Bitte eine andere wählen."
+/// Takes a new shortcut from the keyboard events of any view that has the focus. The view passes on what it gets in
+/// `performKeyEquivalent` (keys with ⌘ or ⌃), `keyDown`, `keyUp` and `flagsChanged`. The old shortcut does nothing
+/// meanwhile, so `cancel` has to follow when the view goes away or loses the focus.
+@MainActor
+final class ShortcutRecording {
+    enum Reaction {
+        /// `keys` and `hint` may have changed.
+        case handled
+        /// The shortcut was saved or removed. The recording can go or take another one.
+        case chosen
+        /// The user has pressed Escape. The old shortcut works again.
+        case done
+    }
 
-    var onClose: () -> Void = {}
-    let keysLabel = NSTextField(labelWithString: "")
-    let hintLabel = NSTextField(wrappingLabelWithString: "")
+    static let hint = "Tasten drücken und loslassen. ⌫ entfernt sie, Esc bricht ab."
+    static let savedHint = "Gespeichert. Gilt in allen Programmen."
+    static let removedHint = "Entfernt."
+    static let invalidHint = "Bitte ⌘ oder ⌃ dazunehmen oder F1 bis F20 wählen."
+    static let refusedHint = "macOS nimmt diese Tasten nicht an. Bitte andere wählen."
+
+    /// The keys that are held, otherwise the chosen ones.
+    private(set) var keys: String?
+    /// What to do, or what was wrong.
+    private(set) var hint = ShortcutRecording.hint
     private let shortcut: OverlayShortcut
-    /// Pressed, but not released yet.
+    /// Pressed, but not released yet. Holding the keys would otherwise switch the overlay right away.
     private var pending: Shortcut?
 
     init(shortcut: OverlayShortcut) {
         self.shortcut = shortcut
+        keys = shortcut.keys
+        shortcut.pause()
+    }
+
+    /// Leaves everything as it was, or as it was chosen last. Does no harm if the recording is done.
+    func cancel() {
+        pending = nil
+        shortcut.resume()
+        keys = shortcut.keys
+    }
+
+    func handle(_ event: NSEvent) -> Reaction {
+        switch event.type {
+        case .keyDown:
+            if !event.isARepeat { return press(event) }
+        case .keyUp:
+            if event.keyCode == pending?.keyCode { return save() }
+        case .flagsChanged:
+            let modifiers = event.modifierFlags.intersection(Shortcut.usableModifiers)
+            if pending != nil {
+                // While ⌘ is held, macOS does not report that another key was released.
+                if modifiers.isEmpty { return save() }
+            } else {
+                keys = modifiers.isEmpty ? shortcut.keys : Shortcut.title(of: modifiers)
+            }
+        default:
+            break
+        }
+        return .handled
+    }
+
+    private func press(_ event: NSEvent) -> Reaction {
+        if event.modifierFlags.isDisjoint(with: Shortcut.usableModifiers) {
+            switch Int(event.keyCode) {
+            case kVK_Escape:
+                cancel()
+                return .done
+            case kVK_Delete, kVK_ForwardDelete:
+                shortcut.remove()
+                finish(Self.removedHint)
+                return .chosen
+            default:
+                break
+            }
+        }
+        if let pressed = Shortcut(event: event) {
+            pending = pressed
+            keys = pressed.title
+            hint = Self.hint
+        } else {
+            finish(Self.invalidHint)
+        }
+        return .handled
+    }
+
+    private func save() -> Reaction {
+        guard let pending else { return .handled }
+        let isChosen = shortcut.choose(pending)
+        finish(isChosen ? Self.savedHint : Self.refusedHint)
+        return isChosen ? .chosen : .handled
+    }
+
+    private func finish(_ hint: String) {
+        pending = nil
+        keys = shortcut.keys
+        self.hint = hint
+    }
+}
+
+/// Shows the recording in a window of its own.
+final class ShortcutRecorder: NSView {
+    var onClose: () -> Void = {}
+    let keysLabel = NSTextField(labelWithString: "")
+    let hintLabel = NSTextField(wrappingLabelWithString: "")
+    private let shortcut: OverlayShortcut
+    private var recording: ShortcutRecording
+
+    init(shortcut: OverlayShortcut) {
+        self.shortcut = shortcut
+        recording = ShortcutRecording(shortcut: shortcut)
         super.init(frame: NSRect(x: 0, y: 0, width: 340, height: 120))
         keysLabel.font = .systemFont(ofSize: 28, weight: .medium)
         keysLabel.alignment = .center
@@ -197,70 +313,43 @@ final class ShortcutRecorder: NSView {
         hintLabel.frame = NSRect(x: 16, y: 14, width: 308, height: 44)
         addSubview(keysLabel)
         addSubview(hintLabel)
-        reset()
+        showRecording()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func reset() { show(Self.hint) }
+    func reset() {
+        recording = ShortcutRecording(shortcut: shortcut)
+        showRecording()
+    }
 
-    /// Shows the current shortcut with `hint` below it.
-    private func show(_ hint: String) {
-        pending = nil
-        keysLabel.stringValue = shortcut.shortcut?.title ?? "Keine"
-        hintLabel.stringValue = hint
+    func cancel() {
+        recording.cancel()
+        showRecording()
+    }
+
+    private func showRecording() {
+        keysLabel.stringValue = recording.keys ?? "Keine"
+        hintLabel.stringValue = recording.hint
+    }
+
+    private func record(_ event: NSEvent) {
+        switch recording.handle(event) {
+        case .handled, .chosen: showRecording()
+        case .done: onClose()
+        }
     }
 
     override var acceptsFirstResponder: Bool { true }
 
-    /// Keys with ⌘ or ⌃ arrive here, all others in `keyDown`.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return false }
-        press(event)
+        record(event)
         return true
     }
 
-    override func keyDown(with event: NSEvent) { press(event) }
-
-    override func keyUp(with event: NSEvent) {
-        if event.keyCode == pending?.keyCode { save() }
-    }
-
-    override func flagsChanged(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection(Shortcut.usableModifiers)
-        if pending != nil {
-            // While ⌘ is held, macOS does not report that another key was released.
-            if modifiers.isEmpty { save() }
-        } else if modifiers.isEmpty {
-            keysLabel.stringValue = shortcut.shortcut?.title ?? "Keine"
-        } else {
-            keysLabel.stringValue = Shortcut.title(of: modifiers)
-        }
-    }
-
-    private func press(_ event: NSEvent) {
-        guard !event.isARepeat else { return }
-        if event.modifierFlags.isDisjoint(with: Shortcut.usableModifiers) {
-            switch Int(event.keyCode) {
-            case kVK_Escape:
-                pending = nil
-                return onClose()
-            case kVK_Delete, kVK_ForwardDelete:
-                shortcut.remove()
-                return show(Self.removedHint)
-            default:
-                break
-            }
-        }
-        guard let pressed = Shortcut(event: event) else { return show(Self.invalidHint) }
-        pending = pressed
-        keysLabel.stringValue = pressed.title
-        hintLabel.stringValue = Self.hint
-    }
-
-    private func save() {
-        guard let pending else { return }
-        show(shortcut.choose(pending) ? Self.savedHint : Self.refusedHint)
-    }
+    override func keyDown(with event: NSEvent) { record(event) }
+    override func keyUp(with event: NSEvent) { record(event) }
+    override func flagsChanged(with event: NSEvent) { record(event) }
 }
