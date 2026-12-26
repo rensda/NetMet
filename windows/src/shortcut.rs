@@ -2,7 +2,7 @@
 
 use crate::look::SETTINGS;
 use crate::with_app;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -17,13 +17,12 @@ const CLASS: PCWSTR = w!("NetMetShortcut");
 const SHORTCUT: &str = "overlayShortcut";
 /// Tells this hot key from others of the same window. There are none so far.
 const ID: i32 = 1;
-const HINT: &str = "Gewünschte Tasten drücken und loslassen. Sie gelten in allen Programmen.\nEntf entfernt die Tastenkombination, Esc schließt das Fenster.";
+const HINT: &str = "Tasten drücken und loslassen. Entf entfernt sie, Esc bricht ab.";
 
 thread_local! {
     /// The window to choose the keys while it is open.
     static WINDOW: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
-    /// Pressed in it, but not released yet.
-    static PRESSED: Cell<Option<Shortcut>> = const { Cell::new(None) };
+    static RECORDER: RefCell<Option<Recorder>> = const { RefCell::new(None) };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,13 +61,13 @@ impl Shortcut {
         }
         let is_function_key = (VK_F1.0..=VK_F24.0).contains(&key.0);
         if !is_function_key && !modifiers.contains(MOD_CONTROL) && !modifiers.contains(MOD_ALT) {
-            return Err("Bitte mit Strg oder Alt kombinieren. Nur Funktionstasten gehen allein.".into());
+            return Err("Bitte Strg oder Alt dazunehmen oder eine Funktionstaste wählen.".into());
         }
         // AltGr is Ctrl and Alt for Windows.
         if modifiers.contains(MOD_CONTROL | MOD_ALT)
             && let Some(character) = character(modifiers, key, layout)
         {
-            return Err(format!("Damit wird das Zeichen {character} getippt (AltGr). Bitte andere Tasten wählen."));
+            return Err(format!("Damit wird {character} getippt (AltGr). Bitte andere Tasten wählen."));
         }
         Ok(Self { modifiers, key })
     }
@@ -145,6 +144,16 @@ impl Hotkey {
         let _ = unsafe { UnregisterHotKey(Some(self.window), ID) };
     }
 
+    /// While new keys are recorded, the old ones must reach the window and leave the overlay alone.
+    fn pause(&self) {
+        self.stop();
+    }
+
+    fn resume(&mut self) {
+        self.stop();
+        self.works = self.start();
+    }
+
     /// Keeps the old keys and returns false if another program already has the new ones.
     fn choose(&mut self, shortcut: Option<Shortcut>) -> bool {
         self.stop();
@@ -163,13 +172,125 @@ impl Hotkey {
         true
     }
 
+    /// The chosen keys, such as "Strg+Umschalt+F9".
+    pub fn keys(&self) -> Option<String> {
+        let title = self.shortcut?.title();
+        Some(if self.works { title } else { format!("{title} (nicht verfügbar)") })
+    }
+
     /// For the menu.
     pub fn title(&self) -> String {
-        match self.shortcut {
-            None => "Tastenkombination festlegen …".into(),
-            Some(shortcut) if self.works => format!("Tastenkombination: {} …", shortcut.title()),
-            Some(shortcut) => format!("Tastenkombination: {} (nicht verfügbar) …", shortcut.title()),
+        self.keys().map_or("Tastenkombination festlegen …".into(), |keys| format!("Tastenkombination: {keys} …"))
+    }
+}
+
+// MARK: Recorder
+
+/// Takes new keys from the keyboard messages of any window that has the focus. The old keys do nothing meanwhile, so
+/// `cancel` has to follow when the window closes or loses the focus.
+pub struct Recorder {
+    /// The keys that are held, otherwise the chosen ones.
+    pub keys: Option<String>,
+    /// What to do, or what was wrong.
+    pub hint: String,
+    /// Pressed, but not released yet.
+    pressed: Option<Shortcut>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Reaction {
+    /// The message is for the window.
+    Ignored,
+    /// `keys` and `hint` may have changed.
+    Handled,
+    /// The keys were saved or removed and work from now on. The recorder can go or take others.
+    Chosen,
+    /// The user has pressed Escape. The old keys work again.
+    Done,
+}
+
+impl Recorder {
+    pub fn new(hotkey: &Hotkey) -> Self {
+        hotkey.pause();
+        Self { keys: hotkey.keys(), hint: HINT.into(), pressed: None }
+    }
+
+    /// Leaves everything as it was, or as it was chosen last. Does no harm if the recorder is done.
+    pub fn cancel(&mut self, hotkey: &mut Hotkey) {
+        self.pressed = None;
+        hotkey.resume();
+        self.keys = hotkey.keys();
+    }
+
+    pub fn handle(&mut self, hotkey: &mut Hotkey, message: u32, wparam: WPARAM, lparam: LPARAM) -> Reaction {
+        let key = VIRTUAL_KEY(wparam.0 as u16);
+        match message {
+            // Closes the window as usual.
+            WM_SYSKEYDOWN if key == VK_F4 => return Reaction::Ignored,
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                let is_repeated = lparam.0 >> 30 & 1 != 0;
+                if !is_repeated {
+                    // SAFETY: Plain call.
+                    let is_down = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0.into()) } < 0;
+                    let modifiers = [(VK_CONTROL, MOD_CONTROL), (VK_MENU, MOD_ALT), (VK_SHIFT, MOD_SHIFT)]
+                        .into_iter()
+                        .filter(|(key, _)| is_down(*key))
+                        .fold(HOT_KEY_MODIFIERS(0), |all, (_, modifier)| all | modifier);
+                    return self.press(hotkey, modifiers, key);
+                }
+            }
+            WM_KEYUP | WM_SYSKEYUP => {
+                if let Some(shortcut) = self.pressed.take() {
+                    return self.choose(hotkey, Some(shortcut));
+                }
+            }
+            // Windows would beep because nothing takes these characters.
+            WM_CHAR | WM_SYSCHAR => {}
+            _ => return Reaction::Ignored,
         }
+        Reaction::Handled
+    }
+
+    fn press(&mut self, hotkey: &mut Hotkey, modifiers: HOT_KEY_MODIFIERS, key: VIRTUAL_KEY) -> Reaction {
+        let is_alone = modifiers.0 == 0;
+        match key {
+            VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN | VK_CAPITAL | VK_NUMLOCK | VK_SCROLL => {}
+            VK_ESCAPE if is_alone => {
+                self.cancel(hotkey);
+                return Reaction::Done;
+            }
+            VK_DELETE | VK_BACK if is_alone => return self.choose(hotkey, None),
+            // SAFETY: Plain call.
+            _ => match Shortcut::new(modifiers, key, unsafe { GetKeyboardLayout(0) }) {
+                // They only count once released. Otherwise holding them would switch the overlay right away.
+                Ok(shortcut) => {
+                    self.pressed = Some(shortcut);
+                    (self.keys, self.hint) = (Some(shortcut.title()), HINT.into());
+                }
+                Err(reason) => {
+                    self.pressed = None;
+                    (self.keys, self.hint) = (hotkey.keys(), reason);
+                }
+            },
+        }
+        Reaction::Handled
+    }
+
+    fn choose(&mut self, hotkey: &mut Hotkey, shortcut: Option<Shortcut>) -> Reaction {
+        self.pressed = None;
+        let is_chosen = hotkey.choose(shortcut);
+        self.keys = hotkey.keys();
+        self.hint = match shortcut {
+            _ if !is_chosen => "Diese Tasten nutzt schon ein anderes Programm.",
+            Some(_) => "Gespeichert. Gilt in allen Programmen.",
+            None => "Entfernt.",
+        }
+        .into();
+        if !is_chosen {
+            hotkey.pause();
+            return Reaction::Handled;
+        }
+        Reaction::Chosen
     }
 }
 
@@ -198,7 +319,7 @@ fn create() -> Result<()> {
 
         let dpi = GetDpiForWindow(window).max(96);
         let pixels = |units: i32| units * dpi as i32 / 96;
-        let (width, height, margin) = (pixels(440), pixels(116), pixels(14));
+        let (width, height, margin) = (pixels(440), pixels(80), pixels(14));
         let label_style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(SS_CENTER.0 | SS_NOPREFIX.0);
         let (inner_width, inner_height) = (width - 2 * margin, height - 2 * margin);
         let label = CreateWindowExW(
@@ -223,7 +344,9 @@ fn create() -> Result<()> {
             let font = CreateFontIndirectW(&metrics.lfMessageFont);
             SendMessageW(label, WM_SETFONT, Some(WPARAM(font.0 as usize)), None);
         }
-        show_chosen(HINT);
+        // In case the window does not get the focus.
+        start();
+        cancel();
 
         let mut area = RECT { left: 0, top: 0, right: width, bottom: height };
         AdjustWindowRectExForDpi(&mut area, style, false, extended, dpi)?;
@@ -241,74 +364,46 @@ fn label() -> Option<HWND> {
     unsafe { FindWindowExW(Some(WINDOW.get()), None, w!("STATIC"), None) }.ok()
 }
 
-fn show(keys: &str, text: &str) {
-    if let Some(label) = label() {
+fn show() {
+    let text = RECORDER.with_borrow(|recorder| {
+        recorder.as_ref().map(|recorder| format!("{}\n\n{}", recorder.keys.as_deref().unwrap_or("Keine Tastenkombination"), recorder.hint))
+    });
+    if let Some((label, text)) = label().zip(text) {
         // SAFETY: The window belongs to this thread.
-        let _ = unsafe { SetWindowTextW(label, &HSTRING::from(format!("{keys}\n\n{text}"))) };
+        let _ = unsafe { SetWindowTextW(label, &HSTRING::from(text)) };
     }
 }
 
-/// Shows the keys that are in use now.
-fn show_chosen(text: &str) {
-    let shortcut = with_app(|app| app.hotkey.shortcut).flatten();
-    show(&shortcut.map_or("Keine Tastenkombination".into(), Shortcut::title), text);
+fn start() {
+    RECORDER.set(with_app(|app| Recorder::new(&app.hotkey)));
+    show();
 }
 
-fn choose(shortcut: Option<Shortcut>) {
-    match with_app(|app| app.hotkey.choose(shortcut)) {
-        Some(true) if shortcut.is_some() => show_chosen(&format!("Gespeichert. {HINT}")),
-        Some(true) => show_chosen(HINT),
-        _ => show_chosen("Diese Tasten nutzt schon ein anderes Programm. Bitte andere wählen."),
-    }
+fn cancel() {
+    RECORDER.with_borrow_mut(|recorder| recorder.as_mut().and_then(|recorder| with_app(|app| recorder.cancel(&mut app.hotkey))));
+    show();
 }
 
-fn press(window: HWND, key: VIRTUAL_KEY) {
-    // SAFETY: Plain call.
-    let is_down = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0.into()) } < 0;
-    let modifiers = [(VK_CONTROL, MOD_CONTROL), (VK_MENU, MOD_ALT), (VK_SHIFT, MOD_SHIFT)]
-        .into_iter()
-        .filter(|(key, _)| is_down(*key))
-        .fold(HOT_KEY_MODIFIERS(0), |all, (_, modifier)| all | modifier);
-    let is_alone = modifiers.0 == 0;
-    match key {
-        VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN | VK_CAPITAL | VK_NUMLOCK | VK_SCROLL => {}
-        VK_ESCAPE if is_alone => {
-            // SAFETY: The window belongs to this thread.
-            let _ = unsafe { DestroyWindow(window) };
-        }
-        VK_DELETE | VK_BACK if is_alone => choose(None),
-        // SAFETY: Plain call.
-        _ => match Shortcut::new(modifiers, key, unsafe { GetKeyboardLayout(0) }) {
-            // They only count once released. Otherwise holding them would switch the overlay right away.
-            Ok(shortcut) => {
-                PRESSED.set(Some(shortcut));
-                show(&shortcut.title(), HINT);
-            }
-            Err(reason) => {
-                PRESSED.set(None);
-                show_chosen(&reason);
-            }
-        },
-    }
+fn record(message: u32, wparam: WPARAM, lparam: LPARAM) -> Reaction {
+    RECORDER
+        .with_borrow_mut(|recorder| {
+            let recorder = recorder.as_mut()?;
+            with_app(|app| recorder.handle(&mut app.hotkey, message, wparam, lparam))
+        })
+        .unwrap_or(Reaction::Ignored)
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    let key = VIRTUAL_KEY(wparam.0 as u16);
     match message {
-        // Alt+F4 closes the window as usual.
-        WM_KEYDOWN | WM_SYSKEYDOWN if message == WM_KEYDOWN || key != VK_F4 => {
-            let is_repeated = lparam.0 >> 30 & 1 != 0;
-            if !is_repeated {
-                press(window, key);
-            }
-        }
-        WM_KEYUP | WM_SYSKEYUP => {
-            if let Some(shortcut) = PRESSED.take() {
-                choose(Some(shortcut));
-            }
-        }
-        // Windows would beep because there is no menu for these keys.
-        WM_SYSCHAR => {}
+        WM_KEYFIRST..=WM_KEYLAST => match record(message, wparam, lparam) {
+            // SAFETY: Passes on what Windows sent.
+            Reaction::Ignored => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
+            Reaction::Handled | Reaction::Chosen => show(),
+            // SAFETY: The window belongs to this thread.
+            Reaction::Done => drop(unsafe { DestroyWindow(window) }),
+        },
+        WM_SETFOCUS => start(),
+        WM_KILLFOCUS => cancel(),
         WM_DESTROY => {
             if let Some(label) = label() {
                 // SAFETY: The font was made for this window, which is about to go. Windows ignores a missing one.
@@ -317,7 +412,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
                     let _ = DeleteObject(HGDIOBJ(font.0 as *mut _));
                 }
             }
-            PRESSED.set(None);
+            RECORDER.set(None);
             WINDOW.set(HWND::default());
         }
         // SAFETY: Passes on what Windows sent.
@@ -367,5 +462,22 @@ mod tests {
         assert_eq!(Shortcut { modifiers: MOD_CONTROL | MOD_ALT | MOD_SHIFT, key: VK_F9 }.title(), "Strg+Alt+Umschalt+F9");
         assert_eq!(Shortcut { modifiers: MOD_CONTROL, key: VK_O }.title(), "Strg+O");
         assert_ne!(key_name(VK_LEFT), key_name(VK_NUMPAD4));
+    }
+
+    #[test]
+    fn the_recorder_explains_what_to_do() {
+        let shortcut = Shortcut { modifiers: MOD_CONTROL | MOD_SHIFT, key: VK_F9 };
+        let mut hotkey = Hotkey { window: HWND::default(), shortcut: Some(shortcut), works: true };
+        let mut recorder = Recorder::new(&hotkey);
+        assert_eq!(recorder.keys.as_deref(), Some("Strg+Umschalt+F9"));
+        assert_eq!(recorder.press(&mut hotkey, HOT_KEY_MODIFIERS(0), VK_O), Reaction::Handled);
+        assert!(recorder.hint.contains("Strg oder Alt"));
+
+        recorder.press(&mut hotkey, MOD_CONTROL, VK_O);
+        assert_eq!(recorder.keys.as_deref(), Some("Strg+O"));
+        assert_eq!((recorder.hint.as_str(), hotkey.shortcut), (HINT, Some(shortcut)), "it only counts once released");
+        assert_eq!(recorder.press(&mut hotkey, HOT_KEY_MODIFIERS(0), VK_ESCAPE), Reaction::Done);
+        assert_eq!(recorder.handle(&mut hotkey, WM_SYSKEYDOWN, WPARAM(VK_F4.0.into()), LPARAM(0)), Reaction::Ignored);
+        assert_eq!(recorder.handle(&mut hotkey, WM_PAINT, WPARAM(0), LPARAM(0)), Reaction::Ignored);
     }
 }

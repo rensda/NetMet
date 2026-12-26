@@ -576,6 +576,22 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     Start-Sleep 1
     Assert ((Value $settings overlayShortcut) -eq 0x60078) 'A letter alone is refused'
     Screenshot overlay-shortcut-refused
+    [Test.Native]::Press((0x11, 0x10, 0x78))
+    Start-Sleep 1
+    Assert ((Overlay) -ne [IntPtr]::Zero) 'The old keys do not switch the overlay while the window waits for new ones'
+    $corner = New-Object Test.Native+Rect -Property @{ Left = $screen.Right - 40; Top = $screen.Top + 300; Right = $screen.Right - 20; Bottom = $screen.Top + 320 }
+    [Test.Native]::Click($corner)
+    [Test.Native]::Press((0x11, 0x10, 0x78))
+    WaitFor 'They do once the window has lost the focus' 5 { (Overlay) -eq [IntPtr]::Zero }
+    [Test.Native]::Press((0x11, 0x10, 0x78))
+    WaitFor 'The overlay is back' 5 { (Overlay) -ne [IntPtr]::Zero }
+    # The other program now covers the window. The menu brings it back to the front.
+    OpenOverlayMenu
+    [Test.Native]::Click((MenuItem 'Tastenkombination*').Place)
+    WaitFor 'The menu closes' 10 { -not (MenuIsOpen) }
+    Start-Sleep 1
+    [Test.Native]::Click((New-Object Test.Native+Rect -Property @{ Left = $window.Left; Top = $window.Top; Right = $window.Right; Bottom = $window.Bottom }))
+    Start-Sleep 1
     [Test.Native]::Press((0x12, 0x10, 0x4F)) # Alt+Shift+O
     WaitFor 'NetMet remembers the new keys' 5 { (Value $settings overlayShortcut) -eq 0x5004F }
     Assert ((Overlay) -ne [IntPtr]::Zero) 'Choosing the keys does not switch the overlay'
