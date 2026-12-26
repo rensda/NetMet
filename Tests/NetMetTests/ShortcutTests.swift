@@ -11,9 +11,13 @@ final class ShortcutTests: XCTestCase {
         return defaults
     }
 
-    private func event(_ type: NSEvent.EventType = .keyDown, _ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [], _ characters: String = "") throws -> NSEvent {
+    private func event(_ type: NSEvent.EventType, _ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [], _ characters: String = "") throws -> NSEvent {
         try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
                                        characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+    }
+
+    private func event(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [], _ characters: String = "") throws -> NSEvent {
+        try event(.keyDown, keyCode, modifiers, characters)
     }
 
     func testTitleHasTheOrderOfMacOS() throws {
