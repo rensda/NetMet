@@ -43,8 +43,8 @@ const DISTANCE: f32 = 12.0;
 const CLICK_TIME: Duration = Duration::from_millis(500);
 
 thread_local! {
-    /// When the panel was closed the last time, and whether the current click on the display began with an open panel.
-    static CLOSED: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// When the panel closed because it lost the focus, and whether the current click on the display began with an open panel.
+    static LOST_FOCUS: Cell<Option<Instant>> = const { Cell::new(None) };
     static CLOSES: Cell<bool> = const { Cell::new(false) };
     /// The device of the last time.
     static DEVICE: Cell<Device> = const { Cell::new(Device::Network) };
@@ -120,6 +120,12 @@ pub fn open(anchor: Option<RECT>) {
             let _ = SetForegroundWindow(window);
         }
     }
+}
+
+/// Whether a click on the display is there to close the panel. `lost_focus` is how long ago the panel closed because of
+/// that. After Escape and all other ways to close it, a click opens it right away.
+fn is_closing_click(is_open: bool, lost_focus: Option<Duration>) -> bool {
+    is_open || lost_focus.is_some_and(|time| time < CLICK_TIME)
 }
 
 /// How large Windows shows text in addition to the scale of the screen, from 1 to 2.25.
@@ -272,8 +278,7 @@ fn decorate(window: HWND, dark: bool) {
 impl App {
     /// A mouse button goes down on the display. That decides whether the click opens or closes the panel.
     pub fn note_click(&mut self) {
-        let was_just_closed = CLOSED.get().is_some_and(|closed| closed.elapsed() < CLICK_TIME);
-        CLOSES.set(self.panel.is_some() || was_just_closed);
+        CLOSES.set(is_closing_click(self.panel.is_some(), LOST_FOCUS.take().map(|time| time.elapsed())));
     }
 
     pub fn close_panel(&mut self) {
@@ -285,7 +290,6 @@ impl App {
                 recorder.cancel(&mut self.hotkey);
             }
             DEVICE.set(panel.state.device());
-            CLOSED.set(Some(Instant::now()));
             // SAFETY: The window belongs to this thread. Its messages find the app borrowed and do nothing.
             let _ = unsafe { DestroyWindow(panel.window) };
             self.draw_overlay();
@@ -494,7 +498,10 @@ impl App {
             USE => panel.state.use_element(wparam.0 as i32, scene),
             FOCUS => panel.state.focus_element(wparam.0 as i32, scene),
             SLIDE => Effect::Transparency(wparam.0 as u32),
-            CLOSE => Effect::Close,
+            CLOSE => {
+                LOST_FOCUS.set(Some(Instant::now()));
+                Effect::Close
+            }
             _ => Effect::None,
         };
         if let Effect::Arrange(_) = effect {
@@ -612,6 +619,14 @@ mod tests {
         // A taskbar that hides leaves the whole screen free.
         let hidden = RECT { left: 0, top: 1032, right: 1920, bottom: 1080 };
         assert_eq!(place(hidden, 900, (640, 647), RECT { bottom: 1080, ..SCREEN }, 12).1, 373);
+    }
+
+    #[test]
+    fn only_the_click_that_took_the_focus_keeps_the_panel_closed() {
+        assert!(is_closing_click(true, None));
+        assert!(is_closing_click(false, Some(Duration::from_millis(20))), "this click has just closed it");
+        assert!(!is_closing_click(false, Some(Duration::from_secs(1))));
+        assert!(!is_closing_click(false, None), "closed with Escape");
     }
 
     #[test]

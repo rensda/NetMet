@@ -241,7 +241,6 @@ function ClickItem($key) {
 function ClosePanel {
     [Windows.Forms.SendKeys]::SendWait('{ESC}')
     WaitFor 'Escape closes the panel' 5 { -not (PanelIsOpen) }
-    Start-Sleep 1 # A click right after closing would belong to it.
 }
 # With real clicks, because Windows brings a window to the front only after those.
 function OpenPanel($page) {
@@ -406,6 +405,8 @@ try {
     Start-Sleep 1
     [Test.Native]::RightClick($place.Left + 20, $place.Top + 10)
     WaitFor 'A right click opens the panel as well' 10 { PanelIsOpen }
+    ClosePanel
+    OpenPanel # Without a pause. Only the click that takes the focus from the panel must not open it again.
     ClosePanel
     Start-Process $exe
     WaitFor 'Opening NetMet again opens the panel' 10 { PanelIsOpen }
@@ -597,6 +598,9 @@ try {
     Step 'Overlay'
     function Overlay { [Test.Native]::FindWindowW('NetMetOverlay', [IntPtr]::Zero) }
     function OpenOverlayPage {
+        # A program that is in front of everything as well can cover the overlay until the next refresh, for example
+        # when it gets the focus back from the panel. A click would hit that program.
+        WaitFor 'The overlay is in front' 5 { (OverlayColor).R -lt 200 }
         $place = Bounds (Overlay)
         [Test.Native]::RightClick($place.Left + 20, $place.Top + 10)
         WaitFor 'A click on the overlay opens the panel' 10 { PanelIsOpen }
