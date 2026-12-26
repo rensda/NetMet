@@ -67,11 +67,13 @@ public static string[] Windows() {
 [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
 public static void Click(Rect place) {
+    Note("click");
     SetCursorPos((place.Left + place.Right) / 2, (place.Top + place.Bottom) / 2);
     mouse_event(2, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTDOWN
     mouse_event(4, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTUP
 }
 public static void RightClick(int x, int y) {
+    Note("click");
     SetCursorPos(x, y);
     mouse_event(8, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_RIGHTDOWN
     mouse_event(16, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_RIGHTUP
@@ -92,6 +94,7 @@ public static void Release() {
 [DllImport("user32.dll")] static extern void keybd_event(byte key, byte code, uint flags, UIntPtr extra);
 /// Presses the keys together and releases them again.
 public static void Press(params byte[] keys) {
+    Note("keys");
     foreach (var key in keys) keybd_event(key, 0, 0, UIntPtr.Zero);
     System.Threading.Thread.Sleep(100);
     Array.Reverse(keys);
@@ -102,8 +105,35 @@ public static void Drag(int x, int y, int dx, int dy) {
     Release();
 }
 [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+delegate void EventCallback(IntPtr hook, uint kind, IntPtr window, int id, int child, uint thread, uint time);
+[DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, EventCallback callback, uint process, uint thread, uint flags);
+[StructLayout(LayoutKind.Sequential)] struct Message { public IntPtr Window; public uint Kind; public IntPtr W, L; public uint Time; public int X, Y; public uint Private; }
+[DllImport("user32.dll")] static extern int GetMessageW(out Message message, IntPtr window, uint first, uint last);
+static readonly System.Collections.Generic.List<string> events = new System.Collections.Generic.List<string>();
+static EventCallback callback;
+static void Note(string text) { lock (events) { events.Add(DateTime.UtcNow.ToString("HH:mm:ss.fff") + " " + text); } }
+/// The last times that a window came to the front or the panel appeared and disappeared. That is too short for a look now and then.
+public static string[] Events() { lock (events) { return events.GetRange(Math.Max(0, events.Count - 60), Math.Min(60, events.Count)).ToArray(); } }
+public static void Watch() {
+    callback = (hook, kind, window, id, child, thread, time) => {
+        if (kind != 3 && id != 0) return;
+        var name = new System.Text.StringBuilder(256);
+        GetClassNameW(window, name, name.Capacity);
+        var what = kind == 3 ? "in front" : kind == 0x8000 ? "created" : kind == 0x8001 ? "destroyed" : kind == 0x8002 ? "shown" : "hidden";
+        if (kind == 3 || name.ToString() == "NetMetPanel") Note(name + " " + window.ToString("X") + " " + what);
+    };
+    var watcher = new System.Threading.Thread(() => {
+        SetWinEventHook(3, 3, IntPtr.Zero, callback, 0, 0, 0); // EVENT_SYSTEM_FOREGROUND
+        SetWinEventHook(0x8000, 0x8003, IntPtr.Zero, callback, 0, 0, 0); // EVENT_OBJECT_CREATE to EVENT_OBJECT_HIDE
+        Message message;
+        while (GetMessageW(out message, IntPtr.Zero, 0, 0) > 0) { }
+    });
+    watcher.IsBackground = true;
+    watcher.Start();
+}
 '@
 [void][Test.Native]::SetProcessDpiAwarenessContext([IntPtr]-4)
+[Test.Native]::Watch()
 
 $Msi = (Resolve-Path $Msi).Path
 $UpdateFiles = (Resolve-Path $UpdateFiles).Path
@@ -406,8 +436,11 @@ try {
     [Test.Native]::RightClick($place.Left + 20, $place.Top + 10)
     WaitFor 'A right click opens the panel as well' 10 { PanelIsOpen }
     ClosePanel
-    OpenPanel # Without a pause. Only the click that takes the focus from the panel must not open it again.
-    ClosePanel
+    # Without a pause. Only the click that takes the focus from the panel must not open it again.
+    foreach ($i in 1..15) {
+        OpenPanel
+        ClosePanel
+    }
     Start-Process $exe
     WaitFor 'Opening NetMet again opens the panel' 10 { PanelIsOpen }
     Assert (@(Get-Process NetMet).Count -eq 1 -and (Get-Process NetMet).Id -eq $id) 'The second NetMet has quit'
@@ -793,6 +826,7 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     Write-Host "Installed: $(InstalledVersion)"
     Get-Process NetMet, msiexec, explorer -ErrorAction Ignore | Format-Table Id, ProcessName, StartTime, MainWindowTitle | Out-String | Write-Host
     [Test.Native]::Windows() | Write-Host
+    [Test.Native]::Events() | Write-Host
     Write-Host "Taskbar: $(Taskbar), with FindWindow: $([Test.Native]::FindWindowW('Shell_TrayWnd', [IntPtr]::Zero))"
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     Write-Host "At the place of the clock: $([Test.Native]::At($screen.Right - 100, $screen.Bottom - 20) -join ' in ')"
