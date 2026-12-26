@@ -77,6 +77,17 @@ impl Order {
         Self(Some(segments.iter().copied().chain(others).collect()))
     }
 
+    /// The order after one of these single segments has moved to the place of another one. All others stay where they are.
+    pub fn with_moved(&self, shown: &[Segment], from: usize, to: usize) -> Self {
+        let mut order = self.0.clone().unwrap_or(Segment::ALL.map(|segment| segment.0).to_vec());
+        if from != to {
+            order.retain(|segment| *segment != shown[from]);
+            let place = order.iter().position(|segment| *segment == shown[to]).unwrap_or(order.len());
+            order.insert(if to > from { (place + 1).min(order.len()) } else { place }, shown[from]);
+        }
+        Self(Some(order))
+    }
+
     /// The order after one of the shown groups has moved to the place of another one.
     fn moved(&self, slots: &[Slot], from: usize, to: usize) -> Self {
         let mut groups: Vec<_> = slots.iter().map(|slot| &slot.segments).collect();
@@ -231,6 +242,16 @@ mod tests {
         assert_eq!(sorted(&order, &[&[Network], &[Memory], &[Power], &[Cpu]]), [[Cpu], [Memory], [Network], [Power]]);
         let shown = slots(&[(&[Disk], 100), (&[Power], 40)]);
         assert_eq!(Order::default().moved(&shown, 0, 1).0.unwrap(), [Network, Power, Disk, Cpu, Gpu, Memory, Temperature, Board]);
+    }
+
+    #[test]
+    fn a_moved_tab_leaves_everything_else_in_place() {
+        let shown = [Network, Disk, Cpu, Memory];
+        let order = Order::default().with_moved(&shown, 2, 0);
+        assert_eq!(order.0.as_ref().unwrap(), &[Cpu, Network, Disk, Gpu, Memory, Temperature, Board, Power]);
+        let order = order.with_moved(&[Cpu, Network, Disk, Memory], 0, 3);
+        assert_eq!(order.0.as_ref().unwrap(), &[Network, Disk, Gpu, Memory, Cpu, Temperature, Board, Power]);
+        assert_eq!(order.with_moved(&shown, 1, 1), order);
     }
 
     #[test]

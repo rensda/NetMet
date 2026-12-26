@@ -128,6 +128,12 @@ impl Taskbar {
         }
     }
 
+    /// Where the display is on the screen, over the whole height of the taskbar.
+    pub fn area(&self) -> Option<RECT> {
+        let (bar, window) = (rect(self.bar)?, rect(self.window)?);
+        Some(RECT { left: window.left, right: window.right, ..bar })
+    }
+
     pub fn hide(&self) {
         // SAFETY: Accepts a window that is gone.
         let _ = unsafe { ShowWindow(self.window, SW_HIDE) };

@@ -61,6 +61,20 @@ struct Place {
 
 impl Artist {
     pub fn design(&self, readings: &Readings, look: &Look, formatter: &Formatter, scale: f32, dark: bool, solid: bool) -> Result<Image> {
+        self.groups(groups(readings, look, formatter, dark), readings, look, scale, dark, solid)
+    }
+
+    /// A small example of a design: without units, and only as wide as its numbers.
+    pub fn miniature(&self, readings: &Readings, look: &Look, formatter: &Formatter, scale: f32, dark: bool) -> Result<Image> {
+        if look.design == Design::Text {
+            return self.display(readings, look, formatter, scale, dark, false);
+        }
+        let mut groups = groups(readings, look, formatter, dark);
+        groups.iter_mut().for_each(|group| group.content.shorten());
+        self.groups(groups, readings, look, scale, dark, false)
+    }
+
+    fn groups(&self, groups: Vec<Group>, readings: &Readings, look: &Look, scale: f32, dark: bool, solid: bool) -> Result<Image> {
         let (small, large) = look.size.units();
         let style = Style { font: look.font, weight: self.weight(look.font, look.weight), symbol: small };
         let arrangement = Arrangement::new(look.design);
@@ -69,7 +83,7 @@ impl Artist {
 
         let mut x = arrangement.margin;
         let mut placed = Vec::new();
-        for group in groups(readings, look, formatter, dark) {
+        for group in groups {
             let size = canvas.fit(group.lines, if group.lines == 1 { large } else { small })?;
             let width = (canvas.width(&group.content, size)? + 2.0 * group.padding).ceil();
             placed.push((group, x, width, size));
@@ -241,25 +255,7 @@ impl Canvas<'_> {
     }
 
     fn icon(&self, icon: Icon, size: f32, left: f32, middle: f32, color: u32, alpha: f32) -> Result<()> {
-        let scale = size / Icon::SIZE;
-        let place = |(x, y): (f32, f32)| (left + x * scale, middle - size / 2.0 + y * scale);
-        for (ink, path) in icon.layers(self.look.icon_set) {
-            let segments: Vec<_> = segments(path)
-                .into_iter()
-                .map(|segment| match segment {
-                    Segment::Move(point) => Segment::Move(place(point)),
-                    Segment::Line(point) => Segment::Line(place(point)),
-                    Segment::Curve(first, second, end) => Segment::Curve(place(first), place(second), place(end)),
-                    Segment::Close => Segment::Close,
-                })
-                .collect();
-            match ink {
-                Ink::Line(width) => self.stroke(&segments, color, alpha, width * scale)?,
-                Ink::Fill => self.fill(&segments, color, alpha)?,
-                Ink::Shade => self.fill(&segments, color, alpha * Ink::SHADE)?,
-            }
-        }
-        Ok(())
+        self.artist.icon(icon.layers(self.look.icon_set), size, (left, middle), color, alpha)
     }
 
     /// Starts at the top and runs clockwise.
@@ -271,7 +267,7 @@ impl Canvas<'_> {
         // SAFETY: Drawing call between BeginDraw and EndDraw.
         unsafe { self.artist.target.DrawEllipse(&circle, &self.artist.brush(text_color(self.dark), 0.2)?, line, None) };
         if share > 0.0 {
-            self.stroke(&arc((x, y), radius, share.min(1.0) as f32), color, 1.0, line)?;
+            self.artist.stroke(&arc((x, y), radius, share.min(1.0) as f32), color, 1.0, line)?;
         }
         match inside {
             Inside::Icon(icon, color) => {
@@ -310,7 +306,7 @@ impl Canvas<'_> {
             };
             let (color, alpha) = if index < lit { (color, 1.0) } else { (text_color(self.dark), 0.17) };
             let bottom = bottom - index as f32 * SEGMENT_PITCH;
-            self.block(rect(place.left, bottom - SEGMENT_HEIGHT, place.left + SEGMENT_WIDTH, bottom), 0.8, color, alpha)?;
+            self.artist.block(rect(place.left, bottom - SEGMENT_HEIGHT, place.left + SEGMENT_WIDTH, bottom), 0.8, color, alpha)?;
         }
         Ok(())
     }
@@ -320,7 +316,7 @@ impl Canvas<'_> {
             // Along the bottom of the capsule, clear of its corners.
             return group.bars.iter().try_for_each(|(share, color)| {
                 let (left, length) = (x + GLASS_BAR_INSET, width - 2.0 * GLASS_BAR_INSET);
-                self.block(rect(left, HEIGHT - 3.5, left + length * *share as f32, HEIGHT - 1.0), 0.0, *color, 1.0)
+                self.artist.block(rect(left, HEIGHT - 3.5, left + length * *share as f32, HEIGHT - 1.0), 0.0, *color, 1.0)
             });
         }
         let count = group.bars.len() as f32;
@@ -328,8 +324,8 @@ impl Canvas<'_> {
         for (index, (share, color)) in group.bars.iter().enumerate() {
             let left = x + index as f32 * (length + BAR_GAP);
             let bar = |length| rect(left, HEIGHT - 1.0 - BAR_HEIGHT, left + length, HEIGHT - 1.0);
-            self.block(bar(length), BAR_HEIGHT / 2.0, text_color(self.dark), 0.2)?;
-            self.block(bar((length * *share as f32).max(BAR_HEIGHT)), BAR_HEIGHT / 2.0, *color, 1.0)?;
+            self.artist.block(bar(length), BAR_HEIGHT / 2.0, text_color(self.dark), 0.2)?;
+            self.artist.block(bar((length * *share as f32).max(BAR_HEIGHT)), BAR_HEIGHT / 2.0, *color, 1.0)?;
         }
         Ok(())
     }
@@ -338,13 +334,13 @@ impl Canvas<'_> {
         let area = rect(0.5, 1.0, width - 0.5, HEIGHT - 1.0);
         let rounded = D2D1_ROUNDED_RECT { rect: area, radiusX: CAPSULE_RADIUS, radiusY: CAPSULE_RADIUS };
         let (base, light) = if self.dark { (0.055, 0.007) } else { (0.6, 0.11) };
-        self.block(area, CAPSULE_RADIUS, 0xFFFFFF, base)?;
+        self.artist.block(area, CAPSULE_RADIUS, 0xFFFFFF, base)?;
         // Lighter towards the top, in steps too small to see.
-        self.clipped(area, CAPSULE_RADIUS, || {
+        self.artist.clipped(area, CAPSULE_RADIUS, || {
             const STEPS: usize = 8;
             (1..=STEPS).try_for_each(|step| {
                 let bottom = area.top + (area.bottom - area.top) * step as f32 / (STEPS + 1) as f32;
-                self.block(rect(area.left, area.top, area.right, bottom), 0.0, 0xFFFFFF, light)
+                self.artist.block(rect(area.left, area.top, area.right, bottom), 0.0, 0xFFFFFF, light)
             })
         })?;
         let border = if self.dark { self.artist.brush(0xFFFFFF, 0.12)? } else { self.artist.brush(0x000000, 0.1)? };
@@ -357,7 +353,7 @@ impl Canvas<'_> {
     fn tint(&self, values: &[f64], color: u32, x: f32, width: f32) -> Result<()> {
         let (alpha, radius) = self.arrangement.tint;
         let area = rect(x, 0.0, x + width, HEIGHT);
-        self.block(area, radius, color, alpha)?;
+        self.artist.block(area, radius, color, alpha)?;
         if values.len() < 2 {
             return Ok(());
         }
@@ -372,19 +368,53 @@ impl Canvas<'_> {
         }
         let mut fill = line.clone();
         fill.extend([Segment::Line((x + width, HEIGHT)), Segment::Line((start, HEIGHT)), Segment::Close]);
-        self.clipped(area, radius, || {
-            self.fill(&fill, color, 0.26)?;
-            self.stroke(&line, color, 0.45, 1.3)
+        self.artist.clipped(area, radius, || {
+            self.artist.fill(&fill, color, 0.26)?;
+            self.artist.stroke(&line, color, 0.45, 1.3)
         })
     }
+}
 
-    // MARK: Shapes
+// MARK: Shapes
 
-    fn clipped(&self, area: D2D_RECT_F, radius: f32, draw: impl FnOnce() -> Result<()>) -> Result<()> {
+/// The lengths of a line and the gap behind it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dash {
+    None,
+    Lines(f32, f32),
+    /// With round ends.
+    Dots(f32, f32),
+}
+
+impl Artist {
+    /// `place` is the middle of the left edge.
+    pub fn icon(&self, layers: &[(Ink, &str)], size: f32, place: (f32, f32), color: u32, alpha: f32) -> Result<()> {
+        let scale = size / Icon::SIZE;
+        let place = |(x, y): (f32, f32)| (place.0 + x * scale, place.1 - size / 2.0 + y * scale);
+        for (ink, path) in layers {
+            let segments: Vec<_> = segments(path)
+                .into_iter()
+                .map(|segment| match segment {
+                    Segment::Move(point) => Segment::Move(place(point)),
+                    Segment::Line(point) => Segment::Line(place(point)),
+                    Segment::Curve(first, second, end) => Segment::Curve(place(first), place(second), place(end)),
+                    Segment::Close => Segment::Close,
+                })
+                .collect();
+            match ink {
+                Ink::Line(width) => self.stroke(&segments, color, alpha, *width * scale)?,
+                Ink::Fill => self.fill(&segments, color, alpha)?,
+                Ink::Shade => self.fill(&segments, color, alpha * Ink::SHADE)?,
+            }
+        }
+        Ok(())
+    }
+
+    pub fn clipped(&self, area: D2D_RECT_F, radius: f32, draw: impl FnOnce() -> Result<()>) -> Result<()> {
         let rounded = D2D1_ROUNDED_RECT { rect: area, radiusX: radius, radiusY: radius };
         // SAFETY: Drawing calls between BeginDraw and EndDraw. The mask is released after the layer has taken it.
         unsafe {
-            let mask: ID2D1Geometry = self.artist.factory.CreateRoundedRectangleGeometry(&rounded)?.cast()?;
+            let mask: ID2D1Geometry = self.factory.CreateRoundedRectangleGeometry(&rounded)?.cast()?;
             let mut layer = D2D1_LAYER_PARAMETERS {
                 contentBounds: area,
                 geometricMask: ManuallyDrop::new(Some(mask)),
@@ -393,42 +423,53 @@ impl Canvas<'_> {
                 opacity: 1.0,
                 ..Default::default()
             };
-            self.artist.target.PushLayer(&layer, None);
+            self.target.PushLayer(&layer, None);
             ManuallyDrop::drop(&mut layer.geometricMask);
             let result = draw();
-            self.artist.target.PopLayer();
+            self.target.PopLayer();
             result
         }
     }
 
-    fn block(&self, area: D2D_RECT_F, radius: f32, color: u32, alpha: f32) -> Result<()> {
+    pub fn block(&self, area: D2D_RECT_F, radius: f32, color: u32, alpha: f32) -> Result<()> {
         let rounded = D2D1_ROUNDED_RECT { rect: area, radiusX: radius, radiusY: radius };
         // SAFETY: Drawing call between BeginDraw and EndDraw.
-        unsafe { self.artist.target.FillRoundedRectangle(&rounded, &self.artist.brush(color, alpha)?) };
+        unsafe { self.target.FillRoundedRectangle(&rounded, &self.brush(color, alpha)?) };
         Ok(())
     }
 
-    fn fill(&self, segments: &[Segment], color: u32, alpha: f32) -> Result<()> {
+    pub fn fill(&self, segments: &[Segment], color: u32, alpha: f32) -> Result<()> {
         let outline = self.outline(segments, true)?;
         // SAFETY: Drawing call between BeginDraw and EndDraw.
-        unsafe { self.artist.target.FillGeometry(&outline, &self.artist.brush(color, alpha)?, None) };
+        unsafe { self.target.FillGeometry(&outline, &self.brush(color, alpha)?, None) };
         Ok(())
     }
 
     /// With round ends.
-    fn stroke(&self, segments: &[Segment], color: u32, alpha: f32, width: f32) -> Result<()> {
-        let round = D2D1_STROKE_STYLE_PROPERTIES {
-            startCap: D2D1_CAP_STYLE_ROUND,
-            endCap: D2D1_CAP_STYLE_ROUND,
+    pub fn stroke(&self, segments: &[Segment], color: u32, alpha: f32, width: f32) -> Result<()> {
+        self.stroke_dashed(segments, color, alpha, width, &Dash::None)
+    }
+
+    pub fn stroke_dashed(&self, segments: &[Segment], color: u32, alpha: f32, width: f32, dash: &Dash) -> Result<()> {
+        let (cap, lengths) = match dash {
+            Dash::None => (D2D1_CAP_STYLE_ROUND, None),
+            Dash::Lines(line, gap) => (D2D1_CAP_STYLE_FLAT, Some([line / width, gap / width])),
+            Dash::Dots(line, gap) => (D2D1_CAP_STYLE_ROUND, Some([line / width, gap / width])),
+        };
+        let style = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: cap,
+            endCap: cap,
+            dashCap: cap,
             lineJoin: D2D1_LINE_JOIN_ROUND,
             miterLimit: 1.0,
+            dashStyle: if lengths.is_some() { D2D1_DASH_STYLE_CUSTOM } else { D2D1_DASH_STYLE_SOLID },
             ..Default::default()
         };
         let outline = self.outline(segments, false)?;
         // SAFETY: Drawing call between BeginDraw and EndDraw.
         unsafe {
-            let round = self.artist.factory.CreateStrokeStyle(&round, None)?;
-            self.artist.target.DrawGeometry(&outline, &self.artist.brush(color, alpha)?, width, &round);
+            let style = self.factory.CreateStrokeStyle(&style, lengths.as_ref().map(|lengths| &lengths[..]))?;
+            self.target.DrawGeometry(&outline, &self.brush(color, alpha)?, width, &style);
         }
         Ok(())
     }
@@ -439,7 +480,7 @@ impl Canvas<'_> {
         let begin = if filled { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW };
         // SAFETY: Plain calls with valid arguments. Every outline starts with a move.
         unsafe {
-            let path = self.artist.factory.CreatePathGeometry()?;
+            let path = self.factory.CreatePathGeometry()?;
             let sink = path.Open()?;
             sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
             let mut is_open = false;
