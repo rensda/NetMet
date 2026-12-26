@@ -235,12 +235,12 @@ fn opacity(transparency: u32) -> u8 {
 }
 
 /// Moves a window of `size` so that all of it is on the screen, or its upper left corner if it is too large.
-fn clamp((x, y): (i32, i32), (width, height): (i32, i32), screen: RECT) -> (i32, i32) {
+pub fn clamp((x, y): (i32, i32), (width, height): (i32, i32), screen: RECT) -> (i32, i32) {
     (x.min(screen.right - width).max(screen.left), y.min(screen.bottom - height).max(screen.top))
 }
 
 /// The screen that a window at `position` is on, or the closest one.
-fn screen((x, y): (i32, i32), (width, height): (i32, i32)) -> RECT {
+pub fn screen((x, y): (i32, i32), (width, height): (i32, i32)) -> RECT {
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     // SAFETY: `info` is valid and says how large it is.
     unsafe {

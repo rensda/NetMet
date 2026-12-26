@@ -1,10 +1,39 @@
-// Opens a full-screen window and checks that NetMet's overlay is in front of it, at the standard transparency.
+// Opens a full-screen window and checks that NetMet's overlay is in front of it, at the standard transparency,
+// and that the shortcut ⌃⌘K hides it and brings it back.
 // Usage: swift scripts/check-overlay.swift <png>
 import AppKit
 
 func fail(_ text: String) -> Never {
     print("Failed: \(text)")
     exit(1)
+}
+
+/// From front to back.
+func windowsOnScreen() -> [[String: Any]] {
+    CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+}
+
+/// The transparency tells the overlay from the menu bar item.
+func overlayIndex(in windows: [[String: Any]]) -> Int? {
+    windows.firstIndex {
+        $0[kCGWindowOwnerName as String] as? String == "NetMet" && abs(($0[kCGWindowAlpha as String] as? Double ?? 1) - 0.7) < 0.01
+    }
+}
+
+func pressShortcut() {
+    for isDown in [true, false] {
+        guard let key = CGEvent(keyboardEventSource: nil, virtualKey: 40, keyDown: isDown) else { fail("cannot create a key press") }
+        key.flags = [.maskControl, .maskCommand]
+        key.post(tap: .cghidEventTap)
+    }
+}
+
+func waitForOverlay(visible: Bool) {
+    let end = Date() + 5
+    while (overlayIndex(in: windowsOnScreen()) != nil) != visible {
+        if Date() > end { fail("after the shortcut, the overlay is \(visible ? "not back" : "still there")") }
+        RunLoop.current.run(until: Date() + 0.2)
+    }
 }
 
 let app = NSApplication.shared
@@ -17,15 +46,11 @@ app.activate(ignoringOtherApps: true)
 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { window.toggleFullScreen(nil) }
 DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
     guard window.styleMask.contains(.fullScreen), window.isOnActiveSpace else { fail("the test window is not in full screen") }
-    // From front to back.
-    let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+    let windows = windowsOnScreen()
     for window in windows {
         print(window[kCGWindowOwnerName as String] ?? "", window[kCGWindowLayer as String] ?? "", window[kCGWindowAlpha as String] ?? "", window[kCGWindowBounds as String] ?? "")
     }
-    // The transparency tells the overlay from the menu bar item.
-    let overlay = windows.firstIndex {
-        $0[kCGWindowOwnerName as String] as? String == "NetMet" && abs(($0[kCGWindowAlpha as String] as? Double ?? 1) - 0.7) < 0.01
-    }
+    let overlay = overlayIndex(in: windows)
     let fullScreen = windows.firstIndex { $0[kCGWindowNumber as String] as? Int == window.windowNumber }
     guard let fullScreen else { fail("the test window is not on the screen") }
     guard let overlay else { fail("the overlay is not on the screen") }
@@ -36,6 +61,15 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
     try? capture.run()
     capture.waitUntilExit()
     print("The overlay is in front of the full-screen window.")
+    guard CGPreflightPostEventAccess() else {
+        print("Not checked: the shortcut. macOS does not let this script press keys.")
+        exit(0)
+    }
+    pressShortcut()
+    waitForOverlay(visible: false)
+    pressShortcut()
+    waitForOverlay(visible: true)
+    print("The shortcut hides the overlay and brings it back.")
     exit(0)
 }
 app.run()

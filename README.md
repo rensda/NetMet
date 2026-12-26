@@ -92,6 +92,9 @@ Unter „Overlay“ blendet „Immer im Vordergrund anzeigen“ die Anzeige ein 
 - **Transparenz:** Ein Schieberegler stellt sie von 0 bis 90 % ein, voreingestellt sind 30 %. Sie gilt für Fläche und Werte gemeinsam. Auf dem Mac sitzt der Regler direkt im Menü, unter Windows öffnet der Menüpunkt „Transparenz“ ein kleines Fenster damit.
 - **Position:** Anfangs oben in der Mitte des Hauptbildschirms. Mit der linken Maustaste lässt es sich verschieben, auch auf einen anderen Bildschirm; NetMet merkt sich die Stelle.
 - **Menü:** Ein Rechtsklick auf das Overlay öffnet es, auch im Vollbild.
+- **Tastenkombination:** Sie schaltet das Overlay ein und aus, in allen Programmen und auch im Vollbild. Anfangs ist keine festgelegt. Unter „Overlay“ öffnet „Tastenkombination festlegen …“ ein kleines Fenster: die gewünschten Tasten drücken und loslassen. Die Entf- oder die Löschtaste entfernt die Kombination, Esc schließt das Fenster.
+
+Funktionstasten gelten auch allein, alle anderen Tasten nur zusammen mit ⌘ oder ⌃ auf dem Mac und mit Strg oder Alt unter Windows. Unter Windows nicht möglich sind F12 und Kombinationen mit Strg+Alt, die wie AltGr ein Zeichen schreiben, zum Beispiel @. Eine festgelegte Kombination kommt bei anderen Programmen nicht mehr an.
 
 Spiele im exklusiven Vollbild geben den Bildschirm unter Windows nicht frei, dort ist das Overlay nicht zu sehen. Im randlosen Fenstermodus erscheint es.
 
