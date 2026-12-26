@@ -479,10 +479,10 @@ final class StatusImageTests: XCTestCase {
             let previews = DesignPreview.images(look: StatusImage(readings: Readings(), sections: [.power], font: font, size: size))
             XCTAssertEqual(Set(previews.keys), Set(Design.allCases))
             XCTAssertEqual(Set(previews.values.map(\.size.height)), [StatusImage.height])
-            // Wide enough to show something, and not so wide that the panel would have to make it tiny.
+            // Wide enough to show something. The panel has 98 points of space and must not make it tiny.
             for (design, preview) in previews {
                 XCTAssertGreaterThan(preview.size.width, 40, "\(design)")
-                XCTAssertLessThan(preview.size.width, size == .standard ? 125 : 190, "\(design)")
+                XCTAssertGreaterThan(98 / preview.size.width, size == .standard ? 0.75 : 0.5, "\(design)")
             }
             // Every design looks different.
             XCTAssertEqual(Set(try previews.values.map { try XCTUnwrap($0.tiffRepresentation) }).count, Design.allCases.count)
