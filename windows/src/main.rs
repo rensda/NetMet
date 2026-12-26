@@ -50,6 +50,7 @@ const TIMER: usize = 1;
 const FIRST_TIMER: usize = 2;
 const HIDDEN_ADAPTERS: &str = "hiddenAdapters";
 const HIDDEN_DISKS: &str = "hiddenDisks";
+const UPDATE_SERVICE: &str = "Dienst für CPU und Mainboard aktualisieren …";
 
 struct App {
     window: HWND,
@@ -322,8 +323,14 @@ impl App {
         }
         let Some(taskbar) = &self.taskbar else { return };
         let Some(scale) = taskbar.scale() else { return taskbar.hide() };
-        let display = |solid| self.artist.display(&self.readings, &self.look, &self.formatter, scale, self.dark, solid);
-        // If Windows is short of memory, the old image stays until the next refresh.
+        let mut display = |solid| {
+            let draw = |artist: &Artist| artist.display(&self.readings, &self.look, &self.formatter, scale, self.dark, solid);
+            draw(&self.artist).or_else(|_| {
+                self.artist.renew()?;
+                draw(&self.artist)
+            })
+        };
+        // If it fails with a new target as well, the old image stays until the next refresh.
         let Ok(mut image) = display(false) else { return };
         let Some((x, covers_buttons)) = taskbar.find_place(image.width) else { return };
         if covers_buttons && let Ok(solid) = display(true) {
@@ -408,6 +415,13 @@ impl App {
         }
         menu.separator(root)?;
 
+        let service = sensors::service();
+        // An old service keeps running with system rights, so its update must not go unnoticed in a submenu.
+        if service == Service::Outdated {
+            menu.item(root, UPDATE_SERVICE, false, Action::Ask(sensors::set_up))?;
+            menu.separator(root)?;
+        }
+
         menu.text(root, "Netzwerkadapter")?;
         let mut adapters = sources::adapters();
         adapters.sort_by_key(|adapter| adapter.name.to_lowercase());
@@ -458,16 +472,13 @@ impl App {
             }
         }
         let temperature = menu.choices(root, "Temperatur", self.look.temperature, Action::TemperatureUnit)?;
-        let service = sensors::service();
         if service != Service::Unavailable {
             menu.separator(temperature)?;
         }
         match service {
             Service::Unavailable => {}
             Service::Missing => menu.item(temperature, "CPU und Mainboard messen …", false, Action::Ask(sensors::set_up))?,
-            Service::Outdated => {
-                menu.item(temperature, "Dienst für CPU und Mainboard aktualisieren …", false, Action::Ask(sensors::set_up))?
-            }
+            Service::Outdated => menu.item(temperature, UPDATE_SERVICE, false, Action::Ask(sensors::set_up))?,
             Service::Current => menu.item(temperature, "CPU und Mainboard messen …", true, Action::Ask(sensors::remove))?,
         }
         if self.readings.has(Section::VideoMemory) {
@@ -547,7 +558,11 @@ fn open_menu() {
             return None;
         }
         app.read_gpu_temperatures();
-        let menu = app.menu().ok();
+        let menu = app.menu().or_else(|_| {
+            app.artist.renew()?;
+            app.menu()
+        });
+        let menu = menu.ok();
         app.menu_is_open = menu.is_some();
         menu.map(|menu| (app.window, menu))
     });

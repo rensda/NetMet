@@ -209,6 +209,16 @@ final class PowerReadingTests: XCTestCase {
         XCTAssertEqual(PowerReading(source: source, system: 8, input: 8.7, surplus: [0.7]).battery, 0)
     }
 
+    func testOnlyDischargingCountsWhileMacOSDoesNotCharge() {
+        var source = plugged
+        source.isCharging = false
+        let cases: [(Double, Double)] = [(1, 0), (12, 0), (-0.9, 0), (-1, -1)]
+        for (surplus, battery) in cases {
+            XCTAssertEqual(PowerReading(source: source, system: 8, input: 8 + surplus, surplus: [surplus]).battery, battery, "\(surplus)")
+        }
+        XCTAssertEqual(PowerReading(source: plugged, system: 8, input: 8.7, surplus: [0.5]).battery, 0.5)
+    }
+
     func testWeakAdapterLetsTheBatteryHelp() {
         var source = plugged
         XCTAssertEqual(PowerReading(source: source, system: 30, input: 15, surplus: [-15]).battery, -15)
@@ -295,6 +305,65 @@ final class GPUReaderTests: XCTestCase {
     }
 }
 
+final class DiskSelectionTests: XCTestCase {
+    private let suite = "NetMetTests-\(UUID().uuidString)"
+    private lazy var defaults = UserDefaults(suiteName: suite)!
+    private lazy var selection = DiskSelection(key: "disks", defaults: defaults)
+    private let a = PhysicalDisks.key(serial: "S", path: "a")
+    private let b = PhysicalDisks.key(serial: "S", path: "b")
+    private let c = PhysicalDisks.key(serial: "S", path: "c")
+    private let other = PhysicalDisks.key(serial: "T", path: "a")
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    func testAnUncheckedDiskStaysSoWhenASecondOneWithItsSerialNumberComesAndGoes() {
+        selection.toggle(a, among: [a])
+        XCTAssertEqual(selection.hidden(among: [a, b]), [a])
+        XCTAssertEqual(selection.hidden(among: [a]), [a])
+        XCTAssertEqual(selection.hidden(among: [c]), [c], "at another port")
+        XCTAssertEqual(selection.hidden(among: [other]), [], "another disk at the same port")
+    }
+
+    func testADiskThatIsUncheckedNextToItsTwinStaysSoAlone() {
+        selection.toggle(a, among: [a, b])
+        XCTAssertEqual(selection.hidden(among: [a, b]), [a])
+        XCTAssertEqual(selection.hidden(among: [a]), [a])
+        XCTAssertEqual(selection.hidden(among: [b]), [])
+        selection.toggle(b, among: [b])
+        XCTAssertEqual(selection.hidden(among: [a, b]), [a, b])
+    }
+
+    func testCheckingADiskAgainForgetsIt() {
+        selection.toggle(a, among: [a])
+        selection.toggle(c, among: [c])
+        XCTAssertEqual(selection.hidden(among: [a]), [])
+        XCTAssertEqual(selection.hidden(among: [c]), [])
+        XCTAssertEqual(selection.hidden(among: [a, b]), [])
+
+        selection.toggle(a, among: [a])
+        selection.toggle(a, among: [a, b])
+        XCTAssertEqual(selection.hidden(among: [b]), [])
+        XCTAssertEqual(selection.hidden(among: [a, b]), [])
+    }
+
+    func testChoicesOfOlderVersionsStayValid() {
+        defaults.set(["S"], forKey: "disks")
+        XCTAssertEqual(selection.hidden(among: [a, other]), [a])
+        // Which one was meant is not known.
+        XCTAssertEqual(selection.hidden(among: [a, b]), [a, b])
+        selection.toggle(b, among: [a, b])
+        XCTAssertEqual(selection.hidden(among: [a, b]), [a])
+
+        defaults.set(["a", "d"], forKey: "disks")
+        XCTAssertEqual(selection.hidden(among: [a, b, "d", "e"]), [a, "d"])
+        selection.toggle(a, among: [a, b, "d"])
+        selection.toggle("d", among: [a, b, "d"])
+        XCTAssertEqual(selection.hidden(among: [a, b, "d", "e"]), [])
+    }
+}
+
 final class DiskTests: XCTestCase {
     func testDiskImagesAreNoPhysicalDisks() {
         let image = ["Physical Interconnect": "Virtual Interface", "Physical Interconnect Location": "File"]
@@ -304,9 +373,12 @@ final class DiskTests: XCTestCase {
         XCTAssertTrue(PhysicalDisks.isPhysical(connection: [:], device: [:]))
     }
 
-    func testDisksWithoutASerialNumberOfTheirOwnAreToldApartByTheirPlace() {
-        let disks: [(serial: String?, path: String)] = [("S1", "a"), ("DOCK", "b"), ("DOCK", "c"), (nil, "d"), (nil, "e")]
-        XCTAssertEqual(PhysicalDisks.keys(disks), ["S1", "b", "c", "d", "e"])
+    func testKeysHoldTheSerialNumberAndThePlace() {
+        let key = PhysicalDisks.key(serial: "DOCK", path: "IOService:/a")
+        XCTAssertEqual(PhysicalDisks.serial(ofKey: key), "DOCK")
+        XCTAssertEqual(PhysicalDisks.path(ofKey: key), "IOService:/a")
+        XCTAssertNil(PhysicalDisks.serial(ofKey: PhysicalDisks.key(serial: nil, path: "IOService:/a")))
+        XCTAssertEqual(PhysicalDisks.path(ofKey: "IOService:/a"), "IOService:/a")
     }
 
     func testTitlesNameTheVolumes() {

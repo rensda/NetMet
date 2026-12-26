@@ -103,7 +103,7 @@
         <mxCell id="sparkle" value="Sparkle" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=23;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
           <mxGeometry x="680" y="210" width="180" height="136" as="geometry"/>
         </mxCell>
-        <mxCell id="sparkle-text" value="sucht täglich Updates,&#xa;prüft die EdDSA-Signatur&#xa;vor dem Entpacken,&#xa;installiert NetMet.zip&#xa;(nur in Releases aktiv)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="sparkle">
+        <mxCell id="sparkle-text" value="sucht täglich Updates,&#xa;prüft die EdDSA-Signatur&#xa;von Liste und Update,&#xa;installiert NetMet.zip&#xa;(nur in Releases aktiv)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="sparkle">
           <mxGeometry x="0" y="48" width="180" height="60" as="geometry"/>
         </mxCell>
         <mxCell id="login" value="Anmeldeobjekt" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="out">
@@ -133,13 +133,13 @@
         <mxCell id="daily" value="GitHub Actions: Security und Daily" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=4;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
           <mxGeometry x="240" y="204" width="400" height="68" as="geometry"/>
         </mxCell>
-        <mxCell id="daily-text" value="täglich und bei Pull Requests: OSV-Scanner, Gitleaks, zizmor,&#xa;Clang-Analyse; täglich bei neuem Stand: Builds, dann Release" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="daily">
+        <mxCell id="daily-text" value="täglich, bei Pull Requests, vor Releases: OSV, Gitleaks, zizmor,&#xa;Clang-Analyse; täglich bei neuem Stand: Builds, dann Release" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="daily">
           <mxGeometry x="0" y="29" width="400" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="release" value="GitHub Actions: Release" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=4;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
           <mxGeometry x="240" y="288" width="400" height="68" as="geometry"/>
         </mxCell>
-        <mxCell id="release-text" value="vom täglichen Lauf oder manuell: baut beide Systeme,&#xa;EdDSA-Signatur mit einem Schlüssel, gh release create" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="release">
+        <mxCell id="release-text" value="vom täglichen Lauf oder manuell: baut beide Systeme,&#xa;EdDSA-Signatur mit einem Schlüssel, Signaturprüfung, gh release create" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="release">
           <mxGeometry x="0" y="29" width="400" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="rel" value="GitHub Releases" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=80;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
@@ -250,7 +250,7 @@
         <mxCell id="wcpu" value="CPU und RAM" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wsrc">
           <mxGeometry x="130" y="116" width="180" height="62" as="geometry"/>
         </mxCell>
-        <mxCell id="wcpu-text" value="GetSystemTimes,&#xa;GlobalMemoryStatusEx" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wcpu">
+        <mxCell id="wcpu-text" value="GetSystemTimes, ntdll,&#xa;GlobalMemoryStatusEx" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wcpu">
           <mxGeometry x="0" y="26" width="180" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="wbat" value="Akku" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wsrc">

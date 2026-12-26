@@ -1,5 +1,7 @@
 #!/bin/bash
 # Prints the update feed for Windows, which WinSparkle reads. "/passive" installs without questions and shows the progress.
+# NetMet itself now ignores sparkle:installerArguments, which the signature does not cover (windows/src/update.rs).
+# They have to stay in the feed, because older installed versions update with them.
 # Usage: scripts/windows-appcast.sh <version> <download-url> <msi> <base64 Ed25519 signature of the msi>
 set -euo pipefail
 

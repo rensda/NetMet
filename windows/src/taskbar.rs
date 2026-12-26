@@ -3,7 +3,7 @@
 
 use crate::draw::{HEIGHT, Image};
 use crate::space;
-use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
+use windows::Win32::Foundation::{COLORREF, ERROR_NOT_FOUND, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -141,24 +141,41 @@ impl Drop for Taskbar {
     }
 }
 
-/// The window of the taskbar on the main screen.
+/// The window of the taskbar on the main screen. Fails while the Explorer is not running or still starting.
 pub fn find_bar() -> Result<HWND> {
+    const CLASS: PCWSTR = w!("Shell_TrayWnd");
     // SAFETY: Plain calls that accept windows that are gone.
     unsafe {
-        FindWindowW(w!("Shell_TrayWnd"), None).or_else(|error| {
-            // While the start menu is open, FindWindow can miss the taskbar. Going from window to window does not.
-            let mut next = GetWindow(GetDesktopWindow(), GW_CHILD);
-            while let Ok(window) = next {
-                let mut name = [0; 32];
-                let length = GetClassNameW(window, &mut name) as usize;
-                if name[..length] == *w!("Shell_TrayWnd").as_wide() {
-                    return Ok(window);
-                }
-                next = GetWindow(window, GW_HWNDNEXT);
+        // Any program can name a window like the taskbar. The real one belongs to the process that shows the desktop.
+        let shell = process(GetShellWindow());
+        let is_bar = |window| shell != 0 && process(window) == shell;
+        let mut previous = None;
+        while let Ok(window) = FindWindowExW(None, previous, CLASS, None) {
+            if is_bar(window) {
+                return Ok(window);
             }
-            Err(error)
-        })
+            previous = Some(window);
+        }
+        // While the start menu is open, FindWindowEx can miss the taskbar. Going from window to window does not.
+        let mut next = GetWindow(GetDesktopWindow(), GW_CHILD);
+        while let Ok(window) = next {
+            let mut name = [0; 32];
+            let length = GetClassNameW(window, &mut name) as usize;
+            if name[..length] == *CLASS.as_wide() && is_bar(window) {
+                return Ok(window);
+            }
+            next = GetWindow(window, GW_HWNDNEXT);
+        }
+        Err(ERROR_NOT_FOUND.into())
     }
+}
+
+/// The process that a window belongs to. 0 if there is no such window.
+fn process(window: HWND) -> u32 {
+    let mut process = 0;
+    // SAFETY: `process` is valid, and the call accepts windows that are gone.
+    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+    process
 }
 
 fn rect(window: HWND) -> Option<RECT> {

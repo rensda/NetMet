@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Threading;
 
 static class Tests {
     static readonly Reading[] None = [];
@@ -18,10 +20,69 @@ static class Tests {
         // Only numbers: a guess, marked as one. Inputs without a sensor do not count.
         Expect(new("Temperature #2", 35, IsCertain: false), Choice.Board([new("CPU Core", 50), new("Temperature #1", -55), new("Temperature #2", 35)]));
         Expect(null, Choice.Board([new("Chipset", 55)]));
+        Errors();
         Console.WriteLine("All checks passed.");
     }
 
     static void Expect(Reading? expected, Reading? actual) {
         if (expected != actual) throw new Exception($"Expected {expected}, got {actual}");
+    }
+
+    /// "f" fails, "." measures, "o" cannot even be opened. After the last one, the service stops.
+    static (int Opened, int Closed, int Measured, int Logged, int Pauses, int Threads) Play(string script, bool logFails = false, bool closeFails = false) {
+        int step = 0, opened = 0, closed = 0, measured = 0, logged = 0, pauses = 0;
+        var threads = new HashSet<Thread>();
+        var now = TimeSpan.Zero;
+        ISource Open() {
+            threads.Add(Thread.CurrentThread);
+            if (script[step] == 'o') throw new Exception("open");
+            opened++;
+            return new Fake(() => {
+                if (script[step] != '.') throw new Exception("measure");
+                measured++;
+            }, () => {
+                closed++;
+                if (closeFails) throw new Exception("close");
+            });
+        }
+        bool IsStopped(TimeSpan time) {
+            // The pause does not take a step of its own.
+            if (time == Endurance.Pause) pauses++;
+            else step++;
+            now += time;
+            return step >= script.Length;
+        }
+        new Endurance(Open, IsStopped, () => now, _ => {
+            logged++;
+            if (logFails) throw new Exception("log");
+        }).Run();
+        return (opened, closed, measured, logged, pauses, threads.Count);
+    }
+
+    static void Errors() {
+        // Every run asks once more after closing whether to stop, which counts as a pause here.
+        Expect((1, 1, 3, 0, 1, 1), Play("..."));
+        // Fewer failures than the limit keep the hardware open.
+        Expect((1, 1, 3, 1, 1, 1), Play(".ff.ff."));
+        // The third in a row closes it, and a new thread opens it again.
+        var (openings, closings, _, entries, breaks, workers) = Play("ffffffffffff");
+        if (openings < 3 || closings != openings || workers != openings || breaks < openings || entries != 1) throw new Exception($"Got {(openings, closings, entries, breaks, workers)}");
+        // Hardware that cannot be opened is tried again too, without anything to close.
+        Expect((1, 1, 1, 1, 1, 1), Play("oo."));
+        // One entry per hour, however long it goes on: each round takes 2 × 2 s and 1 min.
+        var hours = Play(new string('f', 2 * 170));
+        if (hours.Logged is not (3 or 4)) throw new Exception($"{hours.Logged} entries in about three hours");
+        // Neither a full event log nor an error while closing ends it.
+        if (Play("ffffffff.", logFails: true).Measured != 1) throw new Exception("A full event log stopped the measurement");
+        Expect((1, 1, 1, 1, 1, 1), Play(".", closeFails: true));
+    }
+
+    sealed class Fake(Action measure, Action close) : ISource {
+        public void Measure() => measure();
+        public void Dispose() => close();
+    }
+
+    static void Expect<T>(T expected, T actual) where T : struct {
+        if (!expected.Equals(actual)) throw new Exception($"Expected {expected}, got {actual}");
     }
 }

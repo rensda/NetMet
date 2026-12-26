@@ -105,6 +105,8 @@ struct Column {
 /// Not every font has digits of equal width. Up to 199 °C or 299 °F, no temperature is wider than all of these.
 const CELSIUS_SAMPLES: &[&str] = &["100 °C", "111 °C", "122 °C", "133 °C", "144 °C", "155 °C", "166 °C", "177 °C", "188 °C", "199 °C"];
 const FAHRENHEIT_SAMPLES: &[&str] = &["200 °F", "211 °F", "222 °F", "233 °F", "244 °F", "255 °F", "266 °F", "277 °F", "288 °F", "299 °F"];
+/// Negative while the battery helps out a power supply that is too weak.
+const WATT_SAMPLES: &[&str] = &["-11,1 W", "-22,2 W", "-33,3 W", "-44,4 W", "-55,5 W", "-66,6 W", "-77,7 W", "-88,8 W", "-99,9 W"];
 
 /// How all texts of one display are set, apart from their size.
 #[derive(Clone, Copy)]
@@ -188,6 +190,26 @@ pub struct Artist {
 
 impl Artist {
     pub fn new() -> Result<Self> {
+        // SAFETY: Plain calls with valid arguments. All objects stay on this thread.
+        unsafe {
+            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let text: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let target = Self::target(&factory)?;
+            let typography = text.CreateTypography()?;
+            // Digits of equal width keep the numbers from jittering.
+            typography.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
+            Ok(Self { factory, text, target, typography })
+        }
+    }
+
+    /// Windows can take the target away at any time, for example when the graphics driver restarts. From then on, every
+    /// drawing would fail. Nothing else depends on the target: brushes are made anew for each image.
+    pub fn renew(&mut self) -> Result<()> {
+        self.target = Self::target(&self.factory)?;
+        Ok(())
+    }
+
+    fn target(factory: &ID2D1Factory) -> Result<ID2D1DCRenderTarget> {
         let properties = D2D1_RENDER_TARGET_PROPERTIES {
             // The processor draws this small image faster than the graphics card, and no driver gets loaded.
             r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
@@ -196,16 +218,8 @@ impl Artist {
             dpiY: 96.0,
             ..Default::default()
         };
-        // SAFETY: Plain calls with valid arguments. All objects stay on this thread.
-        unsafe {
-            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let text: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let target = factory.CreateDCRenderTarget(&properties)?;
-            let typography = text.CreateTypography()?;
-            // Digits of equal width keep the numbers from jittering.
-            typography.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
-            Ok(Self { factory, text, target, typography })
-        }
+        // SAFETY: Plain call with valid arguments.
+        unsafe { factory.CreateDCRenderTarget(&properties) }
     }
 
     /// `scale` is the number of pixels per unit, `dark` the color of the taskbar.
@@ -614,7 +628,7 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
             Power::PluggedIn(watts) => (Label::Plug, watts, primary),
         };
         let text = watts.map_or("– W".into(), |watts| formatter.watts(watts));
-        columns.push(column(vec![Line { label, text, color }], &["99,9 W"]));
+        columns.push(column(vec![Line { label, text, color }], WATT_SAMPLES));
     }
     columns
 }
@@ -819,6 +833,35 @@ pub mod tests {
             }
             canvas.iter().for_each(|pixel| data.extend(pixel.to_le_bytes()));
             std::fs::write(file, data).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_new_target_draws_the_same() {
+        let mut artist = Artist::new().unwrap();
+        let formatter = Formatter { decimal: ",".into() };
+        let look = look(vec![Section::Network, Section::Cpu]);
+        let draw = |artist: &Artist| artist.display(&readings(None), &look, &formatter, 1.0, true, false).unwrap().pixels().to_vec();
+        let before = draw(&artist);
+        artist.renew().unwrap();
+        assert!(draw(&artist) == before);
+    }
+
+    /// Also when the power supply is too weak and the battery helps out.
+    #[test]
+    fn the_width_does_not_depend_on_the_power() {
+        let artist = Artist::new().unwrap();
+        let formatter = Formatter { decimal: ",".into() };
+        for (design, _, _) in Design::ALL {
+            for (font, _, title) in Font::ALL {
+                let look = Look { design: *design, font: *font, ..look(vec![Section::Power]) };
+                let width = |watts| {
+                    let readings = readings(Some(Power::PluggedIn(watts)));
+                    artist.display(&readings, &look, &formatter, 1.0, true, false).unwrap().width
+                };
+                let widths = [None, Some(0.0), Some(36.2), Some(-5.0), Some(-88.8), Some(-120.0)].map(width);
+                assert!(widths.iter().all(|width| *width == widths[0]), "{title}, {design:?}: {widths:?}");
+            }
         }
     }
 

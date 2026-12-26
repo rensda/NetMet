@@ -4,12 +4,33 @@ import NetMetCore
 import ServiceManagement
 import Sparkle
 
+/// What to do about the login item at launch.
+enum LoginItemStep {
+    case leave, remember, register, giveUp
+
+    /// `registeredBuild` is the build that was last seen as a login item.
+    init(status: SMAppService.Status, build: String?, registeredBuild: String?) {
+        switch status {
+        case .enabled:
+            self = .remember
+        case .requiresApproval:
+            self = .leave // Switched off in System Settings.
+        default:
+            // Only an update can lose the registration. If this very build had
+            // one, the user removed it with the minus button in System Settings.
+            self = build != nil && build == registeredBuild ? .giveUp : .register
+        }
+    }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let clock = ContinuousClock()
     private lazy var start = clock.now
     private static let startAtLoginKey = "startAtLogin"
+    /// The build that was last seen as a login item.
+    private static let loginItemBuildKey = "loginItemBuild"
     private var meter = RateMeter()
     private var diskMeter = RateMeter()
     private var cpuMeter = CPUMeter()
@@ -23,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private var detailItems: [NSMenuItem] = []
     private var lastRefresh = 0.0
     private let adapterSelection = Selection(key: "hiddenAdapters")
-    private let diskSelection = Selection(key: "hiddenDisks")
+    private let diskSelection = DiskSelection(key: "hiddenDisks")
     private var updater: SPUStandardUpdaterController?
     /// Version of an update that was found but not shown yet.
     private var pendingUpdate: String?
@@ -97,7 +118,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         lastRefresh = time
         readings.history.append(rate)
         let disks = DiskCounters.read()
-        if !disks.isEmpty { readings.diskHistory.append(diskMeter.update(counters: disks, time: time, isIncluded: diskSelection.includes)) }
+        if !disks.isEmpty {
+            let hidden = diskSelection.hidden(among: Set(disks.keys))
+            readings.diskHistory.append(diskMeter.update(counters: disks, time: time, isIncluded: { !hidden.contains($0) }))
+        }
 
         readings.cpu = cpuMeter.update()
         readings.memory = memoryReader.read()
@@ -227,12 +251,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private func disksItem() -> NSMenuItem? {
         let disks = DiskNames.read().sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }
         guard !disks.isEmpty else { return nil }
+        let hidden = diskSelection.hidden(among: Set(disks.map { $0.key }))
         let menu = NSMenu()
         for (id, title) in disks {
             let item = menu.addItem(withTitle: title, action: #selector(toggleDisk), keyEquivalent: "")
             item.target = self
             item.representedObject = id
-            item.state = diskSelection.includes(id) ? .on : .off
+            item.state = hidden.contains(id) ? .off : .on
         }
         let parent = NSMenuItem(title: "Festplatten", action: nil, keyEquivalent: "")
         parent.submenu = menu
@@ -259,7 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
 
     @objc private func toggleDisk(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
-        diskSelection.toggle(id)
+        diskSelection.toggle(id, among: Set(DiskCounters.read().keys))
         startTimer()
     }
 
@@ -303,19 +328,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     }
 
     /// On by default. Registering again on launch repairs a registration that got
-    /// lost, for example in an update. If the user switched NetMet off in System
-    /// Settings the status is .requiresApproval, and that choice is left alone.
+    /// lost in an update. What the user chose in System Settings is left alone.
     /// Copies outside an Applications folder usually get moved or deleted.
     private func registerLoginItemIfWanted() {
         let wanted = UserDefaults.standard.object(forKey: Self.startAtLoginKey) as? Bool ?? true
         let folder = Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent
-        let status = SMAppService.mainApp.status
-        guard wanted, folder == "Applications", status != .enabled, status != .requiresApproval else { return }
-        do {
-            try SMAppService.mainApp.register()
-        } catch {
-            NSLog("Could not register the login item: %@", error.localizedDescription)
+        guard wanted, folder == "Applications" else { return }
+        let step = LoginItemStep(status: SMAppService.mainApp.status, build: Self.build,
+                                 registeredBuild: UserDefaults.standard.string(forKey: Self.loginItemBuildKey))
+        switch step {
+        case .leave:
+            break
+        case .remember:
+            rememberLoginItem()
+        case .giveUp:
+            UserDefaults.standard.set(false, forKey: Self.startAtLoginKey)
+        case .register:
+            do {
+                try SMAppService.mainApp.register()
+                rememberLoginItem()
+            } catch {
+                NSLog("Could not register the login item: %@", error.localizedDescription)
+            }
         }
+    }
+
+    private static var build: String? {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    }
+
+    private func rememberLoginItem() {
+        UserDefaults.standard.set(Self.build, forKey: Self.loginItemBuildKey)
     }
 
     @objc private func toggleLoginItem() {
@@ -331,6 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
             default:
                 try service.register()
                 UserDefaults.standard.set(true, forKey: Self.startAtLoginKey)
+                rememberLoginItem()
             }
         } catch {
             NSApp.activate(ignoringOtherApps: true)

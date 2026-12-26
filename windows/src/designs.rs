@@ -91,10 +91,12 @@ const SHORT_DISK_RATE: Samples = Samples { units: &["kB", "MB", "GB"], ..RATE };
 const SHORTEST_RATE: Samples = Samples { units: &["k", "M", "G"], ..RATE };
 const PERCENT: Samples = Samples { numbers: &["100"], units: &["%"] };
 const GIGABYTES: Samples = Samples { numbers: &["99,9", "999"], units: &["GB"] };
-const WATTS: Samples = Samples { numbers: &["99,9"], units: &["W"] };
 /// Not every font has digits of equal width. Up to 199 °C or 299 °F, no temperature is wider than all of these.
 const CELSIUS: Samples = Samples { numbers: &["100", "111", "122", "133", "144", "155", "166", "177", "188", "199"], units: &["°"] };
 const FAHRENHEIT: Samples = Samples { numbers: &["200", "211", "222", "233", "244", "255", "266", "277", "288", "299"], units: &["°"] };
+/// Negative while the battery helps out a power supply that is too weak.
+const WATTS: Samples =
+    Samples { numbers: &["-11,1", "-22,2", "-33,3", "-44,4", "-55,5", "-66,6", "-77,7", "-88,8", "-99,9"], units: &["W"] };
 
 #[derive(Clone, Debug)]
 pub struct Value {

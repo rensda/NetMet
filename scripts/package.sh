@@ -16,6 +16,9 @@ ditto -c -k --keepParent dist/NetMet.app dist/release/NetMet.zip
 .build/artifacts/sparkle/Sparkle/bin/generate_appcast --ed-key-file - --download-url-prefix "$2" \
     -o dist/release/appcast.xml dist/release <<< "$key"
 grep -q 'sparkle:edSignature=' dist/release/appcast.xml
+# SURequireSignedFeed in Info.plist makes generate_appcast sign the feed as well. Installed
+# apps refuse one without a valid signature, so nothing may change the file from here on.
+.build/artifacts/sparkle/Sparkle/bin/sign_update --verify --ed-key-file - dist/release/appcast.xml <<< "$key"
 
 # Added after the appcast, which must list only the zip.
 staging=$(mktemp -d)

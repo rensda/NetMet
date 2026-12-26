@@ -61,7 +61,19 @@ fi
 "$tools/osv-scanner" scan source -L Package.resolved -L windows/Cargo.lock -L windows/sensors/packages.lock.json || report "The dependency scan failed or found a vulnerability."
 
 echo "== Secrets in the Git history"
-"$tools/gitleaks" git . --no-banner --redact || report "The secret scan failed or found a secret."
+# Gitleaks reports no leaks if it cannot read the repository, so it has to find two throwaway keys and to see commits.
+git init --quiet "$tools/leak"
+openssl rand -base64 32 > "$tools/leak/key"
+echo "token = \"ghp_$(openssl rand -hex 18)\"" > "$tools/leak/token"
+git -C "$tools/leak" add .
+git -C "$tools/leak" -c user.name=test -c user.email=test@localhost commit --quiet --message test
+"$tools/gitleaks" git "$tools/leak" --config .gitleaks.toml --no-banner --redact --verbose > "$tools/leak.txt" 2>&1 || true
+if ! grep -q 'RuleID: *update-key' "$tools/leak.txt" || ! grep -q 'RuleID: *github-pat' "$tools/leak.txt"; then
+    cat "$tools/leak.txt"
+    report "The secret scan does not recognize a key."
+fi
+"$tools/gitleaks" git . --no-banner --no-color --redact 2>&1 | tee "$tools/leaks.txt" || report "The secret scan failed or found a secret."
+grep -qE '\b[1-9][0-9]* commits scanned' "$tools/leaks.txt" || report "The secret scan has not read the Git history."
 
 echo "== Workflows"
 "$tools/zizmor" --min-severity medium .github || report "The workflow check failed or found a problem."

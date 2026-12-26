@@ -17,6 +17,9 @@ permissions:
   contents: read
 concurrency: release
 jobs:
+  security: # Also for a release by hand, which does not come from the workflow "Daily".
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/security.yml
   windows:
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -25,7 +28,7 @@ jobs:
     with:
       version: ${{ inputs.version }}
   release:
-    needs: windows
+    needs: [security, windows]
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: write
@@ -55,6 +58,8 @@ jobs:
         run: scripts/windows-release.sh "$VERSION" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/"
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+      - name: Check the signatures as installed apps do
+        run: scripts/check-signatures.sh
       - name: Compare with the latest release
         run: scripts/check-release.sh "$VERSION"
         env:
@@ -62,6 +67,6 @@ jobs:
       - name: Check that main is still the tested commit
         run: test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
       - name: Publish
-        run: gh release create "v$VERSION" dist/release/NetMet.dmg dist/release/NetMet.zip dist/release/appcast.xml dist/release/NetMet.msi dist/release/appcast-windows.xml --target main --title "NetMet $VERSION" --generate-notes
+        run: gh release create "v$VERSION" dist/release/NetMet.dmg dist/release/NetMet.zip dist/release/appcast.xml dist/release/NetMet.msi dist/release/appcast-windows.xml --target "$GITHUB_SHA" --title "NetMet $VERSION" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
