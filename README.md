@@ -57,7 +57,7 @@ Reicht auf dem Mac der Platz in der Menüleiste nicht, blendet macOS die Anzeige
 
 ### Aussehen
 
-Unter „Design“ stehen zehn Gestaltungen zur Wahl, umschalten lässt sich jederzeit:
+Unter „Design“ stehen zehn Gestaltungen zur Wahl, umschalten lässt sich jederzeit. Neben jedem Namen zeigt eine kleine Vorschau mit Beispielwerten für Bandbreite und CPU, wie das Design mit den eigenen Einstellungen für Icons, Graph, Farbe und Schrift aussieht:
 
 | Design | So sieht es aus |
 | --- | --- |

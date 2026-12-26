@@ -400,7 +400,21 @@ final class StatusImageTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testEveryDesignHasAPreviewOfTheSameSize() throws {
+        for (font, size) in [(FontStyle.system, FontSize.standard), (.typewriter, .largest)] {
+            // Hidden sections and missing values must not leave a preview empty.
+            let previews = DesignPreview.images(look: StatusImage(readings: Readings(), sections: [.power], font: font, size: size))
+            XCTAssertEqual(Set(previews.keys), Set(Design.allCases))
+            XCTAssertEqual(Set(previews.values.map(\.size.width)).count, 1)
+            XCTAssertEqual(Set(previews.values.map(\.size.height)), [StatusImage.height])
+            // Every design looks different.
+            XCTAssertEqual(Set(try previews.values.map { try XCTUnwrap($0.tiffRepresentation) }).count, Design.allCases.count)
+        }
+    }
+
     /// Draws every design on a light and a dark bar. Saves the picture if NETMET_LOOKS_FILE is set.
+    @MainActor
     func testDrawsEveryLook() throws {
         var images = GraphStyle.allCases.map { image(graph: $0) }
             + ColorScheme.allCases.dropFirst().map { image(graph: .mirrored, colors: $0) }
@@ -432,6 +446,8 @@ final class StatusImageTests: XCTestCase {
             images.append(StatusImage(readings: hot, sections: everything, badge: true, design: design, icons: .solid, colors: .tealPink).make())
         }
         images += IconSet.allCases.map { image(everything, design: .icons, icons: $0, size: .large) }
+        let previews = DesignPreview.images(look: StatusImage(readings: Readings()))
+        images += Design.allCases.compactMap { previews[$0] }
         let row: CGFloat = 26
         let barWidth: CGFloat = 640
         let size = NSSize(width: 2 * barWidth, height: row * CGFloat(images.count))

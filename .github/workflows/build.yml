@@ -38,6 +38,21 @@ jobs:
           screencapture -x screen.png || true
           screencapture -x -R 400,0,624,30 menubar.png && base64 -i menubar.png
           pkill -x NetMet
+      - name: Show the previews in the design menu
+        # Only a picture to look at. macOS may refuse the key presses.
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          open dist/NetMet.app
+          sleep 4
+          # Opening the app again opens its menu at the mouse.
+          open dist/NetMet.app &
+          sleep 3
+          osascript -e 'tell application "System Events"' -e 'keystroke "Design"' -e 'delay 1' -e 'key code 124' -e 'end tell' &
+          sleep 5
+          screencapture -x menu.png
+          pkill -x NetMet
+          base64 -i menu.png
       - name: Show the app icon as macOS draws it
         run: |
           swift scripts/show-icon.swift dist/NetMet.app icon.png
@@ -72,4 +87,5 @@ jobs:
             NetMet.zip
             screen.png
             looks.png
+            menu.png
             icon.png

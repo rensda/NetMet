@@ -132,12 +132,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         updateImage()
     }
 
-    private func updateImage() {
-        let image = StatusImage(
+    /// The display as it is set up right now.
+    private var look: StatusImage {
+        StatusImage(
             readings: readings, sections: Section.visible(), badge: pendingUpdate != nil,
             design: .current, icons: .current, layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current, temperatureUnit: .current,
             videoMemoryUnit: .current
         )
+    }
+
+    private func updateImage() {
+        let image = look
         statusItem.button?.image = image.make()
         updateDetails()
         statusItem.button?.setAccessibilityLabel(image.columns.flatMap(\.lines).map { "\($0.name) \($0.text)" }.joined(separator: ", "))
@@ -163,7 +168,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
 
         menu.addItem(sectionsItem())
         if let disks = disksItem() { menu.addItem(disks) }
-        menu.addItem(submenu("Design", action: #selector(chooseDesign)) { (_: Design, _) in })
+        let previews = DesignPreview.images(look: look)
+        menu.addItem(submenu("Design", action: #selector(chooseDesign)) { (choice: Design, item) in item.image = previews[choice] })
         if Design.current != .text {
             menu.addItem(submenu("Icons", action: #selector(chooseIcons)) { (_: IconSet, _) in })
         }
