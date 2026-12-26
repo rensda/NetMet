@@ -1,0 +1,736 @@
+use super::pages::{Facts, HEIGHT, WIDTH, devices, scene};
+use super::paint::{Pictures, Ruler, paint};
+use super::scene::{Element, Mark, Picture};
+use super::*;
+use crate::draw::{Artist, Image, Readings, tests::look};
+use crate::gpu::Gpu;
+use crate::history::{GpuSample, History, Sample};
+use crate::look::{self, Choice, Colors, Design, Graph, Layout, Look, Refresh, Section, VideoMemoryUnit};
+use crate::measure::{BandwidthUnit, ByteCounters, Formatter, Memory, Power, Rate, TemperatureUnit};
+use crate::sensors::{Sensors, Service};
+use crate::sources::{Adapter, Disk};
+use std::cell::RefCell;
+
+/// A PC with everything there is, except for a battery.
+struct Fixture {
+    readings: Readings,
+    history: History,
+    look: Look,
+    refresh: Refresh,
+    adapters: Vec<Adapter>,
+    hidden_adapters: look::List,
+    disks: Vec<Disk>,
+    hidden_disks: look::List,
+    letters: Vec<(u32, char)>,
+    overlay_is_on: bool,
+    shortcut: (String, String),
+    service: Service,
+    can_update: bool,
+    dark: bool,
+}
+
+const GPU: Id = (0, 1);
+
+impl Fixture {
+    fn new() -> Self {
+        let mut history = History::default();
+        let mut readings = crate::draw::tests::readings(None);
+        for second in 0..=60 {
+            let x = f64::from(second);
+            let peak = |at: f64, width: f64| (-((x - at) / width).powi(2)).exp();
+            let noise = 0.5 + 0.5 * (x * 1.9).sin() * (x * 0.7).cos();
+            let network = Rate {
+                upload: 125_000.0 * (0.1 + 0.08 * noise + 0.35 * peak(8.0, 2.0) + 0.5 * peak(24.0, 1.5) + 0.65 * peak(33.0, 2.0)),
+                download: 125_000.0
+                    * (0.15 + 0.1 * noise + 1.3 * peak(7.0, 1.8) + 1.4 * peak(33.0, 1.2) + 1.6 * peak(46.0, 1.3) + peak(60.0, 2.0)),
+            };
+            let disk = Rate {
+                download: 1e6 * (0.02 + 0.03 * noise + 0.75 * peak(56.0, 3.0)),
+                upload: 1e6 * (0.05 * noise + 0.3 * peak(20.0, 3.0)),
+            };
+            readings.history.push(network);
+            readings.disk.push(disk);
+            history.push(Sample {
+                time: x,
+                network: Some(network),
+                disk: Some(disk),
+                cpu: Some(0.06 + 0.04 * noise + 0.4 * peak(23.0, 3.0)),
+                cpu_temperature: Some(82.0 + 7.0 * (x / 60.0) + 3.0 * peak(24.0, 6.0)),
+                memory: Some(0.43 + 0.01 * (x / 9.0).sin()),
+                gpus: vec![GpuSample {
+                    id: GPU,
+                    load: Some(0.02 + 0.015 * noise + 0.2 * peak(39.0, 3.0)),
+                    memory: Some(0.24 + 0.05 * peak(39.0, 4.0)),
+                    temperature: Some(45.0 + 5.0 * peak(42.0, 6.0)),
+                }],
+                power: Some(12.0 + 5.0 * peak(23.0, 3.0) + noise),
+            });
+        }
+        let gigabytes = |used: f64, total: u64| Memory { used: (used * (1u64 << 30) as f64) as u64, total: total << 30 };
+        readings.cpu = Some(0.08);
+        readings.memory = Some(gigabytes(13.7, 32));
+        let name = "NVIDIA GeForce RTX 4070".to_string();
+        readings.gpus = vec![Gpu { id: GPU, name, load: Some(0.01), memory: Some(gigabytes(2.9, 12)), temperature: Some(45.0) }];
+        readings.sensors = Some(Sensors { cpu: Some(89.0), board: Some(38.0), board_sensor: None });
+        let adapter = |name: &str, description: &str, is_connected| Adapter {
+            id: name.to_lowercase(),
+            name: name.into(),
+            description: description.into(),
+            is_connected,
+            counters: ByteCounters::default(),
+        };
+        let disk = |number: u32, name: &str| Disk { id: number.to_string(), name: name.into(), number, counters: ByteCounters::default() };
+        Self {
+            readings,
+            history,
+            look: Look { design: Design::Tiles, ..look(Section::ALL.iter().map(|section| section.0).collect()) },
+            refresh: Refresh::One,
+            adapters: vec![
+                adapter("Ethernet", "Intel(R) Ethernet Controller I226-V", true),
+                adapter("WLAN", "Intel(R) Wi-Fi 7 BE200 320MHz", true),
+                adapter("Tailscale", "Tailscale", false),
+            ],
+            hidden_adapters: look::List(vec!["tailscale".into()]),
+            disks: vec![disk(0, "Samsung SSD 990 PRO 2TB"), disk(1, "WD Blue SN580")],
+            hidden_disks: look::List::default(),
+            letters: vec![(0, 'C'), (1, 'D')],
+            overlay_is_on: true,
+            shortcut: ("Tastenkombination festlegen …".into(), "Schaltet das Overlay in allen Programmen ein und aus".into()),
+            service: Service::Current,
+            can_update: true,
+            dark: true,
+        }
+    }
+
+    fn facts(&self) -> Facts<'_> {
+        thread_local! {
+            static GERMAN: &'static Formatter = Box::leak(Box::new(Formatter { decimal: ",".into() }));
+        }
+        Facts {
+            readings: &self.readings,
+            history: &self.history,
+            look: &self.look,
+            formatter: GERMAN.with(|formatter| *formatter),
+            refresh: self.refresh,
+            adapters: &self.adapters,
+            hidden_adapters: &self.hidden_adapters,
+            disks: &self.disks,
+            hidden_disks: &self.hidden_disks,
+            letters: &self.letters,
+            overlay_is_on: self.overlay_is_on,
+            transparency: 30,
+            shortcut: self.shortcut.clone(),
+            service: self.service,
+            starts_at_login: true,
+            can_update: self.can_update,
+            version: "1.2.0",
+            dark: self.dark,
+        }
+    }
+
+    fn scene(&self, state: &State) -> Scene {
+        // About as wide as Segoe UI.
+        scene(&self.facts(), state, HEIGHT, &|text, size, _| text.chars().count() as f32 * size * 0.5)
+    }
+
+    fn devices(&self) -> Vec<Device> {
+        devices(&self.readings, &self.look)
+    }
+}
+
+fn on(page: Page) -> State {
+    let mut state = State::new(Device::Network);
+    state.show(page);
+    state.weights = crate::look::Weight::ALL.iter().map(|weight| weight.0).collect();
+    state
+}
+
+const PAGES: [Page; 10] = [
+    Page::Device(Device::Network),
+    Page::Device(Device::Disk),
+    Page::Device(Device::Cpu),
+    Page::Device(Device::Gpu),
+    Page::Device(Device::Memory),
+    Page::Device(Device::Power),
+    Page::Looks,
+    Page::Units,
+    Page::Overlay,
+    Page::System,
+];
+
+fn middle(scene: &Scene, key: &str) -> (f32, f32) {
+    scene.find(key).unwrap_or_else(|| panic!("no {key}")).visible().middle()
+}
+
+/// Clicks an element and returns what follows.
+fn click(fixture: &Fixture, state: &mut State, key: &str) -> Effect {
+    let scene = fixture.scene(state);
+    let point = middle(&scene, key);
+    state.press(point, &scene, &fixture.look.order);
+    state.release(point, &fixture.scene(state))
+}
+
+fn keys(scene: &Scene) -> Vec<&str> {
+    scene.elements.iter().map(|element| element.key.as_str()).collect()
+}
+
+fn has(scene: &Scene, key: &str) -> bool {
+    scene.find(key).is_some()
+}
+
+// MARK: Layout
+
+#[test]
+fn everything_stays_inside_and_nothing_to_click_overlaps() {
+    let mut fixture = Fixture::new();
+    for power in [None, Some(Power::PluggedIn(Some(36.2)))] {
+        fixture.readings.power = power;
+        for page in PAGES {
+            let scene = fixture.scene(&on(page));
+            let whole = Area::new(0.0, 0.0, WIDTH, HEIGHT);
+            for element in &scene.elements {
+                let Area { left, top, right, bottom } = element.area;
+                assert!(left >= 0.0 && top >= 0.0 && right <= WIDTH && bottom <= HEIGHT, "{page:?}: {} {:?}", element.key, element.area);
+                assert!(!element.visible().is_empty(), "{page:?}: {}", element.key);
+            }
+            let active: Vec<_> = scene.elements.iter().filter(|element| !matches!(element.act, Act::None)).collect();
+            for (index, a) in active.iter().enumerate() {
+                for b in &active[index + 1..] {
+                    assert_ne!(a.key, b.key, "{page:?}");
+                    assert_ne!(a.id(), b.id(), "{page:?}: {} {}", a.key, b.key);
+                    let common = a.area.cut(&b.area);
+                    assert!(common.width() < 0.1 || common.height() < 0.1, "{page:?}: {} on {}", a.key, b.key);
+                }
+            }
+            for mark in &scene.marks {
+                if let Mark::Text { text, place, .. } = mark {
+                    assert!(whole.contains(*place), "{page:?}: {text} at {place:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_setting_can_be_reached() {
+    let fixture = Fixture::new();
+    let mut found: Vec<String> = Vec::new();
+    for page in PAGES {
+        for list in [None, Some(List::Unit), Some(List::Refresh)] {
+            let state = State { list, ..on(page) };
+            found.extend(keys(&fixture.scene(&state)).into_iter().map(String::from));
+        }
+    }
+    let mut wanted = vec!["startup", "update", "reset-order", "overlay", "transparency", "shortcut", "sensors", "quit"];
+    wanted.extend(["adapter:tailscale", "disk:1"]);
+    wanted.iter().for_each(|key| assert!(found.iter().any(|other| other == key), "{key}"));
+    fn all<C: Choice>(prefix: &str) -> Vec<String> {
+        C::ALL.iter().map(|choice| format!("{prefix}:{}", choice.1)).collect()
+    }
+    let mut choices = all::<Design>("design");
+    choices.extend([all::<Colors>("color"), all::<Graph>("graph"), all::<Layout>("layout"), all::<BandwidthUnit>("unit")].concat());
+    choices.extend([all::<look::Font>("font"), all::<look::Size>("size"), all::<Weight>("weight"), all::<Refresh>("refresh")].concat());
+    choices.extend([all::<crate::icons::IconSet>("icons"), all::<TemperatureUnit>("temperature"), all::<VideoMemoryUnit>("vram")].concat());
+    choices.extend(Section::ALL.iter().filter(|section| section.0 != Section::Power).map(|section| format!("section:{}", section.1)));
+    for key in choices {
+        assert!(found.contains(&key), "{key}");
+    }
+}
+
+#[test]
+fn what_the_device_lacks_is_not_there() {
+    let mut fixture = Fixture::new();
+    assert!(!has(&fixture.scene(&on(Page::System)), "tab:power"));
+    fixture.readings.has_disk = false;
+    fixture.readings.gpus.clear();
+    fixture.readings.has_gpu_temperature = false;
+    fixture.readings.sensors = None;
+    fixture.service = Service::Unavailable;
+    fixture.can_update = false;
+    let tabs =
+        |scene: &Scene| scene.elements.iter().filter(|element| element.role == Role::Tab).map(|tab| tab.key.clone()).collect::<Vec<_>>();
+    let system = fixture.scene(&on(Page::System));
+    assert_eq!(tabs(&system), ["tab:network", "tab:cpu", "tab:memory"]);
+    for key in ["update", "section:gpu", "section:disk", "section:cpuTemperature", "section:power"] {
+        assert!(!has(&system, key), "{key}");
+    }
+    let cpu = fixture.scene(&on(Page::Device(Device::Cpu)));
+    for key in ["sensors", "value:Temperatur", "value:Mainboard", "temperature:celsius"] {
+        assert!(!has(&cpu, key), "{key}");
+    }
+    assert!(!has(&fixture.scene(&on(Page::Units)), "vram:percent"));
+    // A tab that has just gone leads to the first one.
+    assert_eq!(fixture.scene(&on(Page::Device(Device::Gpu))).find("title").unwrap().name, "Netzwerk");
+}
+
+#[test]
+fn missing_values_get_a_dash() {
+    let mut fixture = Fixture::new();
+    fixture.readings.sensors = Some(Sensors::default());
+    let cpu = fixture.scene(&on(Page::Device(Device::Cpu)));
+    assert_eq!(cpu.find("value:Temperatur").unwrap().name, "Temperatur: gerade kein Messwert");
+    fixture.readings.power = Some(Power::OnBattery(None));
+    let power = fixture.scene(&on(Page::Device(Device::Power)));
+    assert_eq!(power.find("detail").unwrap().name, "gerade kein Messwert");
+    assert_eq!(power.find("tab:power").unwrap().name, "Strom: –");
+}
+
+#[test]
+fn power_says_what_it_means() {
+    let mut fixture = Fixture::new();
+    for (power, text) in [
+        (Power::OnBattery(Some(12.4)), "Verbrauch: 12,4 W"),
+        (Power::PluggedIn(Some(36.2)), "Akku lädt mit: 36,2 W"),
+        (Power::PluggedIn(Some(-3.0)), "Akku gibt ab: 3,0 W"),
+        (Power::PluggedIn(Some(0.0)), "Akku lädt nicht: 0,0 W"),
+    ] {
+        fixture.readings.power = Some(power);
+        let scene = fixture.scene(&on(Page::Device(Device::Power)));
+        assert!(scene.elements.iter().any(|element| element.name == text), "{text}");
+    }
+}
+
+#[test]
+fn the_head_names_the_adapters_that_count() {
+    let mut fixture = Fixture::new();
+    let detail =
+        |fixture: &Fixture, device| fixture.scene(&on(Page::Device(device))).find("detail").map(|element| element.name.clone()).unwrap();
+    assert_eq!(detail(&fixture, Device::Network), "Ethernet und WLAN");
+    assert_eq!(detail(&fixture, Device::Disk), "C: und D:");
+    assert_eq!(detail(&fixture, Device::Gpu), "NVIDIA GeForce RTX 4070");
+    fixture.hidden_adapters = look::List::default();
+    fixture.adapters[2].is_connected = true;
+    assert_eq!(detail(&fixture, Device::Network), "3 Netzwerkadapter");
+    fixture.adapters.iter_mut().for_each(|adapter| adapter.is_connected = false);
+    assert_eq!(detail(&fixture, Device::Network), "Kein Netzwerkadapter verbunden");
+    fixture.hidden_adapters = look::List(fixture.adapters.iter().map(|adapter| adapter.id.clone()).collect());
+    assert_eq!(detail(&fixture, Device::Network), "Kein Netzwerkadapter eingeschaltet");
+}
+
+#[test]
+fn an_outdated_service_stands_out() {
+    let mut fixture = Fixture::new();
+    fixture.service = Service::Outdated;
+    let mut state = on(Page::Device(Device::Cpu));
+    assert!(!has(&fixture.scene(&state), "sensors"));
+    assert!(matches!(click(&fixture, &mut state, "sensors-update"), Effect::Perform(Action::Ask(_))));
+}
+
+#[test]
+fn the_last_value_of_the_taskbar_stays_on() {
+    let mut fixture = Fixture::new();
+    fixture.look.sections = vec![Section::Cpu];
+    let mut state = on(Page::System);
+    assert!(matches!(click(&fixture, &mut state, "section:cpu"), Effect::Draw), "disabled");
+    assert!(matches!(click(&fixture, &mut state, "section:memory"), Effect::Perform(Action::Section(Section::Memory))));
+    // One that this device lacks does not count.
+    fixture.look.sections.push(Section::Power);
+    assert!(!fixture.scene(&state).find("section:cpu").unwrap().enabled);
+}
+
+#[test]
+fn settings_without_effect_are_disabled() {
+    let mut fixture = Fixture::new();
+    let is_enabled = |fixture: &Fixture, page, key: &str| fixture.scene(&on(page)).find(key).unwrap().enabled;
+    assert!(!is_enabled(&fixture, Page::Looks, "graph:area"), "the tiles have curves of their own");
+    assert!(is_enabled(&fixture, Page::Looks, "icons:lucide"));
+    assert!(!is_enabled(&fixture, Page::System, "reset-order"));
+    fixture.look.design = Design::Text;
+    assert!(is_enabled(&fixture, Page::Looks, "graph:area"));
+    assert!(!is_enabled(&fixture, Page::Looks, "icons:lucide"));
+    fixture.overlay_is_on = false;
+    assert!(!is_enabled(&fixture, Page::Overlay, "transparency"));
+    fixture.look.order = Order::starting_with(&[crate::segments::Segment::Cpu]);
+    assert!(is_enabled(&fixture, Page::System, "reset-order"));
+    let state = State { weights: vec![Weight::Bold], ..on(Page::Looks) };
+    let scene = fixture.scene(&state);
+    assert_eq!(["light", "standard", "bold"].map(|name| scene.find(&format!("weight:{name}")).unwrap().enabled), [false, true, true]);
+}
+
+#[test]
+fn many_adapters_scroll() {
+    let mut fixture = Fixture::new();
+    for index in 0..4 {
+        let name = format!("Ethernet {index} mit einem sehr langen Namen");
+        fixture.adapters.push(Adapter {
+            id: name.clone(),
+            name,
+            description: "USB".into(),
+            is_connected: false,
+            counters: Default::default(),
+        });
+    }
+    let mut state = on(Page::Device(Device::Network));
+    let scene = fixture.scene(&state);
+    assert_eq!(scene.column_overflow, 7.0 * 32.0 - 104.0);
+    let first = scene.find("adapter:ethernet").unwrap();
+    assert!(first.visible().height() == 32.0 && scene.find("adapter:wlan").unwrap().visible().is_empty());
+    let point = first.area.middle();
+    state.wheel(point, -2.0, &scene);
+    assert_eq!(state.column_scroll, 64.0);
+    state.wheel(point, -100.0, &scene);
+    assert_eq!(state.column_scroll, 120.0);
+    let scene = fixture.scene(&state);
+    assert!(scene.find("adapter:ethernet").unwrap().visible().is_empty());
+    assert_eq!(scene.find("adapter:wlan").unwrap().visible().height(), 32.0);
+    // The focus brings the first one back.
+    state.shows_focus = true;
+    state.focus = Some("title".into());
+    state.focus_element(super::scene::id("adapter:ethernet"), &scene);
+    assert_eq!(state.column_scroll, 0.0);
+}
+
+#[test]
+fn a_low_panel_scrolls_between_tabs_and_buttons() {
+    let fixture = Fixture::new();
+    let mut state = on(Page::System);
+    let layout = |state: &State| scene(&fixture.facts(), state, 400.0, &|text, size, _| text.chars().count() as f32 * size * 0.5);
+    let before = layout(&state);
+    assert_eq!(before.page_overflow, 247.0);
+    assert!(before.find("section:power").is_none() && before.find("section:boardTemperature").unwrap().visible().is_empty());
+    assert_eq!(before.find("quit").unwrap().area.bottom, 392.0);
+    state.wheel((300.0, 300.0), -100.0, &before);
+    let after = layout(&state);
+    assert_eq!(after.find("section:boardTemperature").unwrap().visible().height(), 32.0);
+    assert_eq!(after.find("tab:cpu").unwrap().area, before.find("tab:cpu").unwrap().area);
+}
+
+// MARK: Use
+
+#[test]
+fn pages_open_and_lead_back() {
+    let fixture = Fixture::new();
+    let mut state = on(Page::Device(Device::Cpu));
+    click(&fixture, &mut state, "page:looks");
+    assert_eq!(state.page, Page::Looks);
+    assert!(!fixture.scene(&state).elements.iter().any(|element| element.role == Role::Tab && element.on));
+    click(&fixture, &mut state, "page:units");
+    click(&fixture, &mut state, "page:units");
+    assert_eq!(state.page, Page::Device(Device::Cpu));
+    click(&fixture, &mut state, "tab:memory");
+    assert_eq!(state.page, Page::Device(Device::Memory));
+    click(&fixture, &mut state, "tab:memory");
+    assert_eq!(state.page, Page::Device(Device::Memory), "a second click changes nothing");
+}
+
+#[test]
+fn a_list_chooses_and_closes() {
+    let fixture = Fixture::new();
+    let mut state = on(Page::Device(Device::Network));
+    click(&fixture, &mut state, "unit");
+    assert_eq!(state.list, Some(List::Unit));
+    let scene = fixture.scene(&state);
+    assert!(scene.elements.iter().filter(|element| element.role == Role::Item).count() == 8 && scene.find("unit:automatic").unwrap().on);
+    let effect = click(&fixture, &mut state, "unit:megabytes");
+    assert!(matches!(effect, Effect::Perform(Action::BandwidthUnit(BandwidthUnit::Megabytes))), "{effect:?}");
+    assert_eq!(state.list, None);
+    // A click beside it only closes it.
+    click(&fixture, &mut state, "refresh");
+    assert_eq!(state.list, Some(List::Refresh));
+    click(&fixture, &mut state, "page:looks");
+    assert_eq!((state.list, state.page), (None, Page::Device(Device::Network)));
+    click(&fixture, &mut state, "refresh");
+    assert!(matches!(state.key(Key::Escape, &fixture.scene(&state)), Effect::Draw));
+    assert!(matches!(state.key(Key::Escape, &fixture.scene(&state)), Effect::Close));
+}
+
+#[test]
+fn a_release_elsewhere_does_nothing() {
+    let fixture = Fixture::new();
+    let mut state = on(Page::Overlay);
+    let scene = fixture.scene(&state);
+    state.press(middle(&scene, "overlay"), &scene, &Order::default());
+    assert!(matches!(state.release(middle(&scene, "shortcut"), &scene), Effect::Draw));
+}
+
+#[test]
+fn several_graphics_cards_can_be_chosen() {
+    let mut fixture = Fixture::new();
+    fixture.readings.gpus.push(Gpu { id: (0, 2), name: "Intel UHD Graphics 770".into(), load: Some(0.5), ..Default::default() });
+    let mut state = on(Page::Device(Device::Gpu));
+    click(&fixture, &mut state, "gpu");
+    click(&fixture, &mut state, "gpu:0-2");
+    let scene = fixture.scene(&state);
+    assert_eq!(scene.find("gpu").unwrap().name, "Grafikkarte: Intel UHD Graphics 770");
+    assert_eq!(scene.find("value:Auslastung").unwrap().name, "Auslastung: 50 %");
+    assert!(!has(&scene, "value:VRAM"));
+    assert_eq!(scene.find("tab:gpu").unwrap().name, "GPU: 1 %, 45°", "the tab stays like the taskbar");
+}
+
+#[test]
+fn the_slider_follows_mouse_and_keyboard() {
+    let fixture = Fixture::new();
+    let mut state = on(Page::Overlay);
+    let scene = fixture.scene(&state);
+    let area = scene.find("transparency").unwrap().area;
+    let y = area.middle().1;
+    let value = |effect: Effect| if let Effect::Transparency(value) = effect { value } else { panic!("{effect:?}") };
+    assert_eq!(value(state.press((area.middle().0, y), &scene, &Order::default())), 45);
+    assert_eq!(value(state.move_mouse((area.right + 100.0, y), &scene, &fixture.devices(), &Order::default(), 4.0)), 90);
+    assert_eq!(value(state.move_mouse((0.0, y), &scene, &fixture.devices(), &Order::default(), 4.0)), 0);
+    state.release((0.0, y), &scene);
+    state.focus_element(super::scene::id("transparency"), &scene);
+    for (key, expected) in [(Key::Arrow(1.0, 0.0), 31), (Key::Arrow(0.0, 1.0), 29), (Key::PageUp, 40), (Key::PageDown, 20)] {
+        assert_eq!(value(state.key(key, &scene)), expected);
+    }
+}
+
+#[test]
+fn a_dragged_tab_rearranges_the_devices() {
+    let mut fixture = Fixture::new();
+    let mut state = on(Page::Device(Device::Network));
+    let scene = fixture.scene(&state);
+    let start = middle(&scene, "tab:cpu");
+    state.press(start, &scene, &fixture.look.order);
+    let follow = |state: &mut State, fixture: &mut Fixture, x: f32| {
+        let effect = state.move_mouse((x, start.1), &fixture.scene(state), &fixture.devices(), &fixture.look.order, 4.0);
+        if let Effect::Arrange(order) = &effect {
+            fixture.look.order = order.clone();
+        }
+        effect
+    };
+    assert!(matches!(follow(&mut state, &mut fixture, start.0 - 3.0), Effect::None), "maybe just a click");
+    follow(&mut state, &mut fixture, start.0 - 250.0);
+    use Device::*;
+    assert_eq!(fixture.devices(), [Cpu, Network, Disk, Gpu, Memory]);
+    assert_eq!(state.shifts.iter().map(|shift| shift.0).collect::<Vec<_>>(), [Network, Disk], "they slide to their places");
+    assert!(state.shifts.iter().all(|shift| shift.1 < 0.0));
+    assert!(!state.animate(Instant::now() + MOVE_TIME) && state.shifts.is_empty());
+    let scene = fixture.scene(&state);
+    assert_eq!(scene.find("title").unwrap().name, "Netzwerk", "the page stays");
+    assert!(matches!(state.release((start.0 - 250.0, start.1), &scene), Effect::SaveOrder));
+    assert_eq!(state.page, Page::Device(Network));
+
+    // Escape brings the old order back.
+    let start = middle(&scene, "tab:memory");
+    state.press(start, &scene, &fixture.look.order);
+    follow(&mut state, &mut fixture, 100.0);
+    assert_eq!(fixture.devices()[0], Memory);
+    let Effect::Restore(order) = state.key(Key::Escape, &scene) else { panic!("not restored") };
+    fixture.look.order = order;
+    assert_eq!(fixture.devices(), [Cpu, Network, Disk, Gpu, Memory]);
+    assert!(state.lifted.is_none());
+}
+
+#[test]
+fn a_dragged_tab_takes_only_its_own_segment_along() {
+    let fixture = Fixture::new();
+    let mut state = on(Page::Device(Device::Network));
+    let scene = fixture.scene(&state);
+    state.press(middle(&scene, "tab:memory"), &scene, &Order::default());
+    let Effect::Arrange(order) = state.move_mouse((0.0, 50.0), &scene, &fixture.devices(), &Order::default(), 4.0) else { panic!() };
+    use crate::segments::Segment::*;
+    let mut groups = [[Network], [Temperature], [Board], [Memory]];
+    order.sort(&mut groups, |group| group);
+    assert_eq!(groups, [[Memory], [Network], [Temperature], [Board]]);
+}
+
+#[test]
+fn the_keyboard_reaches_everything() {
+    let fixture = Fixture::new();
+    for page in PAGES.into_iter().filter(|page| *page != Page::Device(Device::Power)) {
+        let mut state = on(page);
+        let mut visited: Vec<String> = Vec::new();
+        loop {
+            state.key(Key::Tab { backwards: false }, &fixture.scene(&state));
+            let focus = state.focus.clone().unwrap();
+            if visited.contains(&focus) {
+                break;
+            }
+            visited.push(focus);
+        }
+        let scene = fixture.scene(&state);
+        let is_reached = |element: &Element| {
+            visited.contains(&element.key)
+                || element.group.is_some_and(|group| visited.iter().any(|key| scene.find(key).unwrap().group == Some(group)))
+        };
+        let missed: Vec<_> =
+            scene.elements.iter().filter(|element| element.can_focus() && !is_reached(element)).map(|element| &element.key).collect();
+        assert!(missed.is_empty(), "{page:?}: {missed:?}");
+    }
+}
+
+#[test]
+fn the_keyboard_opens_and_chooses() {
+    let fixture = Fixture::new();
+    let mut state = on(Page::Device(Device::Network));
+    let key = |state: &mut State, key| state.key(key, &fixture.scene(state));
+    key(&mut state, Key::Tab { backwards: false });
+    assert_eq!(state.focus.as_deref(), Some("tab:network"));
+    key(&mut state, Key::Arrow(1.0, 0.0));
+    key(&mut state, Key::Press);
+    assert_eq!(state.page, Page::Device(Device::Disk));
+    state.focus = Some("refresh".into());
+    key(&mut state, Key::Press);
+    key(&mut state, Key::Tab { backwards: false });
+    state.focus = Some("refresh:1".into());
+    key(&mut state, Key::Arrow(0.0, 1.0));
+    assert!(matches!(key(&mut state, Key::Press), Effect::Perform(Action::Refresh(Refresh::Two))));
+}
+
+#[test]
+fn escape_first_ends_the_choice_of_keys() {
+    let fixture = Fixture::new();
+    let mut state = State { records: true, ..on(Page::Overlay) };
+    let scene = fixture.scene(&state);
+    assert!(matches!(state.key(Key::Escape, &scene), Effect::Draw));
+    assert!(matches!(state.key(Key::Escape, &scene), Effect::Close));
+}
+
+#[test]
+fn the_reading_mark_tells_the_values_of_a_moment() {
+    let fixture = Fixture::new();
+    let texts = |scene: &Scene| -> Vec<String> {
+        scene.marks.iter().filter_map(|mark| if let Mark::Text { text, .. } = mark { Some(text.clone()) } else { None }).collect()
+    };
+    let mut state = on(Page::Device(Device::Gpu));
+    let plot = fixture.scene(&state).plot.unwrap();
+    state.mouse = Some((plot.right - 21.0 * plot.width() / 60.0 + 2.0, plot.middle().1));
+    let shown = texts(&fixture.scene(&state));
+    let start = shown.iter().position(|text| text == "vor 21 s").unwrap();
+    assert_eq!(shown[start + 1..start + 3], ["Temperatur", "49°"].map(String::from));
+    assert_eq!(shown[start + 3], "VRAM");
+    state.mouse = Some((plot.left - 5.0, plot.middle().1));
+    assert!(
+        !texts(&fixture.scene(&state)).contains(&"vor 60 s".to_string())
+            || texts(&fixture.scene(&state)).iter().filter(|text| *text == "vor 60 s").count() == 1
+    );
+}
+
+#[test]
+fn long_names_come_as_a_hint() {
+    let mut fixture = Fixture::new();
+    fixture.adapters[0].name = "Ethernet mit einem sehr langen Namen".into();
+    let mut state = on(Page::Device(Device::Network));
+    let scene = fixture.scene(&state);
+    let point = scene.find("adapter:ethernet").unwrap().area.middle();
+    state.move_mouse(point, &scene, &fixture.devices(), &Order::default(), 4.0);
+    state.shows_hint = true;
+    let name = "Ethernet mit einem sehr langen Namen (Intel(R) Ethernet Controller I226-V)";
+    let is_shown = |scene: &Scene| scene.marks.iter().any(|mark| matches!(mark, Mark::Text { text, .. } if text == name));
+    assert!(!is_shown(&scene) && is_shown(&fixture.scene(&state)));
+}
+
+// MARK: Drawing
+
+struct Studio {
+    artist: Artist,
+    ruler: Ruler,
+}
+
+impl Studio {
+    fn draw(&self, fixture: &Fixture, state: &State, scale: f32) -> Image {
+        let facts = fixture.facts();
+        let measure = |text: &str, size: f32, bold: bool| self.ruler.width(&self.artist, text, size, bold);
+        let scene = scene(&facts, state, HEIGHT, &measure);
+        let (readings, look) = super::pages::example(facts.look);
+        let mut designs = Vec::new();
+        if state.page == Page::Looks {
+            for (design, ..) in Design::ALL {
+                let look = Look { design: *design, ..look.clone() };
+                let miniature_scale = scale * super::pages::MINIATURE_SCALE;
+                designs.push((*design, self.artist.miniature(&readings, &look, facts.formatter, miniature_scale, facts.dark).unwrap()));
+            }
+        }
+        let has_overlay = scene.marks.iter().any(|mark| matches!(mark, Mark::Picture { picture: Picture::Overlay, .. }));
+        let mut overlay =
+            has_overlay.then(|| crate::overlay::image(&self.artist, facts.readings, facts.look, facts.formatter, scale).unwrap());
+        paint(&self.artist, &scene, (WIDTH, HEIGHT), scale, Pictures { designs: &mut designs, overlay: overlay.as_mut() }).unwrap()
+    }
+}
+
+fn save(file: &str, (width, height): (usize, usize), pixels: &[u32]) {
+    let size = pixels.len() as u32 * 4;
+    let mut data = b"BM".to_vec();
+    for value in [size + 54, 0, 54, 40, width as u32, (-(height as i32)) as u32, 0x0020_0001, 0, size, 0, 0, 0, 0] {
+        data.extend(value.to_le_bytes());
+    }
+    pixels.iter().for_each(|pixel| data.extend(pixel.to_le_bytes()));
+    std::fs::write(file, data).unwrap();
+}
+
+/// Draws every page and the states that are hard to reach, dark on the left and light on the right. With NETMET_PANEL_FILE
+/// set, saves them as a BMP.
+#[test]
+fn every_page_can_be_drawn() {
+    let studio = Studio { artist: Artist::new().unwrap(), ruler: Ruler::default() };
+    let mut scenes: Vec<(Box<dyn Fn(&mut Fixture)>, State)> = PAGES
+        .into_iter()
+        .map(|page| {
+            let has_power = page == Page::Device(Device::Power);
+            let change = move |fixture: &mut Fixture| fixture.readings.power = has_power.then_some(Power::OnBattery(Some(12.4)));
+            (Box::new(change) as Box<dyn Fn(&mut Fixture)>, on(page))
+        })
+        .collect();
+    let list = State { list: Some(List::Unit), hover: Some("unit:megabits".into()), ..on(Page::Device(Device::Network)) };
+    scenes.push((Box::new(|_| {}), list));
+    let reading = State { mouse: Some((409.0, 300.0)), ..on(Page::Device(Device::Gpu)) };
+    scenes.push((Box::new(|_| {}), reading));
+    let dragged = State { lifted: Some((Device::Cpu, 13.0)), ..on(Page::Device(Device::Network)) };
+    let first = |fixture: &mut Fixture| fixture.look.order = Order::starting_with(&[crate::segments::Segment::Cpu]);
+    scenes.push((Box::new(first), dragged));
+    let outdated = |fixture: &mut Fixture| {
+        fixture.service = Service::Outdated;
+        fixture.look.layout = Layout::Combined;
+        fixture.look.temperature = TemperatureUnit::Fahrenheit;
+    };
+    scenes.push((Box::new(outdated), on(Page::Device(Device::Cpu))));
+    let disabled = |fixture: &mut Fixture| {
+        fixture.overlay_is_on = false;
+        fixture.shortcut = ("Strg+Alt+N".into(), "Schaltet das Overlay in allen Programmen ein und aus".into());
+    };
+    let focused = State { focus: Some("shortcut".into()), shows_focus: true, ..on(Page::Overlay) };
+    scenes.push((Box::new(disabled), focused));
+    let crowded = |fixture: &mut Fixture| {
+        fixture.look.layout = Layout::Combined;
+        for index in 2..6 {
+            let name = format!("Ethernet {index}");
+            fixture.adapters.push(Adapter {
+                id: name.clone(),
+                name,
+                description: "USB".into(),
+                is_connected: true,
+                counters: Default::default(),
+            });
+        }
+    };
+    scenes.push((Box::new(crowded), on(Page::Device(Device::Network))));
+
+    let scale = std::env::var("NETMET_PANEL_SCALE").map_or(1.0, |scale| scale.parse().unwrap());
+    let (width, height) = ((WIDTH * scale) as usize, (HEIGHT * scale) as usize);
+    let gap = 20;
+    let row = (height + gap) * (2 * width + gap);
+    let mut canvas = vec![0xFF80_8080u32; row * scenes.len()];
+    let known = RefCell::new(Vec::<Vec<u32>>::new());
+    for (index, (change, state)) in scenes.iter().enumerate() {
+        for (column, dark) in [true, false].into_iter().enumerate() {
+            let mut fixture = Fixture { dark, ..Fixture::new() };
+            change(&mut fixture);
+            let mut image = studio.draw(&fixture, state, scale);
+            assert_eq!((image.width as usize, image.height as usize), (width, height));
+            let pixels = image.pixels();
+            assert!(pixels.iter().all(|pixel| pixel >> 24 == 255), "a hole in the panel");
+            for (y, line) in pixels.chunks_exact(width).enumerate() {
+                let start = index * row + y * (2 * width + gap) + column * (width + gap);
+                canvas[start..start + width].copy_from_slice(line);
+            }
+            assert!(!known.borrow().contains(&pixels.to_vec()), "looks like another one");
+            known.borrow_mut().push(pixels.to_vec());
+        }
+    }
+    if let Ok(file) = std::env::var("NETMET_PANEL_FILE") {
+        save(&file, (2 * width + gap, (height + gap) * scenes.len()), &canvas);
+    }
+}
+
+#[test]
+fn every_scale_can_be_drawn() {
+    let studio = Studio { artist: Artist::new().unwrap(), ruler: Ruler::default() };
+    for scale in [1.0, 1.25, 1.5, 1.75, 3.0] {
+        let mut image = studio.draw(&Fixture::new(), &on(Page::Device(Device::Network)), scale);
+        let width = image.width as usize;
+        // The accent of the chosen tab is sharp at every scale.
+        let row = ((1.0 * scale).round() as usize) * width;
+        assert_eq!(image.pixels()[row + (60.0 * scale) as usize], 0xFF4CC2FF, "{scale}");
+    }
+}

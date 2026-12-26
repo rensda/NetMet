@@ -1,0 +1,1473 @@
+//! What stands where on the panel: tabs, charts, settings and the pages behind the buttons at the bottom.
+
+use super::builder::{Builder, Field};
+use super::chart::{self, Plot, Series};
+use super::scene::{List, *};
+use super::{Page, State};
+use crate::canvas::Dash;
+use crate::designs::{Device, Heat};
+use crate::draw::{Loads, Readings};
+use crate::gpu::{Gpu, Id};
+use crate::history::{GpuSample, History, SPAN, Sample};
+use crate::icons::{Icon, IconSet};
+use crate::look::{Choice, Colors, Design, Graph, Layout, Look, Refresh, Section, Size, VideoMemoryUnit, Weight};
+use crate::measure::{BandwidthUnit, Formatter, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
+use crate::overlay::MAX_TRANSPARENCY;
+use crate::sensors::{self, Service};
+use crate::sources::{Adapter, Disk};
+use crate::{Action, look, shortcut};
+
+pub const WIDTH: f32 = 640.0;
+pub const HEIGHT: f32 = 647.0;
+const BORDER: f32 = 1.0;
+const TABS: f32 = 100.0;
+/// Between tabs and buttons.
+const PAGE: f32 = 497.0;
+const TOOLS: f32 = 48.0;
+const PAGE_TOP: f32 = BORDER + TABS;
+const LEFT: f32 = BORDER + 20.0;
+const RIGHT: f32 = WIDTH - LEFT;
+const ROW: f32 = 32.0;
+const COLUMN_GAP: f32 = 32.0;
+const CHART: f32 = 351.0;
+const COLUMNS_TOP: f32 = PAGE_TOP + CHART + 14.0;
+/// Space for the rows of a column. One that scrolls is higher and cuts the fourth row, which hints at more of them.
+const COLUMN: f32 = 96.0;
+const SCROLLING_COLUMN: f32 = 104.0;
+const SLIDER: f32 = 240.0;
+const THUMB: f32 = 20.0;
+const MISSING: &str = "–";
+/// The miniatures of the designs are a little smaller than in the taskbar.
+pub const MINIATURE_SCALE: f32 = 0.9;
+
+/// Everything the panel shows.
+pub struct Facts<'a> {
+    pub readings: &'a Readings,
+    pub history: &'a History,
+    pub look: &'a Look,
+    pub formatter: &'a Formatter,
+    pub refresh: Refresh,
+    pub adapters: &'a [Adapter],
+    pub hidden_adapters: &'a look::List,
+    pub disks: &'a [Disk],
+    pub hidden_disks: &'a look::List,
+    /// The letters of the drives with the number of their disk.
+    pub letters: &'a [(u32, char)],
+    pub overlay_is_on: bool,
+    pub transparency: u32,
+    /// The keys that switch the overlay, as the text of a button, and what is below the name of that setting.
+    pub shortcut: (String, String),
+    pub service: Service,
+    pub starts_at_login: bool,
+    pub can_update: bool,
+    pub version: &'a str,
+    pub dark: bool,
+}
+
+/// The devices with a tab, in the chosen order.
+pub fn devices(readings: &Readings, look: &Look) -> Vec<Device> {
+    let all = [
+        (Device::Network, Section::Network),
+        (Device::Disk, Section::Disk),
+        (Device::Cpu, Section::Cpu),
+        (Device::Gpu, Section::Gpu),
+        (Device::Memory, Section::Memory),
+        (Device::Power, Section::Power),
+    ];
+    let present = all.iter().filter(|(_, section)| readings.has(*section));
+    let mut devices: Vec<_> = present.map(|(device, _)| (*device, [device.segment()])).collect();
+    look.order.sort(&mut devices, |device| &device.1);
+    devices.into_iter().map(|device| device.0).collect()
+}
+
+impl Facts<'_> {
+    fn gpu(&self, state: &State) -> Option<&Gpu> {
+        let gpus = &self.readings.gpus;
+        gpus.iter().find(|gpu| Some(gpu.id) == state.gpu).or(gpus.first())
+    }
+
+    /// Without the letter of the unit, for example "61°".
+    fn short_degrees(&self, celsius: f64) -> String {
+        format!("{}°", split(&self.formatter.temperature(celsius, self.look.temperature)).0)
+    }
+}
+
+// MARK: Texts
+
+/// Splits a text such as "34 kbit/s".
+fn split(text: &str) -> (&str, &str) {
+    text.rsplit_once(' ').unwrap_or((text, ""))
+}
+
+/// The title of a choice without the explanation in brackets, and that explanation.
+fn title_of<C: Choice>(choice: C) -> (&'static str, &'static str) {
+    without_brackets(C::ALL.iter().find(|other| other.0 == choice).map_or("", |other| other.2))
+}
+
+fn without_brackets(title: &'static str) -> (&'static str, &'static str) {
+    title.split_once(" (").map_or((title, ""), |(title, detail)| (title, detail.trim_end_matches(')')))
+}
+
+fn field<C: Choice>(prefix: &str, choice: C, current: C, title: &str, action: fn(C) -> Action) -> Field {
+    let name = C::ALL.iter().find(|other| other.0 == choice).map_or("", |other| other.1);
+    Field { key: format!("{prefix}:{name}"), title: title.into(), on: choice == current, enabled: true, action: action(choice) }
+}
+
+fn fields<C: Choice>(prefix: &str, current: C, titles: &[(C, &str)], action: fn(C) -> Action) -> Vec<Field> {
+    titles.iter().map(|(choice, title)| field(prefix, *choice, current, title, action)).collect()
+}
+
+/// Every choice with its full title.
+fn titles<C: Choice>() -> Vec<(C, &'static str)> {
+    C::ALL.iter().map(|choice| (choice.0, choice.2)).collect()
+}
+
+/// From fast to slow. In the list of all choices, the standard comes first.
+fn refresh_titles() -> Vec<(Refresh, &'static str)> {
+    let mut titles = titles::<Refresh>();
+    titles.sort_by(|a, b| a.0.seconds().total_cmp(&b.0.seconds()));
+    titles
+}
+
+/// The description of a network adapter without the words that say nothing, for example "Intel I226-V".
+fn short_name(description: &str, name: &str) -> String {
+    const NOISE: [&str; 14] = [
+        "ethernet",
+        "controller",
+        "adapter",
+        "network",
+        "connection",
+        "wireless",
+        "family",
+        "gigabit",
+        "pcie",
+        "device",
+        "interface",
+        "160mhz",
+        "320mhz",
+        "gbe",
+    ];
+    let plain = ["(R)", "(TM)", "(C)"].iter().fold(description.to_string(), |text, sign| text.replace(sign, " "));
+    let words: Vec<_> = plain.split_whitespace().filter(|word| !NOISE.contains(&word.to_lowercase().as_str())).collect();
+    let words = words.join(" ");
+    if words == name { String::new() } else { words }
+}
+
+/// "Ethernet und WLAN". From three on only their number, followed by `kind`.
+fn list_names(names: &[String], kind: &str) -> String {
+    match names {
+        [] => String::new(),
+        [name] => name.clone(),
+        [first, second] => format!("{first} und {second}"),
+        _ => format!("{} {kind}", names.len()),
+    }
+}
+
+/// Product and drive letters. Without a product, the letters are the name.
+fn disk_title(disk: &Disk, letters: &[(u32, char)]) -> (String, String) {
+    let letters: Vec<_> = letters.iter().filter(|(number, _)| *number == disk.number).map(|(_, letter)| format!("{letter}:")).collect();
+    let place = if letters.is_empty() { format!("Datenträger {}", disk.number) } else { letters.join(", ") };
+    if disk.name.is_empty() { (place, String::new()) } else { (disk.name.clone(), place) }
+}
+
+fn device_color(device: Device, colors: &Palette) -> u32 {
+    device.color(Colors::Automatic, colors.dark).unwrap_or(colors.dim)
+}
+
+/// Icon, title and key.
+fn describe(device: Device) -> (Icon, &'static str, &'static str) {
+    match device {
+        Device::Network => (Icon::Net, "Netzwerk", "tab:network"),
+        Device::Disk => (Icon::Disk, "Festplatte", "tab:disk"),
+        Device::Cpu => (Icon::Cpu, "CPU", "tab:cpu"),
+        Device::Gpu => (Icon::Gpu, "GPU", "tab:gpu"),
+        Device::Memory => (Icon::Memory, "RAM", "tab:memory"),
+        Device::Board => (Icon::Board, "Mainboard", "tab:board"),
+        Device::Power => (Icon::Bolt, "Strom", "tab:power"),
+    }
+}
+
+/// What the wattage means and the number, if there is one.
+fn power(power: Option<Power>) -> (&'static str, Option<f64>) {
+    match power {
+        Some(Power::OnBattery(watts)) => ("Verbrauch", watts),
+        Some(Power::PluggedIn(Some(watts))) if watts < -0.05 => ("Akku gibt ab", Some(-watts)),
+        Some(Power::PluggedIn(Some(watts))) if watts <= 0.05 => ("Akku lädt nicht", Some(0.0)),
+        Some(Power::PluggedIn(watts)) => ("Akku lädt mit", watts),
+        None => ("Verbrauch", None),
+    }
+}
+
+// MARK: Places
+
+/// The edges of `count` tabs on whole units.
+pub fn tab_edges(count: usize) -> Vec<f32> {
+    let width = WIDTH - 2.0 * BORDER;
+    (0..=count).map(|index| BORDER + (width * index as f32 / count.max(1) as f32).round()).collect()
+}
+
+/// Where a dragged tab goes whose left edge is at `left`.
+pub fn tab_target(count: usize, left: f32) -> usize {
+    let edges = tab_edges(count);
+    (0..count).min_by(|a, b| (edges[*a] - left).abs().total_cmp(&(edges[*b] - left).abs())).unwrap_or(0)
+}
+
+/// The transparency for a position of the mouse on the slider.
+pub fn slider_value(area: &Area, x: f32) -> u32 {
+    let share = (x - area.left - THUMB / 2.0) / (area.width() - THUMB);
+    (share.clamp(0.0, 1.0) * MAX_TRANSPARENCY as f32).round() as u32
+}
+
+fn row(column: Area, index: usize) -> Area {
+    Area::new(column.left, column.top + 24.0 + ROW * index as f32, column.width(), ROW)
+}
+
+/// The whole panel in `height`, which is less than `HEIGHT` on a small screen.
+pub fn scene(facts: &Facts, state: &State, height: f32, measure: Measure) -> Scene {
+    let colors = if facts.dark { &DARK } else { &LIGHT };
+    let mut builder = Builder::new(measure, colors, state);
+    let b = &mut builder;
+    let devices = devices(facts.readings, facts.look);
+    let page = match state.page {
+        Page::Device(device) if !devices.contains(&device) => Page::Device(devices[0]),
+        page => page,
+    };
+    b.block(Area::new(0.0, 0.0, WIDTH, height), 0.0, colors.panel);
+    tabs(b, facts, &devices, page);
+
+    let area = Area { left: BORDER, top: PAGE_TOP, right: WIDTH - BORDER, bottom: height - BORDER - TOOLS };
+    b.scene.page_overflow = (PAGE - area.height()).max(0.0);
+    let scroll = state.page_scroll.clamp(0.0, b.scene.page_overflow);
+    let first = (b.scene.marks.len(), b.scene.elements.len());
+    b.clipped(Scroller::Page, area, |b| match page {
+        Page::Device(device) => device_page(b, facts, device, scroll),
+        Page::Looks => looks_page(b, facts),
+        Page::Units => units_page(b, facts),
+        Page::Overlay => overlay_page(b, facts),
+        Page::System => system_page(b, facts),
+    });
+    if b.scene.page_overflow > 0.0 {
+        move_up(&mut b.scene, first, scroll, &area);
+        let track = Area { left: area.right - 11.0, ..area };
+        scroll_bar(b, "scroll:page", Scroller::Page, track, scroll, b.scene.page_overflow);
+    }
+
+    tools(b, page, height);
+    lifted_tab(b, facts, &devices);
+    list(b, facts, height);
+    hint(b, height);
+    focus(b);
+    builder.scene
+}
+
+/// Moves what was added after `first`, but not the clip that cuts it.
+fn move_up(scene: &mut Scene, first: (usize, usize), by: f32, page: &Area) {
+    let shift = |area: &mut Area| {
+        area.top -= by;
+        area.bottom -= by;
+    };
+    for mark in &mut scene.marks[first.0 + 1..] {
+        match mark {
+            Mark::Block { area, .. }
+            | Mark::Frame { area, .. }
+            | Mark::Shadow { area, .. }
+            | Mark::Picture { area, .. }
+            | Mark::Clip(area) => shift(area),
+            Mark::Text { place, .. } | Mark::Icon { place, .. } => place.1 -= by,
+            Mark::Dot { middle, .. } | Mark::Halves { middle, .. } => middle.1 -= by,
+            Mark::Curve { points, .. } | Mark::Shape { points, .. } => points.iter_mut().for_each(|point| point.1 -= by),
+            Mark::Unclip => {}
+        }
+    }
+    for element in &mut scene.elements[first.1..] {
+        shift(&mut element.area);
+        shift(&mut element.frame.0);
+        if let Some((Scroller::Column, clip)) = &mut element.clip {
+            shift(clip);
+            *clip = clip.cut(page);
+        }
+    }
+    scene.plot.iter_mut().for_each(shift);
+}
+
+fn scroll_bar(b: &mut Builder, key: &str, scroller: Scroller, track: Area, scroll: f32, overflow: f32) {
+    let length = (track.height() * track.height() / (track.height() + overflow)).max(24.0);
+    let speed = overflow / (track.height() - length);
+    let width = if b.is_hovered(key) || b.is_pressed(key) { 6.0 } else { 3.0 };
+    let bar = Area::new(track.middle().0 - width / 2.0, track.top + scroll / speed, width, length);
+    b.block(bar, width / 2.0, b.colors.switch_border);
+    b.element(key, "Bildlauf", Role::Text, track, Act::Scroll(scroller, speed));
+}
+
+// MARK: Tabs
+
+/// A number, its unit and its color.
+type Value = (String, String, Heat);
+
+fn value(text: &str) -> Value {
+    let (number, unit) = split(text);
+    (number.into(), unit.into(), Heat::Normal)
+}
+
+fn tab_values(facts: &Facts, device: Device) -> Vec<Value> {
+    let Facts { readings, look, formatter, .. } = facts;
+    let share = |share: Option<f64>| value(&share.map_or(MISSING.into(), percent));
+    let degrees = |celsius: Option<f64>| celsius.map(|celsius| (facts.short_degrees(celsius), String::new(), Heat::new(celsius)));
+    let gpu = readings.gpus.first();
+    match device {
+        Device::Network => {
+            let combined = look.layout == Layout::Combined;
+            let (arrow, rate): (_, fn(&Rate) -> f64) = if combined { ("↕", Rate::total) } else { ("↓", |rate| rate.download) };
+            let text = formatter.rate(rate(&readings.history.last()), readings.history.recent_peak(rate), look.bandwidth);
+            let (number, unit, heat) = value(&text);
+            vec![(format!("{arrow} {number}"), unit, heat)]
+        }
+        Device::Disk => vec![value(&formatter.disk_rate(readings.disk.last().total(), readings.disk.recent_peak(Rate::total)))],
+        Device::Cpu => {
+            let temperature = degrees(readings.sensors.as_ref().and_then(|sensors| sensors.cpu));
+            [share(readings.cpu)].into_iter().chain(temperature).collect()
+        }
+        Device::Gpu => {
+            let temperature = degrees(gpu.and_then(|gpu| gpu.temperature));
+            [share(gpu.and_then(|gpu| gpu.load))].into_iter().chain(temperature).collect()
+        }
+        Device::Memory => vec![share(readings.memory.map(|memory| memory.share()))],
+        Device::Power | Device::Board => {
+            vec![value(&power(readings.power).1.map_or(MISSING.into(), |watts| formatter.watts(watts)))]
+        }
+    }
+}
+
+fn tabs(b: &mut Builder, facts: &Facts, devices: &[Device], page: Page) {
+    let colors = b.colors;
+    let edges = tab_edges(devices.len());
+    let chosen = devices.iter().position(|device| page == Page::Device(*device));
+    let lifted = b.state.lifted.and_then(|(lifted, _)| devices.iter().position(|device| *device == lifted));
+    let line = if chosen.is_some() { colors.border } else { colors.divider };
+    b.block(Area { left: BORDER, top: PAGE_TOP - 1.0, right: WIDTH - BORDER, bottom: PAGE_TOP }, 0.0, line);
+    for (index, device) in devices.iter().enumerate() {
+        let slot = Area { left: edges[index], top: BORDER, right: edges[index + 1], bottom: PAGE_TOP };
+        let (_, title, key) = describe(*device);
+        let spoken: Vec<_> =
+            tab_values(facts, *device).iter().map(|(number, unit, _)| format!("{number} {unit}").trim().to_string()).collect();
+        let element = b.element(key, format!("{title}: {}", spoken.join(", ")), Role::Tab, slot, Act::Show(Page::Device(*device)));
+        (element.on, element.group, element.frame) = (chosen == Some(index), Some("tabs"), (slot.grown(-4.0), 4.0));
+        if lifted == Some(index) {
+            // The gap it leaves behind.
+            b.block(slot, 0.0, colors.well);
+            b.frame(slot, 0.0, 1.0, colors.border);
+            continue;
+        }
+        let shift = b.state.shifts.iter().find(|shift| shift.0 == *device).map_or(0.0, |shift| shift.1);
+        let area = Area { left: slot.left + shift, right: slot.right + shift, ..slot };
+        if chosen == Some(index) {
+            b.block(area, 0.0, colors.well);
+            if area.left > BORDER {
+                b.block(Area { right: area.left + 1.0, ..area }, 0.0, colors.border);
+            }
+            if area.right < WIDTH - BORDER {
+                b.block(Area { left: area.right - 1.0, ..area }, 0.0, colors.border);
+            }
+            b.block(Area { bottom: area.top + 2.0, ..area }, 0.0, colors.accent);
+        } else {
+            let above_line = Area { bottom: PAGE_TOP - 1.0, ..area };
+            if b.is_pressed(key) && lifted.is_none() {
+                b.block(above_line, 0.0, colors.pressed);
+            } else if b.is_hovered(key) && lifted.is_none() {
+                b.block(above_line, 0.0, colors.hover);
+            }
+            let is_beside = |other: Option<usize>| other.is_some_and(|other| index == other || index == other + 1);
+            if index > 0 && !is_beside(chosen) && !is_beside(lifted) {
+                b.block(Area::new(area.left, BORDER + 20.0, 1.0, 64.0), 0.0, colors.divider);
+            }
+        }
+        tab(b, facts, *device, area, devices.len(), chosen == Some(index));
+    }
+}
+
+fn tab(b: &mut Builder, facts: &Facts, device: Device, area: Area, count: usize, is_chosen: bool) {
+    let colors = b.colors;
+    let padding = if count > 5 { 8.0 } else { 12.0 };
+    let inner = Area { left: area.left + padding, right: area.right - padding, ..area };
+    let (icon, title, key) = describe(device);
+    let grip = (area.middle().0.round() - 7.0, area.top + 10.0);
+    let alpha = if b.is_hovered(key) { 1.0 } else { 0.75 };
+    b.scene.marks.push(Mark::Icon { icon: Icon::Grip, set: IconSet::Ssd, size: 14.0, place: grip, color: colors.dim, alpha });
+
+    b.icon(icon, 16.0, (inner.left, area.top + 26.0), device_color(device, colors));
+    let line = baseline(area.top + 16.0, 20.0, NORMAL);
+    let right = b.text(title, NORMAL, is_chosen, (inner.left + 22.0, line), if is_chosen { colors.text } else { colors.dim });
+    if device == Device::Cpu && facts.service == Service::Outdated {
+        b.dot((right + 8.0, area.top + 27.0), 3.0, colors.warm, None);
+    }
+
+    let line = baseline(area.top + 38.0, 20.0, NORMAL);
+    let mut left = inner.left;
+    for (number, unit, heat) in tab_values(facts, device) {
+        let color = if number == MISSING { colors.dim } else { colors.heat(heat) };
+        left = b.text(&number, NORMAL, true, (left, line), color);
+        if !unit.is_empty() {
+            left = b.text(&unit, SMALL, false, (left + 3.0, line), colors.dim);
+        }
+        left += 12.0;
+    }
+
+    let space = Area::new(inner.left, area.top + 64.0, inner.width(), 26.0);
+    let first = facts.readings.gpus.first().map(|gpu| gpu.id);
+    let chart = if device == Device::Disk { disk_total(facts) } else { Chart::new(facts, device, first) };
+    // The line is thick and must not be cut at the edges.
+    let plot = Plot { area: Area { top: space.top + 1.0, bottom: space.bottom - 1.0, ..space }, is_mirrored: chart.is_mirrored };
+    let zero = if chart.is_mirrored { plot.zero() } else { space.bottom };
+    // Only the loads. Those are filled.
+    for series in chart.series.into_iter().filter(|series| series.fill.is_some()) {
+        curve(b, &plot, &Series { fill: Some(0.2), width: 1.25, ..series }, device_color(device, colors), zero);
+    }
+}
+
+/// The tab that hangs at the mouse.
+fn lifted_tab(b: &mut Builder, facts: &Facts, devices: &[Device]) {
+    let Some((device, left)) = b.state.lifted else { return };
+    let width = tab_edges(devices.len())[1] - BORDER;
+    let area = Area::new(left, BORDER + 6.0, width, TABS);
+    b.shadow(area, 6.0, 0.5);
+    b.block(area, 6.0, b.colors.lifted);
+    b.frame(area, 6.0, 1.0, b.colors.accent);
+    tab(b, facts, device, area, devices.len(), b.state.page == Page::Device(device));
+}
+
+// MARK: Chart
+
+/// The curves of a device with the numbers and units beside them.
+struct Chart {
+    series: Vec<Series>,
+    is_mirrored: bool,
+    left: ([String; 5], &'static str),
+    right: Option<([String; 5], &'static str)>,
+}
+
+fn peak(history: &History, value: impl Fn(&Sample) -> Option<f64>) -> f64 {
+    history.samples.iter().filter(|sample| history.now() - sample.time <= SPAN + 0.5).filter_map(value).fold(0.0, f64::max)
+}
+
+fn gpu_sample(sample: &Sample, id: Option<Id>) -> Option<&GpuSample> {
+    sample.gpus.iter().find(|gpu| Some(gpu.id) == id)
+}
+
+/// Reading and writing together for the small curve.
+fn disk_total(facts: &Facts) -> Chart {
+    let value = |sample: &Sample| sample.disk.map(|rate| rate.total());
+    let top = chart::disk_scale(peak(facts.history, value)).top;
+    Chart { series: vec![Series::new("", facts.history, value, top)], is_mirrored: false, left: Default::default(), right: None }
+}
+
+impl Chart {
+    fn new(facts: &Facts, device: Device, gpu: Option<Id>) -> Self {
+        let Facts { history, formatter, look, readings, .. } = facts;
+        let share = |value: fn(&Sample) -> Option<f64>, name| Series::new(name, history, value, 1.0);
+        let plain = |series, right| Self { series, is_mirrored: false, left: (chart::labels(100.0, false, formatter), "%"), right };
+        // From 0 to 100 °C in both units.
+        let degrees = || match look.temperature {
+            TemperatureUnit::Celsius => (chart::labels(100.0, false, formatter), "°C"),
+            TemperatureUnit::Fahrenheit => ([212.0, 167.0, 122.0, 77.0, 32.0].map(|degrees| chart::number(degrees, formatter)), "°F"),
+        };
+        let temperature = |series: Series| Series { dash: Dash::Dots(2.0, 4.0), fill: None, ..series };
+        match device {
+            Device::Network if look.layout == Layout::Combined => {
+                let value = |sample: &Sample| sample.network.map(|rate| rate.total());
+                let scale = chart::rate_scale(peak(history, value), look.bandwidth);
+                let series = Series { arrow: "↕ ", ..Series::new("Summe", history, value, scale.top) };
+                Self { left: (chart::labels(scale.shown, false, formatter), scale.unit), ..plain(vec![series], None) }
+            }
+            Device::Network | Device::Disk => {
+                type Part = fn(&Sample) -> Option<f64>;
+                let parts: [(&str, &str, Part); 2] = if device == Device::Network {
+                    [
+                        ("↑ ", "Upload", |sample| sample.network.map(|rate| rate.upload)),
+                        ("↓ ", "Download", |sample| sample.network.map(|rate| rate.download)),
+                    ]
+                } else {
+                    [
+                        ("", "Liest", |sample| sample.disk.map(|rate| rate.download)),
+                        ("", "Schreibt", |sample| sample.disk.map(|rate| rate.upload)),
+                    ]
+                };
+                let peak = parts.iter().map(|part| peak(history, part.2)).fold(0.0, f64::max);
+                let scale = if device == Device::Disk { chart::disk_scale(peak) } else { chart::rate_scale(peak, look.bandwidth) };
+                let series = parts.into_iter().zip([false, true]).map(|((arrow, name, value), is_downwards)| Series {
+                    arrow,
+                    is_downwards,
+                    width: 1.5,
+                    fill: Some(0.2),
+                    ..Series::new(name, history, value, scale.top)
+                });
+                let left = (chart::labels(scale.shown, true, formatter), scale.unit);
+                Self { series: series.collect(), is_mirrored: true, left, right: None }
+            }
+            Device::Cpu => {
+                let mut series = vec![share(|sample| sample.cpu, "Auslastung")];
+                if readings.sensors.is_some() {
+                    series.push(temperature(Series::new("Temperatur", history, |sample| sample.cpu_temperature, 100.0)));
+                }
+                plain(series, readings.sensors.is_some().then(degrees))
+            }
+            Device::Gpu => {
+                let of_gpu = |name, value: fn(&GpuSample) -> Option<f64>, top| {
+                    Series::new(name, history, |sample| gpu_sample(sample, gpu).and_then(value), top)
+                };
+                let mut series = vec![of_gpu("Auslastung", |gpu| gpu.load, 1.0)];
+                let memory = of_gpu("VRAM", |gpu| gpu.memory, 1.0);
+                series.extend(memory.has_values().then_some(Series { width: 1.5, dash: Dash::Lines(7.0, 4.0), fill: None, ..memory }));
+                let heat = temperature(of_gpu("Temperatur", |gpu| gpu.temperature, 100.0));
+                let has_temperature = heat.has_values();
+                series.extend(has_temperature.then_some(heat));
+                plain(series, has_temperature.then(degrees))
+            }
+            Device::Memory => {
+                let right = readings.memory.map(|memory| {
+                    let total = memory.total as f64 / (1u64 << 30) as f64;
+                    let label = |share: f64| chart::number((total * share * 10.0).round() / 10.0, formatter);
+                    ([1.0, 0.75, 0.5, 0.25, 0.0].map(label), "GB")
+                });
+                plain(vec![share(|sample| sample.memory, "Belegt")], right)
+            }
+            Device::Power | Device::Board => {
+                let scale = chart::power_scale(peak(history, |sample| sample.power));
+                let series = Series::new(power(readings.power).0, history, |sample| sample.power, scale.top);
+                Self { left: (chart::labels(scale.shown, false, formatter), scale.unit), ..plain(vec![series], None) }
+            }
+        }
+    }
+}
+
+/// One curve with the area between it and `zero`.
+fn curve(b: &mut Builder, plot: &Plot, series: &Series, color: u32, zero: f32) {
+    for run in series.runs(plot) {
+        if let ([(first, _), .., (last, _)], Some(alpha)) = (&run[..], series.fill) {
+            let mut points = run.clone();
+            points.extend([(*last, zero), (*first, zero)]);
+            b.shape(points, color, alpha);
+        }
+        if run.len() > 1 {
+            b.curve(run, series.width, series.dash, color);
+        }
+    }
+}
+
+fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32) {
+    let colors = b.colors;
+    let color = device_color(device, colors);
+    let well = Area::new(BORDER, PAGE_TOP, WIDTH - 2.0 * BORDER, CHART);
+    b.block(well, 0.0, colors.well);
+    b.block(Area { top: well.bottom - 1.0, ..well }, 0.0, colors.border);
+    chart_head(b, facts, device);
+
+    let gpu = facts.gpu(b.state).map(|gpu| gpu.id);
+    let chart = Chart::new(facts, device, gpu);
+    let raster = Area {
+        left: BORDER + 52.0,
+        top: PAGE_TOP + 70.0,
+        right: BORDER + if chart.right.is_some() { 584.0 } else { 618.0 },
+        bottom: PAGE_TOP + 318.0,
+    };
+    let plot = Plot { area: raster, is_mirrored: chart.is_mirrored };
+    b.scene.plot = Some(raster);
+    grid(b, &plot, &chart);
+
+    for series in &chart.series {
+        curve(b, &plot, series, color, plot.zero());
+    }
+    let names: Vec<_> = chart.series.iter().map(|series| format!("{}{}", series.arrow, series.name)).collect();
+    let left = raster.left + 10.0;
+    let places = if chart.is_mirrored {
+        vec![raster.top + 20.0, raster.bottom - 12.0]
+    } else {
+        let widths: Vec<_> = names.iter().map(|name| b.width(name, SMALL, false)).collect();
+        chart::name_places(&plot, &chart.series, &widths, left)
+    };
+    for ((name, series), place) in names.iter().zip(&chart.series).zip(places) {
+        if series.has_values() {
+            b.halo_text(name, SMALL, false, (left, place), colors.text, Some(colors.well));
+        }
+    }
+    for series in &chart.series {
+        if let Some((_, Some(share))) = series.points.last() {
+            b.dot((raster.right, plot.y(*share, series.is_downwards)), 3.0, color, Some((2.0, colors.well)));
+        }
+    }
+    let mouse = b.state.mouse.filter(|_| b.state.list.is_none() && b.state.lifted.is_none() && b.state.pressed.is_none());
+    if let Some((x, y)) = mouse {
+        reading_mark(b, facts, device, &plot, &chart, (x, y + scroll), gpu);
+    }
+    columns(b, facts, device);
+}
+
+fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
+    let colors = b.colors;
+    let top = PAGE_TOP + 14.0;
+    let line = baseline(top, 24.0, LARGE);
+    let title = describe(device).1;
+    let right = b.text(title, LARGE, true, (LEFT, line), colors.text);
+    b.info("title", title, Area::new(LEFT, top, right - LEFT, 24.0));
+
+    let refresh = title_of(facts.refresh).0;
+    let width = b.choice_width(refresh, true);
+    let refresh_area = Area::new(RIGHT + 8.0 - width, top - 1.0, width, 28.0);
+    let left = right + 8.0;
+    let space = refresh_area.left - left - 12.0;
+    if device == Device::Gpu && facts.readings.gpus.len() > 1 {
+        let name = facts.gpu(b.state).map_or("", |gpu| gpu.name.as_str());
+        let shown = fit(name, NORMAL, false, space - 28.0, b.measure);
+        // The text keeps the baseline of the title.
+        let area = Area::new(left - 8.0, line - baseline(0.0, 28.0, NORMAL), b.choice_width(&shown, false), 28.0);
+        b.choice("gpu", &format!("Grafikkarte: {name}"), &shown, None, area, List::Gpu, colors.dim);
+    } else {
+        let detail = chart_detail(facts, device);
+        if !detail.is_empty() {
+            let shown = fit(&detail, NORMAL, false, space, b.measure);
+            let right = b.text(&shown, NORMAL, false, (left, line), colors.dim);
+            let element = b.info("detail", &detail, Area::new(left, top + 2.0, right - left, 20.0));
+            element.hint = (shown != detail).then_some(detail);
+        }
+    }
+    b.choice("refresh", &format!("Aktualisierung: {refresh}"), refresh, Some(Icon::Timer), refresh_area, List::Refresh, colors.text);
+}
+
+fn chart_detail(facts: &Facts, device: Device) -> String {
+    match device {
+        Device::Network => {
+            let on: Vec<_> = facts.adapters.iter().filter(|adapter| !facts.hidden_adapters.contains(&adapter.id)).collect();
+            let mut names: Vec<_> = on.iter().filter(|adapter| adapter.is_connected).map(|adapter| adapter.name.clone()).collect();
+            names.sort_by_key(|name| name.to_lowercase());
+            match (on.len(), names.len()) {
+                (0, _) => "Kein Netzwerkadapter eingeschaltet".into(),
+                (_, 0) => "Kein Netzwerkadapter verbunden".into(),
+                _ => list_names(&names, "Netzwerkadapter"),
+            }
+        }
+        Device::Disk => {
+            let mut on: Vec<_> = facts.disks.iter().filter(|disk| !facts.hidden_disks.contains(&disk.id)).collect();
+            on.sort_by_key(|disk| disk.number);
+            let names = on.iter().map(|disk| match disk_title(disk, facts.letters) {
+                (name, letters) if letters.is_empty() => name,
+                (_, letters) => letters,
+            });
+            let names: Vec<_> = names.collect();
+            if names.is_empty() { "Keine Festplatte eingeschaltet".into() } else { list_names(&names, "Festplatten") }
+        }
+        Device::Gpu => facts.readings.gpus.first().map_or(String::new(), |gpu| gpu.name.clone()),
+        Device::Memory => facts.readings.memory.map_or(String::new(), |memory| facts.formatter.gigabytes(memory.total)),
+        Device::Power => match power(facts.readings.power) {
+            (_, None) => "gerade kein Messwert".into(),
+            (name, _) => name.into(),
+        },
+        Device::Cpu | Device::Board => String::new(),
+    }
+}
+
+fn grid(b: &mut Builder, plot: &Plot, chart: &Chart) {
+    let colors = b.colors;
+    let area = plot.area;
+    for index in 0..=6 {
+        let x = (area.left + index as f32 * area.width() / 6.0).round();
+        b.block(Area { left: x, right: x + 1.0, ..area }, 0.0, colors.grid);
+        b.block(Area::new(x, area.bottom + 1.0, 1.0, 4.0), 0.0, colors.axis);
+        let line = area.bottom + 20.0;
+        if index == 6 {
+            b.text_to("jetzt", SMALL, false, (area.right, line), colors.dim);
+        } else {
+            let text = format!("vor {} s", 60 - index * 10);
+            let left = x + 0.5 - b.width(&text, SMALL, false) / 2.0;
+            b.text(&text, SMALL, false, (left, line), colors.dim);
+        }
+    }
+    for (index, y) in plot.lines().into_iter().enumerate() {
+        let color = if y == plot.zero() { colors.axis } else { colors.grid };
+        b.block(Area { top: y, bottom: y + 1.0, ..area }, 0.0, color);
+        b.text_to(&chart.left.0[index], SMALL, false, (area.left - 10.0, y + 4.5), colors.dim);
+        if let Some((labels, _)) = &chart.right {
+            b.text(&labels[index], SMALL, false, (area.right + 10.0, y + 4.5), colors.dim);
+        }
+    }
+    let unit = chart.left.1;
+    // Longer ones than "%" have no room at the right edge of the numbers.
+    if unit.len() > 2 {
+        b.text(unit, SMALL, false, (LEFT, area.top - 12.0), colors.dim);
+    } else {
+        b.text_to(unit, SMALL, false, (area.left - 10.0, area.top - 14.0), colors.dim);
+    }
+    if let Some((_, unit)) = &chart.right {
+        b.text(unit, SMALL, false, (area.right + 10.0, area.top - 14.0), colors.dim);
+    }
+}
+
+/// What a curve says at one moment.
+fn reading(facts: &Facts, device: Device, name: &str, sample: &Sample, gpu: Option<Id>) -> Option<String> {
+    let Facts { formatter, look, readings, .. } = facts;
+    let rate = |value: f64| formatter.rate(value, value, look.bandwidth);
+    let disk = |value: f64| formatter.disk_rate(value, value);
+    let gpu_sample = gpu_sample(sample, gpu);
+    match (device, name) {
+        (Device::Network, "Upload") => sample.network.map(|now| rate(now.upload)),
+        (Device::Network, "Download") => sample.network.map(|now| rate(now.download)),
+        (Device::Network, _) => sample.network.map(|now| rate(now.total())),
+        (Device::Disk, "Liest") => sample.disk.map(|now| disk(now.download)),
+        (Device::Disk, _) => sample.disk.map(|now| disk(now.upload)),
+        (Device::Cpu, "Temperatur") => sample.cpu_temperature.map(|celsius| facts.short_degrees(celsius)),
+        (Device::Cpu, _) => sample.cpu.map(percent),
+        (Device::Gpu, "Temperatur") => gpu_sample?.temperature.map(|celsius| facts.short_degrees(celsius)),
+        (Device::Gpu, "VRAM") => {
+            let share = gpu_sample?.memory?;
+            let total = readings.gpus.iter().find(|other| Some(other.id) == gpu)?.memory?.total;
+            Some(match look.video_memory {
+                VideoMemoryUnit::Gigabytes => formatter.gigabytes((share * total as f64) as u64),
+                VideoMemoryUnit::Percent => percent(share),
+            })
+        }
+        (Device::Gpu, _) => gpu_sample?.load.map(percent),
+        (Device::Memory, _) => sample.memory.map(percent),
+        (Device::Power | Device::Board, _) => sample.power.map(|watts| formatter.watts(watts)),
+    }
+}
+
+/// The line that snaps to the measurement next to the mouse, with a box that tells its values.
+fn reading_mark(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, chart: &Chart, mouse: (f32, f32), gpu: Option<Id>) {
+    const WIDTH: f32 = 168.0;
+    if !(Area { right: plot.area.right + 1.0, bottom: plot.area.bottom + 1.0, ..plot.area }).contains(mouse) {
+        return;
+    }
+    let Some(sample) = chart::nearest(facts.history, plot, mouse.0).map(|index| &facts.history.samples[index]) else { return };
+    let colors = b.colors;
+    let color = device_color(device, colors);
+    let age = facts.history.now() - sample.time;
+    let x = plot.x(age).max(plot.area.left);
+    let line = Area { left: x.round(), right: x.round() + 1.0, ..plot.area };
+    b.scene.marks.push(Mark::Block { area: line, radius: 0.0, color: colors.text, alpha: 0.7 });
+    for series in &chart.series {
+        if let Some((_, Some(share))) = series.points.iter().find(|point| point.0 == age) {
+            b.dot((x.round() + 0.5, plot.y(*share, series.is_downwards)), 3.5, color, Some((2.0, 0xFFFFFF)));
+        }
+    }
+
+    let height = 1.0 + 8.0 + 16.0 + 2.0 + 20.0 * chart.series.len() as f32 + 8.0 + 1.0;
+    let left = if x.round() + 14.0 + WIDTH > plot.area.right { x.round() - 14.0 - WIDTH } else { x.round() + 14.0 };
+    let area = Area::new(left, PAGE_TOP + 80.0, WIDTH, height);
+    b.block(area, 6.0, colors.panel);
+    b.frame(area, 6.0, 1.0, colors.tip_border);
+    let (left, right) = (area.left + 13.0, area.right - 13.0);
+    let when = if age < 0.25 { "jetzt".into() } else { format!("vor {} s", chart::number((age * 2.0).round() / 2.0, facts.formatter)) };
+    b.text(&when, SMALL, false, (left, baseline(area.top + 9.0, 16.0, SMALL)), colors.dim);
+    // The load is the lowest curve in the chart, so it comes last.
+    let mut series: Vec<_> = chart.series.iter().collect();
+    if !chart.is_mirrored {
+        series.reverse();
+    }
+    for (index, series) in series.into_iter().enumerate() {
+        let top = area.top + 27.0 + 20.0 * index as f32;
+        let line = baseline(top, 20.0, NORMAL);
+        // Shorter dashes, so that the short sample still shows what they mean.
+        let dash = match series.dash {
+            Dash::None => Dash::None,
+            Dash::Lines(..) => Dash::Lines(5.0, 3.0),
+            Dash::Dots(..) => Dash::Dots(1.5, 3.5),
+        };
+        b.curve(vec![(left + 1.0, top + 10.0), (left + 15.0, top + 10.0)], 2.0, dash, color);
+        b.text(series.name, NORMAL, false, (left + 24.0, line), colors.text);
+        let value = reading(facts, device, series.name, sample, gpu).unwrap_or(MISSING.into());
+        let (number, unit) = split(&value);
+        let end = if unit.is_empty() { right } else { b.text_to(unit, SMALL, false, (right, line), colors.dim) - 3.0 };
+        b.text_to(number, NORMAL, true, (end, line), if number == MISSING { colors.dim } else { colors.text });
+    }
+}
+
+// MARK: Values and settings
+
+fn column_widths(device: Device) -> [f32; 3] {
+    match device {
+        Device::Network => [116.0, 208.0, 210.0],
+        Device::Disk => [96.0, 264.0, 174.0],
+        Device::Cpu => [126.0, 192.0, 216.0],
+        _ => [184.0, 176.0, 174.0],
+    }
+}
+
+fn columns(b: &mut Builder, facts: &Facts, device: Device) {
+    let Facts { readings, look, formatter, .. } = facts;
+    let mut left = LEFT;
+    let [now, middle, last] = column_widths(device).map(|width| {
+        let column = Area::new(left, COLUMNS_TOP, width, 120.0);
+        left += width + COLUMN_GAP;
+        column
+    });
+    b.title("Aktuell", now.left, now.top);
+    const DISPLAY: &str = "Anzeige";
+    let degrees = |celsius: Option<f64>| {
+        celsius.map(|celsius| {
+            let (number, unit, _) = value(&formatter.temperature(celsius, look.temperature));
+            (number, unit, Heat::new(celsius))
+        })
+    };
+    let share = |share: Option<f64>| share.map(|share| value(&percent(share)));
+    let used_of = |memory: Memory| {
+        let (used, _, heat) = value(&formatter.gigabytes(memory.used));
+        (used, format!("von {}", formatter.gigabytes(memory.total)), heat)
+    };
+    let units = [(TemperatureUnit::Celsius, "°C"), (TemperatureUnit::Fahrenheit, "°F")];
+    let temperature = fields("temperature", look.temperature, &units, Action::TemperatureUnit);
+    match device {
+        Device::Network => {
+            let parts: [(&str, fn(&Rate) -> f64); 2] = [("Upload", |rate| rate.upload), ("Download", |rate| rate.download)];
+            for (index, (name, rate)) in parts.into_iter().enumerate() {
+                let text = formatter.rate(rate(&readings.history.last()), readings.history.recent_peak(rate), look.bandwidth);
+                large_value(b, now, index, name, &text);
+            }
+            let mut adapters: Vec<_> = facts.adapters.iter().collect();
+            adapters.sort_by_key(|adapter| adapter.name.to_lowercase());
+            b.title("Netzwerkadapter", middle.left, middle.top);
+            rows(b, middle, adapters.len(), |b, index, row| {
+                let Adapter { id, name, description, .. } = adapters[index];
+                let action = Action::Adapter(id.clone());
+                let on = !facts.hidden_adapters.contains(id);
+                let element = b.switch(row, &format!("adapter:{id}"), (name, &short_name(description, name)), on, true, action);
+                element.name = format!("{name} ({description})");
+                element.hint = Some(element.name.clone());
+            });
+            b.title(DISPLAY, last.left, last.top);
+            section_switch(b, facts, row(last, 0), Section::Network, "In der Taskleiste");
+            let unit_row = row(last, 1);
+            b.text("Einheit", NORMAL, false, (last.left, baseline(unit_row.top, ROW, NORMAL)), b.colors.text);
+            let unit = title_of(look.bandwidth).0;
+            let width = b.choice_width(unit, false);
+            let area = Area::new(last.right + 8.0 - width, unit_row.top + 2.0, width, 28.0);
+            b.choice("unit", &format!("Einheit: {unit}"), unit, None, area, List::Unit, b.colors.text);
+            let layouts = [(Layout::Separate, "Getrennt"), (Layout::Combined, "Summe")];
+            b.group_row(row(last, 2), "Werte", "layout", fields("layout", look.layout, &layouts, Action::Layout));
+        }
+        Device::Disk => {
+            let parts: [(&str, fn(&Rate) -> f64); 2] = [("Liest", |rate| rate.download), ("Schreibt", |rate| rate.upload)];
+            for (index, (name, rate)) in parts.into_iter().enumerate() {
+                large_value(b, now, index, name, &formatter.disk_rate(rate(&readings.disk.last()), readings.disk.recent_peak(rate)));
+            }
+            let mut disks: Vec<_> = facts.disks.iter().collect();
+            disks.sort_by_key(|disk| disk.number);
+            b.title("Festplatten", middle.left, middle.top);
+            rows(b, middle, disks.len(), |b, index, row| {
+                let disk = disks[index];
+                let (name, letters) = disk_title(disk, facts.letters);
+                let on = !facts.hidden_disks.contains(&disk.id);
+                let element = b.switch(row, &format!("disk:{}", disk.id), (&name, &letters), on, true, Action::Disk(disk.id.clone()));
+                element.name = if letters.is_empty() { name } else { format!("{name} ({letters})") };
+                element.hint = Some(element.name.clone());
+            });
+            b.title(DISPLAY, last.left, last.top);
+            section_switch(b, facts, row(last, 0), Section::Disk, "In der Taskleiste");
+        }
+        Device::Cpu => {
+            // Three digits need more room next to the longest name.
+            let is_wide =
+                |celsius: Option<f64>| look.temperature == TemperatureUnit::Fahrenheit || celsius.is_some_and(|celsius| celsius >= 99.5);
+            let extra = if readings.sensors.as_ref().is_some_and(|sensors| is_wide(sensors.cpu)) { 14.0 } else { 0.0 };
+            let now = Area { right: now.right + extra, ..now };
+            small_value(b, now, 0, 18.0, "Auslastung", share(readings.cpu));
+            let mut sections = vec![Section::Cpu];
+            if let Some(sensors) = &readings.sensors {
+                small_value(b, now, 1, 18.0, "Temperatur", degrees(sensors.cpu));
+                let element = small_value(b, now, 2, 18.0, "Mainboard", degrees(sensors.board));
+                if let Some(sensor) = &sensors.board_sensor {
+                    element.name += &format!(" (Sensor „{sensor}“)");
+                    element.hint = Some(format!("Sensor „{sensor}“"));
+                }
+                sections.extend([Section::CpuTemperature, Section::BoardTemperature]);
+            }
+            section_switches(b, facts, middle, &sections);
+            let has_temperature = readings.sensors.is_some();
+            if has_temperature || facts.service != Service::Unavailable {
+                b.title(DISPLAY, last.left, last.top);
+            }
+            if has_temperature {
+                b.group_row(row(last, 0), "Temperatur", "temperature", temperature);
+            }
+            service_link(b, facts, last, has_temperature.into());
+        }
+        Device::Gpu => {
+            let gpu = facts.gpu(b.state);
+            let memory = gpu.and_then(|gpu| gpu.memory);
+            let celsius = gpu.and_then(|gpu| gpu.temperature);
+            let has_temperature = readings.has_gpu_temperature || celsius.is_some();
+            small_value(b, now, 0, 64.0, "Auslastung", share(gpu.and_then(|gpu| gpu.load)));
+            if has_temperature {
+                small_value(b, now, 1, 64.0, "Temperatur", degrees(celsius));
+            }
+            if let Some(memory) = memory {
+                let value = match look.video_memory {
+                    VideoMemoryUnit::Gigabytes => Some(used_of(memory)),
+                    VideoMemoryUnit::Percent => share(Some(memory.share())),
+                };
+                small_value(b, now, 1 + usize::from(has_temperature), 64.0, "VRAM", value);
+            }
+            let sections = [Section::Gpu, Section::VideoMemory, Section::GpuTemperature];
+            let present: Vec<_> = sections.into_iter().filter(|section| readings.has(*section)).collect();
+            section_switches(b, facts, middle, &present);
+            if has_temperature || memory.is_some() {
+                b.title(DISPLAY, last.left, last.top);
+            }
+            if memory.is_some() {
+                let units = [(VideoMemoryUnit::Gigabytes, "GB"), (VideoMemoryUnit::Percent, "%")];
+                b.group_row(row(last, 0), "VRAM", "vram", fields("vram", look.video_memory, &units, Action::VideoMemoryUnit));
+            }
+            if has_temperature {
+                b.group_row(row(last, memory.is_some().into()), "Temperatur", "temperature", temperature);
+            }
+        }
+        Device::Memory => {
+            let memory = readings.memory;
+            small_value(b, now, 0, 64.0, "Auslastung", share(memory.map(|memory| memory.share())));
+            small_value(b, now, 1, 64.0, "Belegt", memory.map(used_of));
+            let free = memory.map(|memory| value(&formatter.gigabytes(memory.total - memory.used)));
+            small_value(b, now, 2, 64.0, "Frei", free);
+            b.title(DISPLAY, middle.left, middle.top);
+            section_switch(b, facts, row(middle, 0), Section::Memory, "In der Taskleiste");
+        }
+        Device::Power | Device::Board => {
+            let (name, watts) = power(readings.power);
+            small_value(b, now, 0, 64.0, name, watts.map(|watts| value(&formatter.watts(watts))));
+            b.title(DISPLAY, middle.left, middle.top);
+            section_switch(b, facts, row(middle, 0), Section::Power, "In der Taskleiste");
+        }
+    }
+}
+
+/// The name above, the number below. Two of them fill a column.
+fn large_value(b: &mut Builder, column: Area, index: usize, name: &str, text: &str) {
+    let top = column.top + 24.0 + 48.0 * index as f32;
+    let (number, unit) = split(text);
+    b.text(name, SMALL, false, (column.left, baseline(top + 2.0, 16.0, SMALL)), b.colors.dim);
+    let line = baseline(top + 18.0, 26.0, LARGE);
+    let right = b.text(number, LARGE, true, (column.left, line), b.colors.text);
+    b.text(unit, SMALL, false, (right + 4.0, line), b.colors.dim);
+    b.info(&format!("value:{name}"), &format!("{name}: {text}"), Area::new(column.left, top, column.width(), 48.0));
+}
+
+/// The name on the left. The numbers end where the units start, which are `unit_width` wide.
+fn small_value<'b>(b: &'b mut Builder, column: Area, index: usize, unit_width: f32, name: &str, value: Option<Value>) -> &'b mut Element {
+    let row = row(column, index);
+    let line = baseline(row.top, ROW, NORMAL);
+    let end = row.right - unit_width;
+    b.text(name, NORMAL, false, (row.left, line), b.colors.dim);
+    let spoken = match value {
+        Some((number, unit, heat)) => {
+            b.text_to(&number, LARGE, true, (end - 4.0, line), b.colors.heat(heat));
+            b.text(&unit, SMALL, false, (end, line), b.colors.dim);
+            format!("{name}: {number} {unit}")
+        }
+        None => {
+            b.text_to(MISSING, LARGE, true, (end - 4.0, line), b.colors.dim);
+            format!("{name}: gerade kein Messwert")
+        }
+    };
+    b.info(&format!("value:{name}"), &spoken, row)
+}
+
+fn section_switch(b: &mut Builder, facts: &Facts, row: Area, section: Section, title: &str) {
+    let on = facts.look.shows(section);
+    // The last one stays on, or there would be nothing left to click in the taskbar.
+    let is_last = on && !Section::ALL.iter().any(|(other, ..)| *other != section && facts.look.shows(*other) && facts.readings.has(*other));
+    let name = Section::ALL.iter().find(|other| other.0 == section).map_or("", |other| other.1);
+    b.switch(row, &format!("section:{name}"), (title, ""), on, !is_last, Action::Section(section));
+}
+
+fn section_title(section: Section) -> &'static str {
+    Section::ALL.iter().find(|other| other.0 == section).map_or("", |other| other.2)
+}
+
+fn section_switches(b: &mut Builder, facts: &Facts, column: Area, sections: &[Section]) {
+    b.title("In der Taskleiste", column.left, column.top);
+    for (index, section) in sections.iter().enumerate() {
+        section_switch(b, facts, row(column, index), *section, section_title(*section));
+    }
+}
+
+/// Rows that move with the mouse wheel if there are too many of them.
+fn rows(b: &mut Builder, column: Area, count: usize, mut content: impl FnMut(&mut Builder, usize, Area)) {
+    let needed = ROW * count as f32;
+    if needed <= COLUMN {
+        (0..count).for_each(|index| content(b, index, row(column, index)));
+        return;
+    }
+    let area = Area::new(column.left, column.top + 24.0, column.width(), SCROLLING_COLUMN);
+    let overflow = needed - area.height();
+    let scroll = b.state.column_scroll.clamp(0.0, overflow);
+    b.scene.column_overflow = overflow;
+    // The circles of the switches grow a little under the mouse.
+    b.clipped(Scroller::Column, area, |b| {
+        for index in 0..count {
+            let row = row(column, index);
+            content(b, index, Area { top: row.top - scroll, bottom: row.bottom - scroll, ..row });
+        }
+    });
+    let track = Area::new(area.right + 8.0 - 4.0, area.top, 11.0, area.height());
+    scroll_bar(b, "scroll:column", Scroller::Column, track, scroll, overflow);
+}
+
+/// Sets up, updates or removes the service that measures CPU and mainboard.
+fn service_link(b: &mut Builder, facts: &Facts, column: Area, index: usize) {
+    const MEASURE: &str = "CPU und Mainboard messen …";
+    let colors = b.colors;
+    let first = row(column, index);
+    let area = Area { left: column.left - 8.0, right: column.right + 8.0, ..first };
+    match facts.service {
+        Service::Unavailable => {}
+        Service::Missing | Service::Current => {
+            let is_set_up = facts.service == Service::Current;
+            b.hover("sensors", area);
+            let mut left = column.left;
+            if is_set_up {
+                b.icon(Icon::Check, 16.0, (left, area.middle().1), colors.accent);
+                left += 22.0;
+            }
+            b.text(MEASURE, NORMAL, false, (left, baseline(area.top, ROW, NORMAL)), colors.text);
+            let action = Action::Ask(if is_set_up { sensors::remove } else { sensors::set_up });
+            b.element("sensors", MEASURE, Role::Switch, area, Act::Perform(action)).on = is_set_up;
+        }
+        Service::Outdated => {
+            // Too long for one line.
+            let area = Area { top: area.top + 6.0, bottom: area.top + 2.0 * ROW - 6.0, ..area };
+            b.hover("sensors-update", area);
+            b.dot((column.left + 3.0, area.top + 16.0), 3.0, colors.warm, None);
+            for (text, top) in [("Dienst für CPU und Mainboard", 6.0), ("aktualisieren …", 26.0)] {
+                b.text(text, NORMAL, false, (column.left + 12.0, baseline(area.top + top, 20.0, NORMAL)), colors.text);
+            }
+            let name = "Dienst für CPU und Mainboard aktualisieren …";
+            b.element("sensors-update", name, Role::Button, area, Act::Perform(Action::Ask(sensors::set_up)));
+        }
+    }
+}
+
+// MARK: Pages behind the buttons
+
+/// The title of a page. Returns where its content starts.
+fn page_head(b: &mut Builder, title: &str, detail: &str) -> f32 {
+    let top = PAGE_TOP + 14.0;
+    let line = baseline(top, 24.0, LARGE);
+    let right = b.text(title, LARGE, true, (LEFT, line), b.colors.text);
+    b.text(detail, NORMAL, false, (right + 8.0, line), b.colors.dim);
+    b.info("title", format!("{title} {detail}").trim(), Area::new(LEFT, top, right - LEFT, 24.0));
+    PAGE_TOP + 48.0
+}
+
+/// A name with the height of a group, faded if its setting has no effect. Returns the space for the setting.
+fn label(b: &mut Builder, name: &str, top: f32, enabled: bool) -> Area {
+    b.enabled(enabled, |b| {
+        b.text(name, NORMAL, false, (LEFT, baseline(top, 28.0, NORMAL)), b.colors.text);
+    });
+    Area { left: LEFT + 104.0, top, right: RIGHT, bottom: top + 28.0 }
+}
+
+fn looks_page(b: &mut Builder, facts: &Facts) {
+    let look = facts.look;
+    let mut top = page_head(b, "Aussehen", "");
+    for (index, (design, name, title)) in Design::ALL.iter().enumerate() {
+        let area = Area::new(LEFT + 122.0 * (index % 5) as f32, top + 72.0 * (index / 5) as f32, 110.0, 44.0);
+        design_choice(b, area, *design, format!("design:{name}"), title, *design == look.design);
+    }
+    top += 2.0 * 72.0 - 8.0 + 12.0;
+
+    let has_icons = look.design != Design::Text;
+    let area = label(b, "Icons", top, has_icons);
+    for (index, (set, name, title)) in IconSet::ALL.iter().enumerate() {
+        let width = (area.width() - 16.0) / 3.0;
+        let left = area.left + (width + 8.0) * (index % 3) as f32;
+        let cell = Area { left: left.round(), top: area.top + 32.0 * (index / 3) as f32, right: (left + width).round(), bottom: 0.0 };
+        let cell = Area { bottom: cell.top + 28.0, ..cell };
+        icon_set_choice(b, cell, *set, format!("icons:{name}"), title, *set == look.icon_set, has_icons);
+    }
+    top += 60.0 + 10.0;
+
+    let area = label(b, "Farbe", top, true);
+    color_choices(b, area, look.colors, facts.dark);
+    top += 38.0;
+
+    // Those curves are always there.
+    let has_graph = look.design != Design::Tiles;
+    let area = label(b, "Graph", top, has_graph);
+    b.group(area, "graph", fields("graph", look.graph, &titles(), Action::Graph), &[1.0; 5], has_graph);
+    top += 38.0;
+
+    let area = label(b, "Schrift", top, true);
+    b.group(Area { bottom: area.bottom + 28.0, ..area }, "font", fields("font", look.font, &titles(), Action::Font), &[1.0; 4], true);
+    top += 66.0;
+
+    let area = label(b, "Schriftgröße", top, true);
+    let sizes = [(Size::Small, "Klein"), (Size::Standard, "Standard"), (Size::Large, "Groß"), (Size::Largest, "Sehr groß")];
+    b.group(area, "size", fields("size", look.size, &sizes, Action::Size), &[1.0; 4], true);
+    top += 38.0;
+
+    let area = label(b, "Schriftdicke", top, true);
+    let weights = [(Weight::Light, "Leicht"), (Weight::Standard, "Standard"), (Weight::Semibold, "Halbfett"), (Weight::Bold, "Fett")];
+    let has_weight = |weight| weight == Weight::Standard || b.state.weights.contains(&weight);
+    let weight = if has_weight(look.weight) { look.weight } else { Weight::Standard };
+    let mut choices = fields("weight", weight, &weights, Action::Weight);
+    choices.iter_mut().zip(weights).for_each(|(field, (weight, _))| field.enabled = has_weight(weight));
+    b.group(area, "weight", choices, &[1.0; 4], true);
+}
+
+fn design_choice(b: &mut Builder, area: Area, design: Design, key: String, title: &str, on: bool) {
+    let colors = b.colors;
+    b.block(area, 5.0, colors.miniature);
+    b.picture(Picture::Design(design), area, 1.0);
+    if on {
+        b.frame(area.grown(2.0), 7.0, 2.0, colors.accent);
+    } else {
+        let color = if b.is_hovered(&key) { colors.switch_border } else { colors.border };
+        b.frame(area.grown(1.0), 6.0, 1.0, color);
+    }
+    let below = Area { left: area.left - 6.0, top: area.bottom + 4.0, right: area.right + 6.0, bottom: area.bottom + 20.0 };
+    b.centered(title, SMALL, on, below, if on { colors.text } else { colors.dim });
+    let whole = Area { bottom: below.bottom, ..area };
+    let element = b.element(key, title, Role::Radio, whole, Act::Perform(Action::Design(design)));
+    (element.on, element.group, element.frame) = (on, Some("design"), (area.grown(2.0), 7.0));
+}
+
+fn icon_set_choice(b: &mut Builder, cell: Area, set: IconSet, key: String, title: &str, is_chosen: bool, enabled: bool) {
+    let colors = b.colors;
+    let on = is_chosen && enabled;
+    let is_hovered = enabled && b.is_hovered(&key);
+    b.enabled(enabled, |b| {
+        b.block(cell, 5.0, if is_hovered { colors.active } else { colors.group });
+        let (width, color) = if on { (2.0, colors.accent) } else { (1.0, colors.group_border) };
+        b.frame(cell, 5.0, width, color);
+        for (icon, left) in [(Icon::Disk, 8.0), (Icon::Cpu, 30.0)] {
+            b.icon_of(set, icon, 16.0, (cell.left + left, cell.middle().1), colors.text);
+        }
+        b.text(title, SMALL, on, (cell.left + 54.0, baseline(cell.top, 28.0, SMALL)), colors.text);
+    });
+    let element = b.element(key, title, Role::Radio, cell, Act::Perform(Action::IconSet(set)));
+    (element.on, element.enabled, element.group, element.frame) = (on, enabled, Some("icons"), (cell, 5.0));
+}
+
+fn color_choices(b: &mut Builder, area: Area, current: Colors, dark: bool) {
+    let colors = b.colors;
+    let mut shown = title_of(current).0;
+    for (index, (choice, name, title)) in Colors::ALL.iter().enumerate() {
+        let middle = (area.left + 14.0 + 29.0 * index as f32, area.middle().1);
+        let key = format!("color:{name}");
+        let title = without_brackets(title).0;
+        let ring = |radius: f32| Area::new(middle.0 - radius, middle.1 - radius, 2.0 * radius, 2.0 * radius);
+        b.halves(middle, 10.0, choice.pair(dark));
+        if *choice == current {
+            b.frame(ring(14.0), 14.0, 2.0, colors.accent);
+        } else if b.is_hovered(&key) {
+            b.frame(ring(13.0), 13.0, 1.0, colors.switch_border);
+        }
+        if b.is_hovered(&key) {
+            shown = title;
+        }
+        let cell = Area::new(middle.0 - 14.5, area.top, 29.0, 28.0);
+        let element = b.element(key, title, Role::Radio, cell, Act::Perform(Action::Colors(*choice)));
+        (element.on, element.group, element.frame) = (*choice == current, Some("color"), (ring(14.0), 14.0));
+    }
+    b.text_to(shown, NORMAL, false, (RIGHT, baseline(area.top, 28.0, NORMAL)), colors.text);
+}
+
+fn units_page(b: &mut Builder, facts: &Facts) {
+    use BandwidthUnit::*;
+    const GAP: f32 = 28.0;
+    let look = facts.look;
+    let width = (RIGHT - LEFT - COLUMN_GAP) / 2.0;
+    let [left, right] = [LEFT, LEFT + width + COLUMN_GAP];
+    let mut top = page_head(b, "Einheiten", "");
+
+    b.title("Bandbreite", left, top);
+    top += 24.0;
+    for (column, units) in [(left, [Automatic, Kilobits, Megabits, Gigabits]), (right, [AutomaticBytes, Kilobytes, Megabytes, Gigabytes])] {
+        for (index, unit) in units.into_iter().enumerate() {
+            let (title, detail) = title_of(unit);
+            let row = Area::new(column, top + ROW * index as f32, width, ROW);
+            b.radio(row, "unit", field("unit", unit, look.bandwidth, title, Action::BandwidthUnit), detail);
+        }
+    }
+    top += 4.0 * ROW + GAP;
+
+    b.title("Upload und Download", left, top);
+    top += 24.0;
+    for (column, (layout, title)) in [left, right].into_iter().zip(titles::<Layout>()) {
+        b.radio(Area::new(column, top, width, ROW), "layout", field("layout", layout, look.layout, title, Action::Layout), "");
+    }
+    top += ROW + GAP;
+
+    b.title("Temperatur", left, top);
+    let units = fields("temperature", look.temperature, &titles(), Action::TemperatureUnit);
+    b.group(Area::new(left, top + 24.0, width, 28.0), "temperature", units, &[1.0; 2], true);
+    if facts.readings.has(Section::VideoMemory) {
+        b.title("VRAM", right, top);
+        let units = fields("vram", look.video_memory, &titles(), Action::VideoMemoryUnit);
+        b.group(Area::new(right, top + 24.0, width, 28.0), "vram", units, &[1.0; 2], true);
+    }
+    top += 52.0 + GAP;
+
+    b.title("Aktualisierung", left, top);
+    let choices = fields("refresh", facts.refresh, &refresh_titles(), Action::Refresh);
+    b.group(Area::new(left, top + 24.0, RIGHT - LEFT, 28.0), "refresh", choices, &[1.25, 1.0, 1.0, 1.0, 1.0], true);
+}
+
+/// A setting with a line below, 60 high. `width` is that of its control. Returns the right end of its middle.
+fn setting(b: &mut Builder, top: f32, name: &str, detail: &str, width: f32) -> (f32, f32) {
+    let colors = b.colors;
+    b.block(Area { left: LEFT, top: top + 59.0, right: RIGHT, bottom: top + 60.0 }, 0.0, colors.divider);
+    let middle = top + 29.5;
+    if detail.is_empty() {
+        b.text(name, NORMAL, false, (LEFT, baseline(middle - 10.0, 20.0, NORMAL)), colors.text);
+    } else {
+        b.text(name, NORMAL, false, (LEFT, baseline(middle - 18.0, 20.0, NORMAL)), colors.text);
+        let shown = fit(detail, SMALL, false, RIGHT - LEFT - width - 16.0, b.measure);
+        let right = b.text(&shown, SMALL, false, (LEFT, baseline(middle + 2.0, 16.0, SMALL)), colors.dim);
+        let area = Area::new(LEFT, middle - 18.0, right - LEFT, 36.0);
+        let element = b.info(&format!("setting:{name}"), &format!("{name}: {detail}"), area);
+        element.hint = (shown != detail).then(|| detail.into());
+    }
+    (RIGHT, middle)
+}
+
+/// Such a setting with a button.
+fn button_setting(b: &mut Builder, top: f32, (name, detail): (&str, &str), key: &str, text: &str, enabled: bool, action: Action) -> Area {
+    let width = b.width(text, NORMAL, false) + 24.0;
+    let end = setting(b, top, name, detail, width);
+    b.button(key, text, end, enabled, action)
+}
+
+fn switch_setting(b: &mut Builder, top: f32, name: &str, key: &str, on: bool, action: Action) {
+    let row = Area { left: LEFT, top, right: RIGHT, bottom: top + 59.0 };
+    b.block(Area { top: row.bottom, bottom: row.bottom + 1.0, ..row }, 0.0, b.colors.divider);
+    b.switch(row, key, (name, ""), on, true, action);
+}
+
+fn overlay_page(b: &mut Builder, facts: &Facts) {
+    let colors = b.colors;
+    let mut top = page_head(b, "Overlay", "");
+    switch_setting(b, top, "Immer im Vordergrund anzeigen", "overlay", facts.overlay_is_on, Action::Overlay);
+    top += 60.0;
+    b.enabled(facts.overlay_is_on, |b| transparency(b, facts, top));
+    top += 60.0;
+
+    let (keys, detail) = &facts.shortcut;
+    let button = button_setting(b, top, ("Tastenkombination", detail), "shortcut", keys, true, Action::Ask(shortcut::open));
+    if b.state.records {
+        // Waits for the keys.
+        b.frame(button, 4.0, 2.0, colors.accent);
+    }
+    top += 60.0 + 20.0;
+
+    b.title("Vorschau", LEFT, top);
+    let area = Area::new(LEFT, top + 24.0, RIGHT - LEFT, 168.0);
+    // A document with the overlay on top of it.
+    b.block(area, 5.0, 0xE9EDF1);
+    for (index, width) in [210.0, 520.0, 488.0, 540.0, 300.0, 512.0, 534.0, 440.0, 498.0, 526.0, 320.0].into_iter().enumerate() {
+        let (height, color) = if index == 0 { (7.0, 0x5E6A76) } else { (4.0, 0xAAB4BE) };
+        b.block(Area::new(area.left + 24.0, area.top + 16.0 + 13.0 * index as f32, width, height), 2.0, color);
+    }
+    b.picture(Picture::Overlay, area, crate::overlay::opacity(facts.transparency));
+    b.frame(area.grown(1.0), 6.0, 1.0, colors.border);
+}
+
+fn transparency(b: &mut Builder, facts: &Facts, top: f32) {
+    const KEY: &str = "transparency";
+    let colors = b.colors;
+    let (right, middle) = setting(b, top, "Transparenz", "", 0.0);
+    b.text_to(&format!("{} %", facts.transparency), NORMAL, false, (right, baseline(middle - 10.0, 20.0, NORMAL)), colors.text);
+    let slider = Area::new(right - 54.0 - SLIDER, middle - THUMB / 2.0, SLIDER, THUMB);
+    let share = facts.transparency as f32 / MAX_TRANSPARENCY as f32;
+    let thumb = (slider.left + THUMB / 2.0 + (SLIDER - THUMB) * share, middle);
+    b.block(Area::new(slider.left, middle - 2.0, SLIDER, 4.0), 2.0, colors.track);
+    b.block(Area { left: slider.left, top: middle - 2.0, right: thumb.0, bottom: middle + 2.0 }, 2.0, colors.accent);
+    b.dot(thumb, 10.0, colors.thumb_border, (!colors.dark).then_some((1.0, colors.tip_border)));
+    let is_active = facts.overlay_is_on && (b.is_hovered(KEY) || b.is_pressed(KEY));
+    b.dot(thumb, if is_active { 7.0 } else { 6.0 }, colors.accent, None);
+    let element = b.element(KEY, "Transparenz in Prozent", Role::Slider(MAX_TRANSPARENCY), slider, Act::Slide);
+    (element.enabled, element.value) = (facts.overlay_is_on, facts.transparency);
+}
+
+fn system_page(b: &mut Builder, facts: &Facts) {
+    let mut top = page_head(b, "System", &format!("Version {}", facts.version));
+    switch_setting(b, top, "Bei Anmeldung starten", "startup", facts.starts_at_login, Action::Startup);
+    top += 60.0;
+    if facts.can_update {
+        let detail = format!("Installiert ist Version {}", facts.version);
+        button_setting(b, top, ("Updates", &detail), "update", "Nach Updates suchen …", true, Action::Update);
+        top += 60.0;
+    }
+    let texts = ("Reihenfolge", "Reiter oder Segmente in der Taskleiste mit der Maus ziehen");
+    let can_reset = facts.look.order.is_chosen();
+    button_setting(b, top, texts, "reset-order", "Reihenfolge zurücksetzen", can_reset, Action::ResetOrder);
+    top += 60.0 + 20.0;
+
+    b.title("In der Taskleiste", LEFT, top);
+    top += 24.0;
+    let width = (RIGHT - LEFT - COLUMN_GAP) / 2.0;
+    use Section::*;
+    for (left, sections) in [
+        (LEFT, [Network, Disk, Cpu, CpuTemperature, BoardTemperature]),
+        (LEFT + width + COLUMN_GAP, [Gpu, GpuTemperature, VideoMemory, Memory, Power]),
+    ] {
+        for (index, section) in sections.into_iter().filter(|section| facts.readings.has(*section)).enumerate() {
+            section_switch(b, facts, Area::new(left, top + ROW * index as f32, width, ROW), section, section_title(section));
+        }
+    }
+}
+
+// MARK: Buttons at the bottom
+
+fn tools(b: &mut Builder, page: Page, height: f32) {
+    let top = height - BORDER - TOOLS;
+    b.block(Area { left: BORDER, top, right: WIDTH - BORDER, bottom: top + 1.0 }, 0.0, b.colors.divider);
+    let mut left = BORDER + 12.0;
+    for (key, title, icon, target) in [
+        ("page:looks", "Aussehen", Icon::Palette, Page::Looks),
+        ("page:units", "Einheiten", Icon::Ruler, Page::Units),
+        ("page:overlay", "Overlay", Icon::Pictures, Page::Overlay),
+        ("page:system", "System", Icon::Gear, Page::System),
+    ] {
+        let area = Area::new(left, top + 9.0, tool_width(b, title), 32.0);
+        tool(b, key, title, icon, area, Act::Show(target), page == target);
+        left = area.right + 8.0;
+    }
+    const QUIT: &str = "NetMet beenden";
+    let width = tool_width(b, QUIT);
+    let area = Area::new(WIDTH - BORDER - 12.0 - width, top + 9.0, width, 32.0);
+    tool(b, "quit", QUIT, Icon::Power, area, Act::Perform(Action::Quit), false);
+}
+
+fn tool_width(b: &Builder, title: &str) -> f32 {
+    b.width(title, NORMAL, false).ceil() + 40.0
+}
+
+fn tool(b: &mut Builder, key: &str, title: &str, icon: Icon, area: Area, act: Act, on: bool) {
+    let colors = b.colors;
+    if on {
+        b.block(area, 4.0, colors.active);
+        b.block(Area::new(area.middle().0 - 8.0, area.bottom - 5.0, 16.0, 3.0), 1.5, colors.accent);
+    } else {
+        b.hover(key, area);
+    }
+    b.icon(icon, 16.0, (area.left + 8.0, area.middle().1), if on { colors.text } else { colors.dim });
+    b.text(title, NORMAL, false, (area.left + 32.0, baseline(area.top, 32.0, NORMAL)), colors.text);
+    b.element(key, title, Role::Button, area, act).on = on;
+}
+
+// MARK: On top
+
+fn list(b: &mut Builder, facts: &Facts, height: f32) {
+    const LIST: f32 = 304.0;
+    let Some(list) = b.state.list else { return };
+    let colors = b.colors;
+    // Key, title, detail, whether it is chosen and what it does.
+    type Line = (String, String, String, bool, Act);
+    let line = |field: Field, detail: &str| -> Line { (field.key, field.title, detail.into(), field.on, Act::Perform(field.action)) };
+    let (opener, lines): (_, Vec<Line>) = match list {
+        List::Unit => {
+            let units = titles::<BandwidthUnit>().into_iter().map(|(unit, title)| {
+                let (title, detail) = without_brackets(title);
+                line(field("unit", unit, facts.look.bandwidth, title, Action::BandwidthUnit), detail)
+            });
+            ("unit", units.collect())
+        }
+        List::Refresh => {
+            let choices = fields("refresh", facts.refresh, &refresh_titles(), Action::Refresh);
+            ("refresh", choices.into_iter().map(|field| line(field, "")).collect())
+        }
+        List::Gpu => {
+            let chosen = facts.gpu(b.state).map(|gpu| gpu.id);
+            let gpus = facts.readings.gpus.iter().map(|Gpu { id, name, memory, .. }| {
+                let memory = memory.map_or(String::new(), |memory| facts.formatter.gigabytes(memory.total));
+                (format!("gpu:{}-{}", id.0, id.1), name.clone(), memory, Some(*id) == chosen, Act::Gpu(*id))
+            });
+            ("gpu", gpus.collect())
+        }
+    };
+    let Some(opener) = b.scene.find(opener).map(Element::visible) else { return };
+    let size = 2.0 * BORDER + 8.0 + ROW * lines.len() as f32;
+    let furthest = WIDTH - BORDER - 16.0 - LIST;
+    let left = if list == List::Gpu { opener.left.min(furthest) } else { furthest };
+    let below = opener.bottom + 4.0;
+    let top = if below + size <= height - 12.0 { below } else { (opener.top - 4.0 - size).max(4.0) };
+    let area = Area::new(left, top, LIST, size);
+    b.shadow(area, 8.0, 0.45);
+    b.block(area, 8.0, colors.list);
+    b.frame(area, 8.0, 1.0, colors.list_border);
+    b.scene.list = Some(area);
+    for (index, (key, title, detail, on, act)) in lines.into_iter().enumerate() {
+        let row = Area::new(area.left + 5.0, area.top + 5.0 + ROW * index as f32, LIST - 10.0, ROW);
+        if b.is_hovered(&key) || b.is_pressed(&key) {
+            b.block(row, 4.0, colors.list_hover);
+        }
+        if on {
+            b.icon(Icon::Check, 16.0, (row.left + 8.0, row.middle().1), colors.accent);
+        }
+        let line = baseline(row.top, ROW, NORMAL);
+        let end = b.text_to(&detail, SMALL, false, (row.right - 10.0, line), colors.dim);
+        let shown = fit(&title, NORMAL, false, end - row.left - 40.0, b.measure);
+        b.text(&shown, NORMAL, false, (row.left + 32.0, line), colors.text);
+        let name = if detail.is_empty() { title } else { format!("{title} ({detail})") };
+        let element = b.element(key, name, Role::Item, row, act);
+        (element.on, element.group) = (on, Some("list"));
+    }
+}
+
+/// The full name of something that was too long.
+fn hint(b: &mut Builder, height: f32) {
+    let Some(mouse) = b.state.mouse.filter(|_| b.state.shows_hint) else { return };
+    let hovered = b.state.hover.as_deref().and_then(|key| b.scene.find(key));
+    let Some(text) = hovered.and_then(|element| element.hint.clone()) else { return };
+    let colors = b.colors;
+    let text = fit(&text, SMALL, false, WIDTH - 60.0, b.measure);
+    let width = b.width(&text, SMALL, false).ceil() + 18.0;
+    let left = (mouse.0 - 12.0).min(WIDTH - 8.0 - width).max(8.0);
+    // The mouse pointer covers what is below it.
+    let top = (mouse.1 - 36.0).clamp(8.0, height - 34.0);
+    let area = Area::new(left.round(), top.round(), width, 26.0);
+    b.shadow(area, 4.0, 0.2);
+    b.block(area, 4.0, colors.list);
+    b.frame(area, 4.0, 1.0, colors.list_border);
+    b.text(&text, SMALL, false, (area.left + 9.0, baseline(area.top, 26.0, SMALL)), colors.text);
+}
+
+/// Only for those who use the keyboard.
+fn focus(b: &mut Builder) {
+    let Some(key) = b.state.focus.as_deref().filter(|_| b.state.shows_focus) else { return };
+    let Some(element) = b.scene.find(key).filter(|element| element.can_focus()) else { return };
+    let ((area, radius), clip) = (element.frame, element.clip);
+    // The frame may reach a little out of the part that scrolls.
+    clip.iter().for_each(|(_, clip)| b.scene.marks.push(Mark::Clip(clip.grown(3.0))));
+    b.frame(area.grown(3.0), radius + 3.0, 2.0, b.colors.text);
+    clip.iter().for_each(|_| b.scene.marks.push(Mark::Unclip));
+}
+
+/// Made up for the miniatures, so that every design has something to show, even right after the start.
+pub fn example(look: &Look) -> (Readings, Look) {
+    let mut loads = Loads::default();
+    for index in 0..RateHistory::CAPACITY {
+        let x = index as f64;
+        let bump = 0.35 * (-((x - 24.0) / 3.0).powi(2)).exp();
+        loads.cpu.push(Some(0.12 + 0.04 * (x * 1.7).sin() + bump));
+        loads.gpu.push(Some(0.43 + 0.04 * (x / 7.0).sin()));
+    }
+    let readings = Readings {
+        history: RateHistory::new(1.0),
+        disk: RateHistory::new(1.0),
+        has_disk: false,
+        cpu: Some(0.08),
+        memory: None,
+        gpus: vec![Gpu { load: Some(0.43), ..Default::default() }],
+        has_gpu_temperature: false,
+        sensors: None,
+        power: None,
+        loads,
+    };
+    let look = Look {
+        size: Size::Standard,
+        weight: Weight::Standard,
+        graph: Graph::Off,
+        sections: vec![Section::Cpu, Section::Gpu],
+        order: Default::default(),
+        ..look.clone()
+    };
+    (readings, look)
+}

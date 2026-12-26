@@ -1,7 +1,7 @@
 //! Draws the display as text: an optional graph and columns of one or two lines. The designs with icons are in canvas.rs.
 
 use crate::gpu::Gpu;
-use crate::look::{Colors, Design, Font, Graph, Layout, Look, Section, VideoMemoryUnit, Weight};
+use crate::look::{Design, Font, Graph, Layout, Look, Section, VideoMemoryUnit, Weight};
 use crate::measure::{BandwidthUnit, Formatter, LoadHistory, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
 use crate::segments::{Segment, Slot};
 use crate::sensors::Sensors;
@@ -23,7 +23,7 @@ pub struct Readings {
     pub has_disk: bool,
     pub cpu: Option<f64>,
     pub memory: Option<Memory>,
-    /// The display shows the first one, the menu all.
+    /// The display shows the first one, the panel all.
     pub gpus: Vec<Gpu>,
     /// Whether the first one has ever reported a temperature.
     pub has_gpu_temperature: bool,
@@ -119,10 +119,10 @@ pub struct Style {
     pub symbol: f32,
 }
 
-/// An image with transparency, ready for a layered window or a menu.
+/// An image with transparency, ready for a layered window.
 pub struct Image {
     pub dc: HDC,
-    pub bitmap: HBITMAP,
+    bitmap: HBITMAP,
     pub width: i32,
     pub height: i32,
     /// Where the groups of the display are.
@@ -164,31 +164,14 @@ impl Image {
             std::slice::from_raw_parts_mut(self.bits, (self.width * self.height) as usize)
         }
     }
-
-    /// Copies another image into this one, which has to be large enough.
-    pub fn place(&mut self, other: &mut Image, left: i32, top: i32) {
-        let (width, other_width) = (self.width as usize, other.width as usize);
-        let (left, top) = (left as usize, top as usize);
-        for (to, from) in self.pixels().chunks_exact_mut(width).skip(top).zip(other.pixels().chunks_exact(other_width)) {
-            to[left..left + other_width].copy_from_slice(from);
-        }
-    }
-
-    /// Hands over the bitmap, which the caller then has to delete.
-    pub fn into_bitmap(mut self) -> HBITMAP {
-        let _ = self.pixels();
-        std::mem::take(&mut self.bitmap)
-    }
 }
 
 impl Drop for Image {
     fn drop(&mut self) {
-        // SAFETY: Both were created in `new`. The bitmap is empty after `into_bitmap`.
+        // SAFETY: Both were created in `new`.
         unsafe {
             SelectObject(self.dc, self.previous);
-            if !self.bitmap.is_invalid() {
-                let _ = DeleteObject(self.bitmap.into());
-            }
+            let _ = DeleteObject(self.bitmap.into());
             let _ = DeleteDC(self.dc);
         }
     }
@@ -291,34 +274,6 @@ impl Artist {
         // SAFETY: Drawing call between BeginDraw and EndDraw.
         unsafe { self.target.FillRoundedRectangle(&area, &self.brush(if dark { 0x202020 } else { 0xEEEEEE }, 1.0)?) };
         Ok(())
-    }
-
-    /// A dot in both colors for the menu.
-    pub fn dot(&self, colors: Colors, size: i32, dark: bool) -> Result<Image> {
-        let (primary, secondary) = colors.pair(dark);
-        self.image(16.0, 16.0, size as f32 / 16.0, || {
-            // SAFETY: Drawing calls between BeginDraw and EndDraw.
-            unsafe {
-                let circle = D2D1_ELLIPSE { point: Vector2 { x: 8.0, y: 8.0 }, radiusX: 6.0, radiusY: 6.0 };
-                for (color, left, right) in [(primary, 0.0, 8.0), (secondary, 8.0, 16.0)] {
-                    self.target.PushAxisAlignedClip(&rect(left, 0.0, right, 16.0), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                    self.target.FillEllipse(&circle, &self.brush(color, 1.0)?);
-                    self.target.PopAxisAlignedClip();
-                }
-                Ok(())
-            }
-        })
-    }
-
-    /// A check mark for the menu, 16 units wide and high.
-    pub fn check_mark(&self, scale: f32, dark: bool) -> Result<Image> {
-        self.image(16.0, 16.0, scale, || {
-            let path = self.path(&[(3.5, 8.5), (6.5, 11.5), (12.5, 5.0)], false)?;
-            let brush = self.brush(Colors::Automatic.pair(dark).0, 1.0)?;
-            // SAFETY: Drawing call between BeginDraw and EndDraw.
-            unsafe { self.target.DrawGeometry(&path, &brush, 1.3, None) };
-            Ok(())
-        })
     }
 
     pub fn image(&self, width: f32, height: f32, scale: f32, draw: impl FnOnce() -> Result<()>) -> Result<Image> {
@@ -701,7 +656,7 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
 pub mod tests {
     use super::*;
     use crate::icons::IconSet;
-    use crate::look::{Choice, Size};
+    use crate::look::{Choice, Colors, Size};
     use crate::segments::Order;
 
     pub fn readings(power: Option<Power>) -> Readings {

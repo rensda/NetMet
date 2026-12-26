@@ -3,39 +3,29 @@
 use crate::draw::{Artist, Image, Readings, rect};
 use crate::look::{Look, SETTINGS};
 use crate::measure::Formatter;
-use crate::{open_menu, with_app};
-use std::cell::Cell;
+use crate::{App, panel, with_app};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::*;
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, Result, w};
+use windows::core::{PCWSTR, Result, w};
 use windows_registry::CURRENT_USER;
 
 const CLASS: PCWSTR = w!("NetMetOverlay");
-const SLIDER_CLASS: PCWSTR = w!("NetMetTransparency");
 const IS_ON: &str = "overlay";
 const TRANSPARENCY: &str = "overlayTransparency";
 const X: &str = "overlayX";
 const Y: &str = "overlayY";
 /// In percent. Beyond the maximum, the overlay would be impossible to find again.
 const STANDARD_TRANSPARENCY: u32 = 30;
-const MAX_TRANSPARENCY: u32 = 90;
-/// Missing in the windows crate.
-const TBM_GETPOS: u32 = WM_USER;
+pub const MAX_TRANSPARENCY: u32 = 90;
 // In units of 1/96 inch.
 const PADDING: f32 = 6.0;
 const RADIUS: f32 = 8.0;
 const DISTANCE_FROM_TOP: f32 = 8.0;
-
-thread_local! {
-    /// The window with the slider while it is open.
-    static SLIDER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
-}
 
 pub struct Overlay {
     pub is_on: bool,
@@ -51,17 +41,13 @@ pub struct Overlay {
 pub fn register(instance: HINSTANCE) -> Result<()> {
     // SAFETY: Plain calls with valid arguments.
     unsafe {
-        for (class, procedure) in [(CLASS, overlay_procedure as crate::WindowProcedure), (SLIDER_CLASS, slider_procedure)] {
-            RegisterClassW(&WNDCLASSW {
-                hInstance: instance,
-                lpszClassName: class,
-                lpfnWndProc: Some(procedure),
-                hCursor: LoadCursorW(None, IDC_ARROW)?,
-                hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
-                ..Default::default()
-            });
-        }
-        let _ = InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_BAR_CLASSES });
+        RegisterClassW(&WNDCLASSW {
+            hInstance: instance,
+            lpszClassName: CLASS,
+            lpfnWndProc: Some(overlay_procedure),
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            ..Default::default()
+        });
     }
     Ok(())
 }
@@ -84,16 +70,30 @@ impl Overlay {
         save(IS_ON, self.is_on.into());
         if !self.is_on {
             self.grab = None;
-            let slider = SLIDER.get();
-            for window in self.window.take().into_iter().chain((!slider.is_invalid()).then_some(slider)) {
+            if let Some(window) = self.window.take() {
                 // SAFETY: The window belongs to this thread.
                 let _ = unsafe { DestroyWindow(window) };
             }
         }
     }
 
-    /// Draws the overlay if it is on. `stays_behind` leaves an open menu in front of it.
-    pub fn draw(&mut self, artist: &mut Artist, readings: &Readings, look: &Look, formatter: &Formatter, stays_behind: bool) -> Result<()> {
+    pub fn set_transparency(&mut self, transparency: u32) {
+        let transparency = transparency.min(MAX_TRANSPARENCY);
+        if self.transparency != transparency {
+            self.transparency = transparency;
+            save(TRANSPARENCY, transparency);
+        }
+    }
+
+    /// Draws the overlay if it is on. It stays behind the window `behind`.
+    pub fn draw(
+        &mut self,
+        artist: &mut Artist,
+        readings: &Readings,
+        look: &Look,
+        formatter: &Formatter,
+        behind: Option<HWND>,
+    ) -> Result<()> {
         if !self.is_on {
             return Ok(());
         }
@@ -107,7 +107,7 @@ impl Overlay {
                 artist.renew()?;
                 image(artist, readings, look, formatter, drawn)
             })?;
-            self.show(window, &image, drawn, stays_behind)?;
+            self.show(window, &image, drawn, behind)?;
             if scale() == drawn {
                 break;
             }
@@ -141,7 +141,7 @@ impl Overlay {
         Ok(window)
     }
 
-    fn show(&self, window: HWND, image: &Image, scale: f32, stays_behind: bool) -> Result<()> {
+    fn show(&self, window: HWND, image: &Image, scale: f32, behind: Option<HWND>) -> Result<()> {
         let (width, height) = (image.width, image.height);
         let position = match self.position {
             Some(position) => position,
@@ -153,12 +153,12 @@ impl Overlay {
         let (x, y) = clamp(position, (width, height), screen(position, (width, height)));
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
-            SourceConstantAlpha: opacity(self.transparency),
+            SourceConstantAlpha: (255.0 * opacity(self.transparency)) as u8,
             AlphaFormat: AC_SRC_ALPHA as u8,
             ..Default::default()
         };
         // Other programs in front of everything push the overlay back, so it returns to the front each time.
-        let order = if stays_behind || !SLIDER.get().is_invalid() { SWP_NOZORDER } else { Default::default() };
+        let order = behind.unwrap_or(HWND_TOPMOST);
         // SAFETY: All pointers are valid during the call. The window belongs to this thread.
         unsafe {
             UpdateLayeredWindow(
@@ -172,7 +172,7 @@ impl Overlay {
                 Some(&blend),
                 ULW_ALPHA,
             )?;
-            SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | order)
+            SetWindowPos(window, Some(order), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
         }
     }
 
@@ -202,7 +202,7 @@ impl Overlay {
 }
 
 /// The same display as in the taskbar, on a dark background.
-fn image(artist: &Artist, readings: &Readings, look: &Look, formatter: &Formatter, scale: f32) -> Result<Image> {
+pub fn image(artist: &Artist, readings: &Readings, look: &Look, formatter: &Formatter, scale: f32) -> Result<Image> {
     let mut display = artist.display(readings, look, formatter, scale, true, false)?;
     let padding = (PADDING * scale).round() as i32;
     let (width, height) = (display.width + 2 * padding, display.height + 2 * padding);
@@ -230,8 +230,9 @@ fn over(above: u32, below: u32) -> u32 {
     })
 }
 
-fn opacity(transparency: u32) -> u8 {
-    (255 * (100 - transparency.min(MAX_TRANSPARENCY)) / 100) as u8
+/// From 0 to 1.
+pub fn opacity(transparency: u32) -> f32 {
+    (100 - transparency.min(MAX_TRANSPARENCY)) as f32 / 100.0
 }
 
 /// Moves a window of `size` so that all of it is on the screen, or its upper left corner if it is too large.
@@ -291,7 +292,10 @@ unsafe extern "system" fn overlay_procedure(window: HWND, message: u32, wparam: 
                 app.draw_overlay();
             });
         }
-        WM_RBUTTONUP => open_menu(),
+        WM_RBUTTONDOWN => {
+            with_app(App::note_click);
+        }
+        WM_RBUTTONUP => panel::toggle(place(window)),
         WM_DPICHANGED => {
             with_app(|app| app.draw_overlay());
         }
@@ -300,111 +304,6 @@ unsafe extern "system" fn overlay_procedure(window: HWND, message: u32, wparam: 
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
     LRESULT(0)
-}
-
-// MARK: Slider
-
-fn slider_title(transparency: u32) -> String {
-    format!("Transparenz: {transparency} %")
-}
-
-/// Menus cannot hold a slider, so it gets a small window next to the mouse.
-pub fn open_slider(_: HWND) {
-    let open = SLIDER.get();
-    // SAFETY: Plain calls with valid arguments. Both windows belong to this thread.
-    unsafe {
-        if !open.is_invalid() {
-            let _ = SetForegroundWindow(open);
-            return;
-        }
-        let Some(transparency) = with_app(|app| app.overlay.transparency) else { return };
-        let _ = create_slider(transparency);
-    }
-}
-
-unsafe fn create_slider(transparency: u32) -> Result<()> {
-    // SAFETY: Plain calls with valid arguments. Both windows belong to this thread.
-    unsafe {
-        let instance = Some(GetModuleHandleW(None)?.into());
-        let (x, y) = mouse().unwrap_or_default();
-        let (style, extended) = (WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
-        let title = HSTRING::from(slider_title(transparency));
-        let window = CreateWindowExW(extended, SLIDER_CLASS, &title, style, x, y, 0, 0, None, None, instance, None)?;
-        SLIDER.set(window);
-        let bar_style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(TBS_HORZ | TBS_NOTICKS);
-        let bar = CreateWindowExW(Default::default(), TRACKBAR_CLASSW, None, bar_style, 0, 0, 0, 0, Some(window), None, instance, None)
-            .inspect_err(|_| {
-                let _ = DestroyWindow(window);
-            })?;
-        for (message, value) in
-            [(TBM_SETRANGEMAX, MAX_TRANSPARENCY), (TBM_SETLINESIZE, 1), (TBM_SETPAGESIZE, 10), (TBM_SETPOS, transparency)]
-        {
-            // The first parameter only asks for a redraw, or is not used.
-            SendMessageW(bar, message, Some(WPARAM(1)), Some(LPARAM(value as isize)));
-        }
-
-        let dpi = GetDpiForWindow(window).max(96);
-        let pixels = |units: i32| units * dpi as i32 / 96;
-        let mut area = RECT { left: 0, top: 0, right: pixels(280), bottom: pixels(48) };
-        AdjustWindowRectExForDpi(&mut area, style, false, extended, dpi)?;
-        let size = (area.right - area.left, area.bottom - area.top);
-        let (x, y) = clamp((x - size.0 / 2, y + pixels(16)), size, screen((x, y), (1, 1)));
-        SetWindowPos(window, Some(HWND_TOPMOST), x, y, size.0, size.1, SWP_SHOWWINDOW)?;
-        let _ = SetForegroundWindow(window);
-    }
-    Ok(())
-}
-
-/// Handles the keys for the window with the slider, such as Escape.
-pub fn is_slider_message(message: &MSG) -> bool {
-    let window = SLIDER.get();
-    // SAFETY: Plain call with a window of this thread.
-    !window.is_invalid() && unsafe { IsDialogMessageW(window, message) }.as_bool()
-}
-
-unsafe extern "system" fn slider_procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    // SAFETY: Plain calls with windows of this thread. What Windows sent is passed on, and the
-    // rectangle of WM_DPICHANGED is valid while the message is handled.
-    unsafe {
-        let bar = || FindWindowExW(Some(window), None, TRACKBAR_CLASSW, None);
-        match message {
-            WM_HSCROLL => {
-                let position = SendMessageW(HWND(lparam.0 as *mut _), TBM_GETPOS, None, None).0;
-                let transparency = (position.max(0) as u32).min(MAX_TRANSPARENCY);
-                let _ = SetWindowTextW(window, &HSTRING::from(slider_title(transparency)));
-                with_app(|app| {
-                    if app.overlay.transparency != transparency {
-                        app.overlay.transparency = transparency;
-                        save(TRANSPARENCY, transparency);
-                        app.draw_overlay();
-                    }
-                });
-            }
-            WM_SIZE => {
-                if let Ok(bar) = bar() {
-                    let (width, height) = ((lparam.0 & 0xFFFF) as i32, (lparam.0 >> 16 & 0xFFFF) as i32);
-                    let margin = height / 5;
-                    let _ = MoveWindow(bar, margin, margin, width - 2 * margin, height - 2 * margin, true);
-                }
-            }
-            WM_SETFOCUS => {
-                if let Ok(bar) = bar() {
-                    let _ = SetFocus(Some(bar));
-                }
-            }
-            WM_DPICHANGED => {
-                let RECT { left, top, right, bottom } = *(lparam.0 as *const RECT);
-                let _ = SetWindowPos(window, None, left, top, right - left, bottom - top, SWP_NOZORDER | SWP_NOACTIVATE);
-            }
-            // Escape.
-            WM_COMMAND if wparam.0 & 0xFFFF == IDCANCEL.0 as usize => {
-                let _ = DestroyWindow(window);
-            }
-            WM_DESTROY => SLIDER.set(HWND::default()),
-            _ => return DefWindowProcW(window, message, wparam, lparam),
-        }
-        LRESULT(0)
-    }
 }
 
 #[cfg(test)]
@@ -424,7 +323,7 @@ mod tests {
 
     #[test]
     fn the_overlay_never_gets_invisible() {
-        assert_eq!([0, 30, 90, 100].map(opacity), [255, 178, 25, 25]);
+        assert_eq!([0, 30, 90, 100].map(opacity), [1.0, 0.7, 0.1, 0.1]);
     }
 
     #[test]

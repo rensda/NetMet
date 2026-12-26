@@ -7,6 +7,7 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 };
 use windows::Win32::Foundation::{FILETIME, HANDLE, NTSTATUS, WIN32_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
+use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Storage::FileSystem::{
     BusTypeFileBackedVirtual, BusTypeVirtual, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW,
     GetLogicalDrives, OPEN_EXISTING,
@@ -31,6 +32,7 @@ pub struct Adapter {
     /// As in the Windows settings, such as "WLAN".
     pub name: String,
     pub description: String,
+    pub is_connected: bool,
     pub counters: ByteCounters,
 }
 
@@ -63,6 +65,7 @@ fn adapter(row: &MIB_IF_ROW2) -> Adapter {
         id: format!("{:?}", row.InterfaceGuid),
         name: text(&row.Alias),
         description: text(&row.Description),
+        is_connected: row.OperStatus == IfOperStatusUp,
         counters: ByteCounters { received: row.InOctets, sent: row.OutOctets },
     }
 }

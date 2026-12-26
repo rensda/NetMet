@@ -7,7 +7,7 @@ use crate::measure::{BandwidthUnit, Formatter, Power, Rate, RateHistory, Tempera
 use crate::segments::Segment;
 
 /// Below this peak (1 MB/s) the curve of the disks stops scaling up.
-const MINIMUM_DISK_SCALE: f64 = 1_000_000.0;
+pub const MINIMUM_DISK_SCALE: f64 = 1_000_000.0;
 /// From these temperatures on, in degrees Celsius, the number changes its color.
 const WARM: f64 = 80.0;
 const HOT: f64 = 90.0;
@@ -35,7 +35,7 @@ pub enum Device {
 }
 
 impl Device {
-    fn segment(self) -> Segment {
+    pub fn segment(self) -> Segment {
         match self {
             Self::Network => Segment::Network,
             Self::Disk => Segment::Disk,
@@ -48,7 +48,7 @@ impl Device {
     }
 
     /// None for mainboard and power, which have no color of their own.
-    fn color(self, colors: Colors, dark: bool) -> Option<u32> {
+    pub fn color(self, colors: Colors, dark: bool) -> Option<u32> {
         let pick = |on_light, on_dark| if dark { on_dark } else { on_light };
         let own = match self {
             Self::Network => pick(0x007D8A, 0x3FD9E0),
@@ -75,6 +75,14 @@ pub enum Heat {
 }
 
 impl Heat {
+    pub fn new(celsius: f64) -> Self {
+        match celsius.round() {
+            degrees if degrees >= HOT => Self::Hot,
+            degrees if degrees >= WARM => Self::Warm,
+            _ => Self::Normal,
+        }
+    }
+
     pub fn color(self, dark: bool) -> u32 {
         match (self, dark) {
             (Self::Normal, dark) => text_color(dark),
@@ -227,6 +235,18 @@ impl Element {
             _ => 1,
         }
     }
+
+    /// Leaves out the units and the space for other numbers.
+    pub fn shorten(&mut self) {
+        match self {
+            Self::Value(value) => {
+                value.unit.clear();
+                value.samples = Samples { numbers: &[], units: &[] };
+            }
+            Self::Row(parts, _) | Self::Column(parts, _) => parts.iter_mut().for_each(Self::shorten),
+            _ => {}
+        }
+    }
 }
 
 fn row(parts: impl IntoIterator<Item = Element>) -> Element {
@@ -278,13 +298,9 @@ impl Values {
         let share = |section, share: Option<f64>| shows(section).then(|| Value::new(share.map_or("– %".into(), percent), PERCENT));
         let degrees = |section, celsius: Option<f64>| {
             let samples = if look.temperature == TemperatureUnit::Celsius { CELSIUS } else { FAHRENHEIT };
-            let heat = match celsius {
-                Some(celsius) if celsius.round() >= HOT => Heat::Hot,
-                Some(celsius) if celsius.round() >= WARM => Heat::Warm,
-                _ => Heat::Normal,
-            };
+            let heat = celsius.map_or(Heat::Normal, Heat::new);
             let text = celsius.map_or("– °".into(), |celsius| formatter.temperature(celsius, look.temperature));
-            // The menu says whether it is Celsius or Fahrenheit.
+            // The panel says whether it is Celsius or Fahrenheit.
             shows(section).then(|| Value { unit: "°".into(), heat, ..Value::new(text, samples) })
         };
         let sensors = readings.sensors.as_ref();
@@ -670,7 +686,7 @@ mod tests {
     #[test]
     fn every_design_shows_every_value_once() {
         use Icon::*;
-        let readings = readings(Some(Power::OnBattery(Some(8.4))));
+        let readings = readings(Some(crate::measure::Power::OnBattery(Some(8.4))));
         for (design, _, title) in Design::ALL.iter().filter(|design| design.0 != Design::Text) {
             for graph in [Graph::Off, Graph::Area] {
                 let groups = all(&readings, &Look { graph, ..everything(*design) });

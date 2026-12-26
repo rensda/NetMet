@@ -96,17 +96,20 @@ jobs:
           NETMET_SPACE: S
           NETMET_LIVE_TEST: https://codeload.github.com/swiftlang/swift-syntax/tar.gz/refs/tags/600.0.0
           NETMET_LOOKS_FILE: ${{ github.workspace }}\looks.bmp
-      - name: Show all designs
+          NETMET_PANEL_FILE: ${{ github.workspace }}\pages.bmp
+      - name: Show all designs and the panel
         if: matrix.os == 'windows-11-arm'
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing
-          $image = [Drawing.Image]::FromFile("$PWD\looks.bmp")
-          $image.Save("$PWD\looks.png", [Drawing.Imaging.ImageFormat]::Png)
-          $image.Dispose()
-          '-----BEGIN looks.png-----'
-          [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\looks.png"), 'InsertLineBreaks')
-          '-----END looks.png-----'
+          foreach ($name in 'looks', 'pages') {
+            $image = [Drawing.Image]::FromFile("$PWD\$name.bmp")
+            $image.Save("$PWD\$name.png", [Drawing.Imaging.ImageFormat]::Png)
+            $image.Dispose()
+            "-----BEGIN $name.png-----"
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\$name.png"), 'InsertLineBreaks')
+            "-----END $name.png-----"
+          }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: NetMet-Windows
@@ -125,3 +128,4 @@ jobs:
           path: |
             test-output
             looks.png
+            pages.png

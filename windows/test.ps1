@@ -15,6 +15,7 @@ Add-Type -Namespace Test -Name Native -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string name, IntPtr title);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
@@ -63,33 +64,17 @@ public static string[] Windows() {
     }, IntPtr.Zero);
     return lines.ToArray();
 }
-[DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuStringW(IntPtr menu, uint item, System.Text.StringBuilder text, int length, uint flags);
-[DllImport("user32.dll")] static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
-[DllImport("user32.dll")] static extern bool GetMenuItemRect(IntPtr window, IntPtr menu, uint item, out Rect rect);
-public class MenuItem { public string Name; public bool Checked; public Rect Place; }
-/// The items of the open menu and submenus. UI Automation does not see them.
-public static MenuItem[] MenuItems() {
-    var items = new System.Collections.Generic.List<MenuItem>();
-    for (var window = FindWindowExW(IntPtr.Zero, IntPtr.Zero, "#32768", IntPtr.Zero); window != IntPtr.Zero; window = FindWindowExW(IntPtr.Zero, window, "#32768", IntPtr.Zero)) {
-        IntPtr menu;
-        SendMessageTimeoutW(window, 0x1E1, IntPtr.Zero, IntPtr.Zero, 2, 1000, out menu); // MN_GETHMENU
-        for (uint i = 0; i < GetMenuItemCount(menu); i++) {
-            var name = new System.Text.StringBuilder(256);
-            GetMenuStringW(menu, i, name, 256, 0x400); // MF_BYPOSITION
-            var item = new MenuItem { Name = name.ToString(), Checked = (GetMenuState(menu, i, 0x400) & 8) != 0 };
-            GetMenuItemRect(window, menu, i, out item.Place);
-            items.Add(item);
-        }
-    }
-    return items.ToArray();
-}
 [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
 public static void Click(Rect place) {
     SetCursorPos((place.Left + place.Right) / 2, (place.Top + place.Bottom) / 2);
     mouse_event(2, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTDOWN
     mouse_event(4, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTUP
+}
+public static void RightClick(int x, int y) {
+    SetCursorPos(x, y);
+    mouse_event(8, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_RIGHTDOWN
+    mouse_event(16, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_RIGHTUP
 }
 /// Presses the mouse button and moves in several steps, as a hand would.
 public static void Pull(int x, int y, int dx, int dy) {
@@ -225,6 +210,62 @@ function TaskbarScreenshot($name) {
     $large.Save("$Output\$name.png", [Drawing.Imaging.ImageFormat]::Png)
     Show "$Output\$name.png"
 }
+# The panel and what is on it, as screen readers see it. The numbers of the elements are their names in the program.
+function Panel { [Test.Native]::FindWindowW('NetMetPanel', [IntPtr]::Zero) }
+function PanelIsOpen { (Panel) -ne [IntPtr]::Zero -and [Test.Native]::IsWindowVisible((Panel)) }
+function Items {
+    if (PanelIsOpen) {
+        [Windows.Automation.AutomationElement]::FromHandle((Panel)).FindAll('Children', [Windows.Automation.Condition]::TrueCondition)
+    }
+}
+function Item($key) {
+    if (PanelIsOpen) {
+        $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, $key)
+        [Windows.Automation.AutomationElement]::FromHandle((Panel)).FindFirst('Children', $condition)
+    }
+}
+function IsOn($item) {
+    $pattern = $null
+    if ($item.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { return $pattern.Current.ToggleState -eq 'On' }
+    $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
+}
+function Place($item) {
+    $rect = $item.Current.BoundingRectangle
+    [Test.Native+Rect]@{ Left = $rect.Left; Top = $rect.Top; Right = $rect.Right; Bottom = $rect.Bottom }
+}
+function ClickItem($key) {
+    WaitFor "The panel has '$key'" 5 { Item $key }
+    [Test.Native]::Click((Place (Item $key)))
+    Start-Sleep -Milliseconds 300
+}
+function ClosePanel {
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    WaitFor 'Escape closes the panel' 5 { -not (PanelIsOpen) }
+    Start-Sleep 1 # A click right after closing would belong to it.
+}
+# With real clicks, because Windows brings a window to the front only after those.
+function OpenPanel($page) {
+    $place = Bounds (Display)
+    [Test.Native]::Click([Test.Native+Rect]@{ Left = $place.Left + 15; Right = $place.Left + 25; Top = $place.Top + 5; Bottom = $place.Top + 15 })
+    WaitFor 'A click opens the panel' 10 { PanelIsOpen }
+    WaitFor 'The panel has contents' 10 { Item quit }
+    if ($page) { ClickItem $page }
+}
+function PanelScreenshot($name) {
+    # Without the mouse pointer's effects, and with a small border to see the corners.
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new(2, 2)
+    Start-Sleep -Milliseconds 700
+    $place = Bounds (Panel)
+    $place.Inflate(12, 12)
+    $place.Intersect([Windows.Forms.Screen]::PrimaryScreen.Bounds)
+    $image = Capture $place
+    $image.Save("$Output\$name.png", [Drawing.Imaging.ImageFormat]::Png)
+    $image.Dispose()
+    Show "$Output\$name.png"
+}
+function UseTheme($light) {
+    Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme $light -Type DWord
+}
 function Msiexec($name, [string[]]$arguments, $look = '/passive') {
     $process = Start-Process msiexec.exe -PassThru -ArgumentList ($arguments + @($look, '/norestart', '/l*v', "`"$Output\$name.log`""))
     [void]$process.Handle # Keeps the exit code available.
@@ -332,84 +373,126 @@ try {
     Assert ($changed -gt 100) "The display can be seen on the screen ($changed pixels changed)"
     Assert ((Get-Process NetMet).Id -eq $id) 'NetMet kept running'
 
-    Step 'Menu'
-    function MenuIsOpen { [Test.Native]::FindWindowW('#32768', [IntPtr]::Zero) -ne [IntPtr]::Zero }
-    function CloseMenu {
-        [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero), 0x1F, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CANCELMODE
-        WaitFor 'The menu closes' 10 { -not (MenuIsOpen) }
+    Step 'Panel'
+    UseTheme 0
+    OpenPanel
+    Screenshot panel
+    $window = Bounds (Panel)
+    $screen = [Windows.Forms.Screen]::PrimaryScreen
+    Write-Host "Panel: $window, free space: $($screen.WorkingArea)"
+    Assert ($screen.WorkingArea.Contains($window)) 'The panel is on the screen and leaves the taskbar free'
+    Assert ([Windows.Automation.AutomationElement]::FromHandle((Panel)).Current.Name -eq 'NetMet') 'The panel has a name for screen readers'
+    Items | ForEach-Object { [pscustomobject]@{ Key = $_.Current.AutomationId; Name = $_.Current.Name; Type = $_.Current.ControlType.ProgrammaticName } } | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+    foreach ($key in 'tab:network', 'tab:cpu', 'tab:memory') {
+        Assert ((Item $key).Current.Name -match '\d') "The panel shows a value for $key ('$((Item $key).Current.Name)')"
     }
-    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($display.Left + 20, $display.Top + 10)
-    [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
-    WaitFor 'A click opens the menu' 10 { MenuIsOpen }
+    $image = Capture $window
+    WaitFor 'The panel stays live' 10 {
+        $now = Capture $window
+        $changed = 0
+        for ($x = 60; $x -lt $window.Width - 30; $x += 2) { for ($y = 170; $y -lt 420; $y += 2) { if ($image.GetPixel($x, $y) -ne $now.GetPixel($x, $y)) { $changed++ } } }
+        $now.Dispose()
+        $changed -gt 20
+    }
+    $place = Bounds (Display)
+    $spot = [Test.Native+Rect]@{ Left = $place.Left + 15; Right = $place.Left + 25; Top = $place.Top + 5; Bottom = $place.Top + 15 }
+    [Test.Native]::Click($spot)
+    WaitFor 'A second click closes the panel' 5 { -not (PanelIsOpen) }
+    Start-Sleep 2
+    Assert (-not (PanelIsOpen)) 'It does not open again by itself'
+    OpenPanel
+    [Test.Native]::Click([Test.Native+Rect]@{ Left = $screen.Bounds.Left + 4; Right = $screen.Bounds.Left + 6; Top = $screen.Bounds.Top + 4; Bottom = $screen.Bounds.Top + 6 })
+    WaitFor 'A click elsewhere closes the panel' 5 { -not (PanelIsOpen) }
     Start-Sleep 1
-    Screenshot menu
-    CloseMenu
+    [Test.Native]::RightClick($place.Left + 20, $place.Top + 10)
+    WaitFor 'A right click opens the panel as well' 10 { PanelIsOpen }
+    ClosePanel
     Start-Process $exe
-    WaitFor 'Opening NetMet again opens the menu' 10 { MenuIsOpen }
-    CloseMenu
+    WaitFor 'Opening NetMet again opens the panel' 10 { PanelIsOpen }
     Assert (@(Get-Process NetMet).Count -eq 1 -and (Get-Process NetMet).Id -eq $id) 'The second NetMet has quit'
 
-    Step 'Choice of disks'
-    function MenuItem($name) { [Test.Native]::MenuItems() | Where-Object Name -like $name | Select-Object -First 1 }
-    function ToggleSystemDisk($counts, $picture) {
-        [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($display.Left + 20, $display.Top + 10)
-        [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
-        WaitFor 'The menu offers a choice of disks' 10 { MenuItem Festplatten }
-        [Test.Native]::Click((MenuItem Festplatten).Place)
-        WaitFor 'The menu lists the system disk' 10 { MenuItem '*(*C:*)' }
-        Start-Sleep 1
-        Screenshot $picture
-        [Test.Native]::MenuItems() | Where-Object Name -like '*(*:*)' | Format-Table Name, Checked | Out-String | Write-Host
-        $disk = MenuItem '*(*C:*)'
-        Assert ($disk.Checked -eq $counts) "The menu shows whether the disk counts ($counts)"
-        [Test.Native]::Click($disk.Place)
-        WaitFor 'The menu closes' 10 { -not (MenuIsOpen) }
+    Step 'Keyboard'
+    WaitFor 'The panel is in front' 5 { [Test.Native]::GetForegroundWindow() -eq (Panel) }
+    [Windows.Forms.SendKeys]::SendWait('{TAB}')
+    WaitFor 'The first tab has the focus' 5 { (Item tab:network).Current.HasKeyboardFocus }
+    [Windows.Forms.SendKeys]::SendWait('{RIGHT}{RIGHT} ')
+    WaitFor 'The keyboard opens another tab' 5 { -not (IsOn (Item tab:network)) }
+    PanelScreenshot panel-focus
+    (Item tab:memory).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    WaitFor 'A screen reader can open a tab' 5 { IsOn (Item tab:memory) }
+    ClosePanel
+
+    Step 'Pages'
+    foreach ($theme in 'dark', 'light') {
+        UseTheme ([int]($theme -eq 'light'))
+        OpenPanel
+        foreach ($key in Items | ForEach-Object { $_.Current.AutomationId } | Where-Object { $_ -like 'tab:*' -or $_ -like 'page:*' }) {
+            ClickItem $key
+            PanelScreenshot "panel-$(($key -split ':')[1])-$theme"
+        }
+        ClosePanel
     }
-    ToggleSystemDisk $true menu-disks
+    UseTheme 0
+
+    Step 'Choice of disks'
+    function SystemDisk { Items | Where-Object { $_.Current.AutomationId -like 'disk:*' -and $_.Current.Name -like '*(*C:*)' } | Select-Object -First 1 }
+    function ToggleSystemDisk($counts, $picture) {
+        OpenPanel tab:disk
+        WaitFor 'The panel lists the system disk' 10 { SystemDisk }
+        PanelScreenshot $picture
+        Items | Where-Object { $_.Current.AutomationId -like 'disk:*' } | ForEach-Object { Write-Host "$($_.Current.Name): $(IsOn $_)" }
+        Assert ((IsOn (SystemDisk)) -eq $counts) "The panel shows whether the disk counts ($counts)"
+        [Test.Native]::Click((Place (SystemDisk)))
+        WaitFor 'The switch follows the click' 5 { (IsOn (SystemDisk)) -ne $counts }
+        ClosePanel
+    }
+    ToggleSystemDisk $true panel-disks
     WaitFor 'NetMet remembers that the disk does not count' 5 { @(Value $settings hiddenDisks) -like '\\?\*' }
-    ToggleSystemDisk $false menu-disks-hidden
+    ToggleSystemDisk $false panel-disks-hidden
     WaitFor 'The disk counts again' 5 { $null -eq (Value $settings hiddenDisks) }
 
     Step 'Designs'
-    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($display.Left + 20, $display.Top + 10)
-    [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
-    WaitFor 'The menu offers a choice of designs' 10 { MenuItem Design }
-    [Test.Native]::Click((MenuItem Design).Place)
-    WaitFor 'The menu lists the designs' 10 { MenuItem Verlaufskurven }
-    Start-Sleep 1
-    Screenshot menu-designs
-    $plain = MenuItem Design
-    foreach ($name in 'Verlaufskurven', 'Ein Icon pro *', 'Unterlinie', 'Segmentanzeige', 'Icon im Ring', 'Icon oben', 'Glasleiste', 'Farbige Felder', 'Ringe mit Zahl', 'Nur Text') {
-        $item = MenuItem $name
-        $height = $item.Place.Bottom - $item.Place.Top
-        # The lowest preview has 36 pixels, an entry without one is only as high as its text.
-        Assert ($height -ge 36 -and $height -gt $plain.Place.Bottom - $plain.Place.Top) "The menu has a preview of the design '$name' ($height pixels high)"
+    OpenPanel page:looks
+    foreach ($name in 'Verlaufskurven', 'Ein Icon pro Gerät', 'Unterlinie', 'Segmentanzeige', 'Icon im Ring', 'Icon oben', 'Glasleiste', 'Farbige Felder', 'Ringe mit Zahl', 'Nur Text') {
+        $item = Items | Where-Object { $_.Current.AutomationId -like 'design:*' -and $_.Current.Name -eq $name }
+        $rect = $item.Current.BoundingRectangle
+        # The miniature is above the name. All that is not background belongs to the design.
+        $image = Capture ([Drawing.Rectangle]::new([int]$rect.Left + 4, [int]$rect.Top + 4, [int]$rect.Width - 8, [int]($rect.Height * 0.55)))
+        $drawn = 0
+        for ($x = 0; $x -lt $image.Width; $x++) { for ($y = 0; $y -lt $image.Height; $y++) { if ($image.GetPixel($x, $y) -ne $image.GetPixel(0, 0)) { $drawn++ } } }
+        $image.Dispose()
+        Assert ($rect.Height -ge 60 -and $drawn -gt 100) "The panel has a preview of the design '$name' ($drawn pixels)"
     }
-    CloseMenu
+    ClickItem design:underline
+    WaitFor 'NetMet remembers the design' 5 { (Value $settings design) -eq 'underline' }
+    ClickItem design:tiles
+    WaitFor 'The design is the standard one again' 5 { (Value $settings design) -eq 'tiles' }
+    ClosePanel
 
     Step 'Bandwidth unit'
     function OpenUnits {
-        [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($display.Left + 20, $display.Top + 10)
-        [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
-        WaitFor 'The menu offers settings for upload and download' 10 { MenuItem 'Upload und Download' }
-        [Test.Native]::Click((MenuItem 'Upload und Download').Place)
-        WaitFor 'The menu lists the units' 10 { MenuItem 'Megabyte pro Sekunde*' }
-        Start-Sleep 1
+        OpenPanel tab:network
+        ClickItem unit
+        WaitFor 'The list has the units' 5 { Item unit:megabytes }
     }
     OpenUnits
-    Assert (MenuItem 'Automatisch in Bit*').Checked 'At first the unit is automatic'
-    [Test.Native]::Click((MenuItem 'Megabyte pro Sekunde*').Place)
-    WaitFor 'The menu closes' 10 { -not (MenuIsOpen) }
+    Assert (IsOn (Item unit:automatic)) 'At first the unit is automatic'
+    ClickItem unit:megabytes
+    WaitFor 'The list closes' 5 { -not (Item unit:megabytes) }
     WaitFor 'NetMet remembers the unit' 5 { (Value $settings bandwidthUnit) -eq 'megabytes' }
-    Start-Sleep 2
+    ClosePanel
+    Start-Sleep 1
     TaskbarScreenshot taskbar-megabytes
     OpenUnits
-    Screenshot menu-units
-    Assert (MenuItem 'Megabyte pro Sekunde*').Checked 'The menu shows the chosen unit'
-    Assert (-not (MenuItem 'Automatisch in Bit*').Checked) 'Only one unit is chosen'
-    [Test.Native]::Click((MenuItem 'Automatisch in Bit*').Place)
+    PanelScreenshot panel-list
+    Assert (IsOn (Item unit:megabytes)) 'The list shows the chosen unit'
+    Assert (-not (IsOn (Item unit:automatic))) 'Only one unit is chosen'
+    ClickItem unit:automatic
     WaitFor 'The unit is automatic again' 5 { (Value $settings bandwidthUnit) -eq 'automatic' }
-    WaitFor 'The menu closes' 10 { -not (MenuIsOpen) }
+    ClickItem page:units
+    Assert (IsOn (Item unit:automatic)) 'The page with the units says the same'
+    ClosePanel
+
     Step 'Order of the segments'
     Assert ($null -eq (Value $settings segmentOrder)) 'The order is the standard one'
     $place = Bounds (Display)
@@ -419,18 +502,36 @@ try {
     WaitFor 'Dragging the bandwidth to the right end puts the CPU first' 5 { @(Value $settings segmentOrder)[0] -eq 'cpu' }
     Write-Host "Order: $(@(Value $settings segmentOrder) -join ', ')"
     Start-Sleep 1
-    Assert (-not (MenuIsOpen)) 'Dragging does not open the menu'
+    Assert (-not (PanelIsOpen)) 'Dragging does not open the panel'
     $after = Bounds (Display)
     Assert ($after.Width -eq $place.Width) "The display is as wide as before ($($after.Width) pixels)"
     TaskbarScreenshot taskbar-reordered
     [Test.Native]::Click([Test.Native+Rect]@{ Left = $after.Left; Right = $after.Right; Top = $after.Top; Bottom = $after.Bottom })
-    WaitFor 'A click still opens the menu' 10 { MenuItem 'In der Taskleiste' }
-    [Test.Native]::Click((MenuItem 'In der Taskleiste').Place)
-    WaitFor 'The menu offers the standard order' 10 { MenuItem 'Reihenfolge zur*' }
-    Start-Sleep 1
-    Screenshot menu-order
-    [Test.Native]::Click((MenuItem 'Reihenfolge zur*').Place)
+    WaitFor 'A click still opens the panel' 10 { PanelIsOpen }
+    ClickItem page:system
+    $tabs = Items | Where-Object { $_.Current.AutomationId -like 'tab:*' } | Sort-Object { $_.Current.BoundingRectangle.Left } | ForEach-Object { $_.Current.AutomationId }
+    Assert ($tabs.IndexOf('tab:cpu') -lt $tabs.IndexOf('tab:network')) "The tabs have the same order ($tabs)"
+    PanelScreenshot panel-order
+    ClickItem reset-order
     WaitFor 'The standard order is back' 5 { $null -eq (Value $settings segmentOrder) }
+    WaitFor 'There is nothing left to reset' 5 { -not (Item reset-order).Current.IsEnabled }
+    ClickItem page:system # Back to the chart.
+    $from = Place (Item tab:memory)
+    $to = Place (Item tab:network)
+    [Test.Native]::Pull($from.Left + 40, $from.Top + 40, $to.Left - $from.Left, 0)
+    $window = Bounds (Panel)
+    $image = Capture $window
+    $image.Save("$Output\panel-dragging.png", [Drawing.Imaging.ImageFormat]::Png)
+    $image.Dispose()
+    Show "$Output\panel-dragging.png"
+    Assert ($null -eq (Value $settings segmentOrder)) 'The order is not stored before the mouse button is released'
+    [Test.Native]::Release()
+    WaitFor 'Dragging a tab changes the order of the segments' 5 { @(Value $settings segmentOrder)[0] -eq 'memory' }
+    TaskbarScreenshot taskbar-reordered-by-tab
+    ClickItem page:system
+    ClickItem reset-order
+    WaitFor 'The standard order is back again' 5 { $null -eq (Value $settings segmentOrder) }
+    ClosePanel
 
     Step 'All values'
     function CloseNetMet {
@@ -465,6 +566,16 @@ try {
         & sc.exe qprivs NetMetSensors | Write-Host
         $user = (Get-Acl $values).Access | Where-Object { $_.IdentityReference -match 'Users|Everyone|Authenticated' }
         Assert (@($user | Where-Object { $_.RegistryRights -match 'SetValue|FullControl|WriteKey' }).Count -eq 0) 'Users cannot change the values'
+        OpenPanel tab:cpu
+        WaitFor 'The panel shows that the service is set up' 5 { (Item sensors) -and (IsOn (Item sensors)) }
+        ClosePanel
+        $version = Value $sensorEntry DisplayVersion
+        Set-ItemProperty $sensorEntry DisplayVersion 0.9.0
+        OpenPanel
+        WaitFor 'The panel opens with the update of an old service' 5 { Item sensors-update }
+        PanelScreenshot panel-outdated-service
+        Set-ItemProperty $sensorEntry DisplayVersion $version
+        ClosePanel
     }
     CloseNetMet
     Set-ItemProperty $settings shownSections ([string[]]('disk', 'gpu', 'videoMemory', 'cpuTemperature', 'gpuTemperature', 'boardTemperature')) -Type MultiString
@@ -475,23 +586,22 @@ try {
     Start-Sleep 3
     Assert ((Bounds (Display)).Width -gt $display.Width) "The display is wider now ($((Bounds (Display)).Width) instead of $($display.Width) pixels)"
     TaskbarScreenshot taskbar-all-values
-    [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
-    WaitFor 'A click opens the menu' 10 { MenuIsOpen }
-    Start-Sleep 1
-    Screenshot menu-all-values
-    CloseMenu
+    OpenPanel
+    foreach ($key in Items | ForEach-Object { $_.Current.AutomationId } | Where-Object { $_ -like 'tab:*' -or $_ -eq 'page:system' }) {
+        ClickItem $key
+        PanelScreenshot "panel-all-values-$(($key -split ':')[1])"
+    }
+    foreach ($name in 'disk', 'cpu', 'memory', 'network') { Assert (IsOn (Item section:$name)) "The panel shows that '$name' is on" }
+    ClosePanel
 
     Step 'Overlay'
     function Overlay { [Test.Native]::FindWindowW('NetMetOverlay', [IntPtr]::Zero) }
-    function Slider { [Test.Native]::FindWindowW('NetMetTransparency', [IntPtr]::Zero) }
-    function OpenOverlayMenu {
+    function OpenOverlayPage {
         $place = Bounds (Overlay)
-        [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($place.Left + 20, $place.Top + 10)
-        [void][Test.Native]::PostMessageW((Overlay), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
-        WaitFor 'A click on the overlay opens the menu' 10 { MenuItem Overlay }
-        [Test.Native]::Click((MenuItem Overlay).Place)
-        WaitFor 'The menu offers the transparency' 10 { MenuItem 'Transparenz*' }
-        Start-Sleep 1
+        [Test.Native]::RightClick($place.Left + 20, $place.Top + 10)
+        WaitFor 'A click on the overlay opens the panel' 10 { PanelIsOpen }
+        ClickItem page:overlay
+        WaitFor 'The panel offers the transparency' 10 { Item transparency }
     }
     # The background of the overlay near its left edge, mixed with what is behind it.
     function OverlayColor {
@@ -537,23 +647,21 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     # Saved when the mouse button is released, which can be shortly after the last movement.
     WaitFor 'NetMet remembers where the overlay is' 5 { (Value $settings overlayY) -eq $place.Top + 100 }
 
-    OpenOverlayMenu
-    Screenshot overlay-menu
-    [Test.Native]::Click((MenuItem 'Transparenz*').Place)
-    WaitFor 'The slider opens' 10 { [Test.Native]::IsWindowVisible((Slider)) }
-    Start-Sleep 1
-    # A click to the right of the thumb moves it by 10. It also activates the window, which once stayed inactive in this test, so that the keys went elsewhere.
-    $track = Bounds ([Test.Native]::FindWindowExW((Slider), [IntPtr]::Zero, 'msctls_trackbar32', [IntPtr]::Zero))
-    $end = New-Object Test.Native+Rect -Property @{ Left = $track.Right - 30; Top = $track.Top; Right = $track.Right - 10; Bottom = $track.Bottom }
-    [Test.Native]::Click($end)
+    OpenOverlayPage
+    Screenshot overlay-panel
+    # The thumb covers 20 of the 240 units, so its middle moves within the other 220.
+    $track = (Item transparency).Current.BoundingRectangle
+    $x = [int]($track.Left + $track.Width * (10 + 220 * 40 / 90) / 240)
+    [Test.Native]::Click([Test.Native+Rect]@{ Left = $x; Right = $x; Top = $track.Top; Bottom = $track.Bottom })
     WaitFor 'A click moves the slider' 5 { (Value $settings overlayTransparency) -eq 40 }
-    [Windows.Forms.SendKeys]::SendWait('{RIGHT}{RIGHT}{PGDN}{PGDN}')
-    WaitFor 'The slider changes the transparency' 5 { (Value $settings overlayTransparency) -eq 62 }
-    $color = OverlayColor
-    Assert ([Math]::Abs($color.R - 168) -lt 8) "The overlay is more transparent now ($color)"
-    Screenshot overlay-slider
-    [Windows.Forms.SendKeys]::SendWait('{ESC}')
-    WaitFor 'Escape closes the slider' 5 { (Slider) -eq [IntPtr]::Zero }
+    [Windows.Forms.SendKeys]::SendWait('{RIGHT}{RIGHT}{PGUP}{PGUP}')
+    WaitFor 'The keys change the transparency' 5 { (Value $settings overlayTransparency) -eq 62 }
+    $range = (Item transparency).GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).Current
+    Assert ($range.Value -eq 62 -and $range.Maximum -eq 90) 'Screen readers get the transparency'
+    PanelScreenshot panel-overlay-slider
+    ClosePanel
+    WaitFor 'The overlay is more transparent now' 5 { [Math]::Abs((OverlayColor).R - 168) -lt 8 }
+    Screenshot overlay-transparent
 
     # The other program has the keyboard, not NetMet.
     [Test.Native]::Click((New-Object Test.Native+Rect -Property @{ Left = $screen.Left; Top = $screen.Bottom - 200; Right = $screen.Left + 20; Bottom = $screen.Bottom - 180 }))
@@ -565,9 +673,9 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     WaitFor 'It is in front of the other program' 5 { [Math]::Abs((OverlayColor).R - 168) -lt 8 }
 
     function ShortcutWindow { [Test.Native]::FindWindowW('NetMetShortcut', [IntPtr]::Zero) }
-    OpenOverlayMenu
-    Assert (MenuItem 'Tastenkombination: Strg+Umschalt+F9 *') 'The menu shows the keys'
-    [Test.Native]::Click((MenuItem 'Tastenkombination*').Place)
+    OpenOverlayPage
+    Assert ((Item shortcut).Current.Name -like 'Strg+Umschalt+F9*') "The panel shows the keys ('$((Item shortcut).Current.Name)')"
+    ClickItem shortcut
     WaitFor 'The window for the keys opens' 10 { [Test.Native]::IsWindowVisible((ShortcutWindow)) }
     Start-Sleep 1
     $window = Bounds (ShortcutWindow)
@@ -590,8 +698,8 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     [Test.Native]::Press((0x12, 0x10, 0x4F))
     WaitFor 'The new keys show the overlay' 5 { (Overlay) -ne [IntPtr]::Zero }
 
-    OpenOverlayMenu
-    [Test.Native]::Click((MenuItem 'Tastenkombination*').Place)
+    OpenOverlayPage
+    ClickItem shortcut
     WaitFor 'The window for the keys opens again' 10 { [Test.Native]::IsWindowVisible((ShortcutWindow)) }
     Start-Sleep 1
     $window = Bounds (ShortcutWindow)
@@ -601,11 +709,13 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     [Test.Native]::Press((, 0x1B))
     WaitFor 'Escape closes the window' 5 { (ShortcutWindow) -eq [IntPtr]::Zero }
 
-    OpenOverlayMenu
-    Assert (MenuItem 'Immer im Vordergrund anzeigen').Checked 'The menu shows that the overlay is on'
-    [Test.Native]::Click((MenuItem 'Immer im Vordergrund anzeigen').Place)
+    OpenOverlayPage
+    Assert (IsOn (Item overlay)) 'The panel shows that the overlay is on'
+    ClickItem overlay
     WaitFor 'The overlay is gone' 5 { (Overlay) -eq [IntPtr]::Zero }
     Assert ((Value $settings overlay) -eq 0) 'NetMet remembers that the overlay is off'
+    Assert (-not (Item transparency).Current.IsEnabled) 'Without the overlay, its transparency has no effect'
+    ClosePanel
     Assert ((Get-Process NetMet).Id -eq $id) 'NetMet kept running'
     Stop-Process -Id $cover.Id -Force
 
