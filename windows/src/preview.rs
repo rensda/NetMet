@@ -28,9 +28,13 @@ fn example() -> Readings {
     }
 }
 
+/// Kept free on the left for the check mark, in units of 1/96 inch.
+const MARK_WIDTH: f32 = 20.0;
+
 impl Artist {
     /// One image for each design in the order of the menu, with the fonts, colors and icons of `look`.
-    /// All are equally wide, so that the titles next to them line up.
+    /// All are equally wide, so that the titles next to them line up. The design in use has a check mark,
+    /// because Windows does not show its own next to an image.
     pub fn previews(&self, look: &Look, formatter: &Formatter, scale: f32, dark: bool) -> Result<Vec<Image>> {
         let readings = example();
         let draw = |design| {
@@ -38,8 +42,19 @@ impl Artist {
             self.display(&readings, &look, formatter, scale, dark, false)
         };
         let images = Design::ALL.iter().map(|design| draw(design.0)).collect::<Result<Vec<_>>>()?;
-        let width = images.iter().map(|image| image.width).max().unwrap_or(0);
-        images.into_iter().map(|image| image.widened(width)).collect()
+        let left = (MARK_WIDTH * scale).round() as i32;
+        let width = left + images.iter().map(|image| image.width).max().unwrap_or(0);
+        let with_mark = |(mut image, (design, _, _)): (Image, &(Design, _, _))| {
+            let mut wide = Image::new(width, image.height)?;
+            wide.place(&mut image, left, 0);
+            if *design == look.design {
+                let mut mark = self.check_mark(scale, dark)?;
+                let top = (wide.height - mark.height) / 2;
+                wide.place(&mut mark, 0, top);
+            }
+            Ok(wide)
+        };
+        images.into_iter().zip(Design::ALL).map(with_mark).collect()
     }
 }
 
@@ -74,6 +89,19 @@ mod tests {
                     let is_clear = |x: usize| (0..height).all(|y| pixels[y * width as usize + x] >> 24 < 128);
                     assert!(is_clear(0) && is_clear(width as usize - 1), "cut off: {design:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_design_in_use_has_a_check_mark() {
+        let artist = Artist::new().unwrap();
+        for (current, _, _) in Design::ALL {
+            let look = Look { design: *current, ..look(Vec::new()) };
+            for (mut image, (design, _, _)) in artist.previews(&look, &formatter(), 1.0, true).unwrap().into_iter().zip(Design::ALL) {
+                let width = image.width as usize;
+                let is_marked = image.pixels().chunks_exact(width).any(|row| row[..MARK_WIDTH as usize].iter().any(|pixel| *pixel != 0));
+                assert_eq!(is_marked, design == current, "{design:?}");
             }
         }
     }

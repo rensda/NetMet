@@ -128,7 +128,7 @@ pub struct Image {
 }
 
 impl Image {
-    fn new(width: i32, height: i32) -> Result<Self> {
+    pub fn new(width: i32, height: i32) -> Result<Self> {
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -161,14 +161,13 @@ impl Image {
         }
     }
 
-    /// The same image with transparent space added on the right.
-    pub fn widened(mut self, width: i32) -> Result<Self> {
-        let mut wide = Self::new(width, self.height)?;
-        let old = self.width as usize;
-        for (to, from) in wide.pixels().chunks_exact_mut(width as usize).zip(self.pixels().chunks_exact(old)) {
-            to[..old].copy_from_slice(from);
+    /// Copies another image into this one, which has to be large enough.
+    pub fn place(&mut self, other: &mut Image, left: i32, top: i32) {
+        let (width, other_width) = (self.width as usize, other.width as usize);
+        let (left, top) = (left as usize, top as usize);
+        for (to, from) in self.pixels().chunks_exact_mut(width).skip(top).zip(other.pixels().chunks_exact(other_width)) {
+            to[left..left + other_width].copy_from_slice(from);
         }
-        Ok(wide)
     }
 
     /// Hands over the bitmap, which the caller then has to delete.
@@ -294,6 +293,17 @@ impl Artist {
                 }
                 Ok(())
             }
+        })
+    }
+
+    /// A check mark for the menu, 16 units wide and high.
+    pub fn check_mark(&self, scale: f32, dark: bool) -> Result<Image> {
+        self.image(16.0, 16.0, scale, || {
+            let path = self.path(&[(3.5, 8.5), (6.5, 11.5), (12.5, 5.0)], false)?;
+            let brush = self.brush(Colors::Automatic.pair(dark).0, 1.0)?;
+            // SAFETY: Drawing call between BeginDraw and EndDraw.
+            unsafe { self.target.DrawGeometry(&path, &brush, 1.3, None) };
+            Ok(())
         })
     }
 
