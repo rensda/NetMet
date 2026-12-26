@@ -102,6 +102,14 @@ public static void Drag(int x, int y, int dx, int dy) {
     System.Threading.Thread.Sleep(200);
     mouse_event(4, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTUP
 }
+[DllImport("user32.dll")] static extern void keybd_event(byte key, byte code, uint flags, UIntPtr extra);
+/// Presses the keys together and releases them again.
+public static void Press(params byte[] keys) {
+    foreach (var key in keys) keybd_event(key, 0, 0, UIntPtr.Zero);
+    System.Threading.Thread.Sleep(100);
+    Array.Reverse(keys);
+    foreach (var key in keys) keybd_event(key, 0, 2, UIntPtr.Zero); // KEYEVENTF_KEYUP
+}
 [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
 '@
 [void][Test.Native]::SetProcessDpiAwarenessContext([IntPtr]-4)
@@ -445,6 +453,7 @@ try {
     Assert ((Overlay) -eq [IntPtr]::Zero) 'Nobody gets the overlay without asking for it'
     CloseNetMet
     Set-ItemProperty $settings overlay 1 -Type DWord
+    Set-ItemProperty $settings overlayShortcut 0x60078 -Type DWord # Ctrl+Shift+F9
     Start-Process $exe
     WaitFor 'The overlay is visible' 30 { (Overlay) -ne [IntPtr]::Zero -and [Test.Native]::IsWindowVisible((Overlay)) }
     WaitFor 'NetMet is visible in the taskbar as well' 30 { DisplayIsVisible }
@@ -493,6 +502,52 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     Screenshot overlay-slider
     [Windows.Forms.SendKeys]::SendWait('{ESC}')
     WaitFor 'Escape closes the slider' 5 { (Slider) -eq [IntPtr]::Zero }
+
+    # The other program has the keyboard, not NetMet.
+    [Test.Native]::Click((New-Object Test.Native+Rect -Property @{ Left = $screen.Left; Top = $screen.Bottom - 200; Right = $screen.Left + 20; Bottom = $screen.Bottom - 180 }))
+    [Test.Native]::Press((0x11, 0x10, 0x78)) # Ctrl+Shift+F9
+    WaitFor 'The keys hide the overlay' 5 { (Overlay) -eq [IntPtr]::Zero }
+    Assert ((Value $settings overlay) -eq 0) 'NetMet remembers that the keys hid the overlay'
+    [Test.Native]::Press((0x11, 0x10, 0x78))
+    WaitFor 'The keys show the overlay again' 5 { (Overlay) -ne [IntPtr]::Zero -and [Test.Native]::IsWindowVisible((Overlay)) }
+    WaitFor 'It is in front of the other program' 5 { [Math]::Abs((OverlayColor).R - 168) -lt 8 }
+
+    function ShortcutWindow { [Test.Native]::FindWindowW('NetMetShortcut', [IntPtr]::Zero) }
+    OpenOverlayMenu
+    Assert (MenuItem 'Tastenkombination: Strg+Umschalt+F9 *') 'The menu shows the keys'
+    [Test.Native]::Click((MenuItem 'Tastenkombination*').Place)
+    WaitFor 'The window for the keys opens' 10 { [Test.Native]::IsWindowVisible((ShortcutWindow)) }
+    Start-Sleep 1
+    $window = Bounds (ShortcutWindow)
+    [Test.Native]::Click((New-Object Test.Native+Rect -Property @{ Left = $window.Left; Top = $window.Top; Right = $window.Right; Bottom = $window.Bottom }))
+    [Test.Native]::Press((, 0x4F)) # O
+    Start-Sleep 1
+    Assert ((Value $settings overlayShortcut) -eq 0x60078) 'A letter alone is refused'
+    Screenshot overlay-shortcut-refused
+    [Test.Native]::Press((0x12, 0x10, 0x4F)) # Alt+Shift+O
+    WaitFor 'NetMet remembers the new keys' 5 { (Value $settings overlayShortcut) -eq 0x5004F }
+    Assert ((Overlay) -ne [IntPtr]::Zero) 'Choosing the keys does not switch the overlay'
+    Screenshot overlay-shortcut
+    [Test.Native]::Press((, 0x1B)) # Escape
+    WaitFor 'Escape closes the window' 5 { (ShortcutWindow) -eq [IntPtr]::Zero }
+    [Test.Native]::Press((0x11, 0x10, 0x78))
+    Start-Sleep 1
+    Assert ((Overlay) -ne [IntPtr]::Zero) 'The old keys do nothing any more'
+    [Test.Native]::Press((0x12, 0x10, 0x4F))
+    WaitFor 'The new keys hide the overlay' 5 { (Overlay) -eq [IntPtr]::Zero }
+    [Test.Native]::Press((0x12, 0x10, 0x4F))
+    WaitFor 'The new keys show the overlay' 5 { (Overlay) -ne [IntPtr]::Zero }
+
+    OpenOverlayMenu
+    [Test.Native]::Click((MenuItem 'Tastenkombination*').Place)
+    WaitFor 'The window for the keys opens again' 10 { [Test.Native]::IsWindowVisible((ShortcutWindow)) }
+    Start-Sleep 1
+    $window = Bounds (ShortcutWindow)
+    [Test.Native]::Click((New-Object Test.Native+Rect -Property @{ Left = $window.Left; Top = $window.Top; Right = $window.Right; Bottom = $window.Bottom }))
+    [Test.Native]::Press((, 0x2E)) # Delete
+    WaitFor 'Delete removes the keys' 5 { $null -eq (Value $settings overlayShortcut) }
+    [Test.Native]::Press((, 0x1B))
+    WaitFor 'Escape closes the window' 5 { (ShortcutWindow) -eq [IntPtr]::Zero }
 
     OpenOverlayMenu
     Assert (MenuItem 'Immer im Vordergrund anzeigen').Checked 'The menu shows that the overlay is on'

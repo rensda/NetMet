@@ -11,6 +11,7 @@ mod measure;
 mod overlay;
 mod preview;
 mod sensors;
+mod shortcut;
 mod sources;
 mod space;
 mod startup;
@@ -24,6 +25,7 @@ use look::{Choice, Colors, Design, Font, Graph, Layout, List, Look, Refresh, Sec
 use measure::{CpuMeter, Formatter, Memory, Power, RateHistory, RateMeter, TemperatureUnit, percent};
 use overlay::Overlay;
 use sensors::Service;
+use shortcut::Hotkey;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::Instant;
@@ -63,6 +65,8 @@ struct App {
     hook: HWINEVENTHOOK,
     look: Look,
     overlay: Overlay,
+    /// Switches the overlay.
+    hotkey: Hotkey,
     refresh: Refresh,
     hidden_adapters: List,
     hidden_disks: List,
@@ -139,6 +143,7 @@ fn main() -> Result<()> {
             });
         }
         overlay::register(instance)?;
+        shortcut::register(instance)?;
         // Never shown. It gets the messages that Windows only sends to windows outside of others.
         let window = CreateWindowExW(WS_EX_TOOLWINDOW, MAIN_CLASS, w!("NetMet"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)?;
         startup::register_if_wanted();
@@ -152,6 +157,7 @@ fn main() -> Result<()> {
             hook: HWINEVENTHOOK::default(),
             look: Look::load(),
             overlay: Overlay::load(),
+            hotkey: Hotkey::load(window),
             refresh,
             hidden_adapters: List::load(HIDDEN_ADAPTERS),
             hidden_disks: List::load(HIDDEN_DISKS),
@@ -209,6 +215,9 @@ unsafe extern "system" fn main_procedure(window: HWND, message: u32, wparam: WPA
             });
         }
         OPEN_MENU => open_menu(),
+        WM_HOTKEY => {
+            with_app(|app| app.perform(Action::Overlay));
+        }
         BUTTONS_MOVED => {
             with_app(App::draw);
         }
@@ -496,6 +505,7 @@ impl App {
         if !self.overlay.is_on {
             menu.disable(overlay, 1);
         }
+        menu.item(overlay, &self.hotkey.title(), false, Action::Ask(shortcut::open))?;
         let temperature = menu.choices(root, "Temperatur", self.look.temperature, Action::TemperatureUnit)?;
         if service != Service::Unavailable {
             menu.separator(temperature)?;
