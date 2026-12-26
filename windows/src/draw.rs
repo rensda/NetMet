@@ -2,7 +2,7 @@
 
 use crate::gpu::Gpu;
 use crate::look::{Colors, Design, Font, Graph, Layout, Look, Section, VideoMemoryUnit, Weight};
-use crate::measure::{Formatter, LoadHistory, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
+use crate::measure::{BandwidthUnit, Formatter, LoadHistory, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
 use crate::sensors::Sensors;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -555,6 +555,19 @@ pub fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
     D2D_RECT_F { left, top, right, bottom }
 }
 
+fn rate_samples(unit: BandwidthUnit) -> &'static [&'static str] {
+    match unit {
+        BandwidthUnit::Automatic => &["99,9 Mbit/s", "99,9 Gbit/s", "999 kbit/s"],
+        BandwidthUnit::AutomaticBytes => &["99,9 MB/s", "99,9 GB/s", "999 kB/s"],
+        BandwidthUnit::Kilobits => &["999999 kbit/s"],
+        BandwidthUnit::Megabits => &["99,9 Mbit/s", "9999 Mbit/s"],
+        BandwidthUnit::Gigabits => &["99,9 Gbit/s"],
+        BandwidthUnit::Kilobytes => &["99999 kB/s"],
+        BandwidthUnit::Megabytes => &["99,9 MB/s", "9999 MB/s"],
+        BandwidthUnit::Gigabytes => &["99,9 GB/s"],
+    }
+}
+
 fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) -> Vec<Column> {
     let (primary, secondary) = look.colors.pair(dark);
     let shows = |section| look.shows(section) && readings.has(section);
@@ -569,14 +582,14 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
     if shows(Section::Network) || !Section::ALL.iter().any(|section| shows(section.0)) {
         let line = |label, color, value: fn(&Rate) -> f64| Line {
             label: Label::Text(label),
-            text: formatter.rate(value(&readings.history.last()), readings.history.recent_peak(value)),
+            text: formatter.rate(value(&readings.history.last()), readings.history.recent_peak(value), look.bandwidth),
             color,
         };
         let lines = match look.layout {
             Layout::Separate => vec![line("↑", secondary, |rate| rate.upload), line("↓", primary, |rate| rate.download)],
             Layout::Combined => vec![line("↕", primary, Rate::total)],
         };
-        columns.push(column(lines, &["99,9 Mbit/s", "99,9 Gbit/s", "999 kbit/s"]));
+        columns.push(column(lines, rate_samples(look.bandwidth)));
     }
 
     if shows(Section::Disk) {
@@ -586,7 +599,7 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
             color,
         };
         let lines = vec![line("L", secondary, |rate| rate.download), line("S", primary, |rate| rate.upload)];
-        columns.push(column(lines, &["99,9 MB/s", "99,9 GB/s", "999 kB/s"]));
+        columns.push(column(lines, rate_samples(BandwidthUnit::AutomaticBytes)));
     }
 
     let line = |section, label, text, color| shows(section).then_some(Line { label: Label::Text(label), text, color });
@@ -703,6 +716,7 @@ pub mod tests {
             design: Design::Text,
             icon_set: IconSet::Ssd,
             layout: Layout::Separate,
+            bandwidth: BandwidthUnit::Automatic,
             graph: Graph::Area,
             colors: Colors::Automatic,
             font: Font::System,
@@ -730,6 +744,25 @@ pub mod tests {
         assert_eq!(texts(&readings, &look(vec![CpuTemperature, BoardTemperature])), [["62 °C", "34 °C"]]);
         let fahrenheit = Look { temperature: TemperatureUnit::Fahrenheit, ..look(vec![GpuTemperature]) };
         assert_eq!(texts(&readings, &fahrenheit), [["119 °F"]]);
+    }
+
+    #[test]
+    fn text_follows_the_bandwidth_unit_and_disks_stay_in_bytes() {
+        let mut readings = readings(None);
+        readings.history = RateHistory::new(1.0);
+        readings.history.push(Rate { download: 1_250_000.0, upload: 4_250.0 });
+        let shown = |bandwidth| texts(&readings, &Look { bandwidth, ..look(vec![Section::Network, Section::Disk]) });
+        let automatic = shown(BandwidthUnit::Automatic);
+        assert_eq!(automatic[0], ["34 kbit/s", "10,0 Mbit/s"]);
+        for (unit, expected) in [
+            (BandwidthUnit::AutomaticBytes, ["4 kB/s", "1,2 MB/s"]),
+            (BandwidthUnit::Megabits, ["0,03 Mbit/s", "10,0 Mbit/s"]),
+            (BandwidthUnit::Megabytes, ["0,00 MB/s", "1,25 MB/s"]),
+        ] {
+            let texts = shown(unit);
+            assert_eq!(texts[0], expected);
+            assert_eq!(texts[1], automatic[1]);
+        }
     }
 
     #[test]
@@ -881,6 +914,25 @@ pub mod tests {
                 };
                 let widths = [None, Some(0.0), Some(36.2), Some(-5.0), Some(-88.8), Some(-120.0)].map(width);
                 assert!(widths.iter().all(|width| *width == widths[0]), "{title}, {design:?}: {widths:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_width_does_not_depend_on_the_traffic_in_any_unit() {
+        let artist = Artist::new().unwrap();
+        let formatter = Formatter { decimal: ",".into() };
+        for (design, _, _) in Design::ALL {
+            for (bandwidth, _, _) in BandwidthUnit::ALL {
+                let look = Look { design: *design, bandwidth: *bandwidth, graph: Graph::Off, ..look(vec![Section::Network]) };
+                // From nothing to 400 Mbit/s.
+                let widths = [0.0, 4_250.0, 1_200_000.0, 12_000_000.0, 50_000_000.0].map(|rate| {
+                    let mut readings = readings(None);
+                    readings.history = RateHistory::new(1.0);
+                    readings.history.push(Rate { download: rate, upload: rate / 10.0 });
+                    artist.display(&readings, &look, &formatter, 1.0, true, false).unwrap().width
+                });
+                assert!(widths.iter().all(|width| *width == widths[0]), "{design:?}, {bandwidth:?}: {widths:?}");
             }
         }
     }

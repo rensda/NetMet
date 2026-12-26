@@ -3,7 +3,7 @@
 use crate::draw::{MINIMUM_SCALE, Readings};
 use crate::icons::Icon;
 use crate::look::{Colors, Design, Graph, Layout, Look, Section, VideoMemoryUnit};
-use crate::measure::{Formatter, Power, Rate, RateHistory, TemperatureUnit, percent};
+use crate::measure::{BandwidthUnit, Formatter, Power, Rate, RateHistory, TemperatureUnit, percent};
 
 /// Below this peak (1 MB/s) the curve of the disks stops scaling up.
 const MINIMUM_DISK_SCALE: f64 = 1_000_000.0;
@@ -78,17 +78,41 @@ pub fn text_color(dark: bool) -> u32 {
 }
 
 /// The longest texts that can appear, so that the width never changes.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Samples {
     pub numbers: &'static [&'static str],
     pub units: &'static [&'static str],
 }
 
-const RATE: Samples = Samples { numbers: &["99,9", "999"], units: &["kbit/s", "Mbit/s", "Gbit/s"] };
-const SHORT_RATE: Samples = Samples { units: &["kbit", "Mbit", "Gbit"], ..RATE };
-const DISK_RATE: Samples = Samples { units: &["kB/s", "MB/s", "GB/s"], ..RATE };
-const SHORT_DISK_RATE: Samples = Samples { units: &["kB", "MB", "GB"], ..RATE };
-const SHORTEST_RATE: Samples = Samples { units: &["k", "M", "G"], ..RATE };
+impl Samples {
+    /// For rates in `unit`, written as `units`.
+    fn rate(unit: BandwidthUnit, units: Units) -> Self {
+        let numbers: &[&str] = match unit {
+            BandwidthUnit::Automatic | BandwidthUnit::AutomaticBytes => &["99,9", "999"],
+            BandwidthUnit::Kilobits => &["999999"],
+            BandwidthUnit::Kilobytes => &["99999"],
+            BandwidthUnit::Megabits | BandwidthUnit::Megabytes => &["99,9", "9999"],
+            BandwidthUnit::Gigabits | BandwidthUnit::Gigabytes => &["99,9"],
+        };
+        let [full, short, shortest]: [&[&str]; 3] = match unit {
+            BandwidthUnit::Automatic => [&["kbit/s", "Mbit/s", "Gbit/s"], &["kbit", "Mbit", "Gbit"], &["k", "M", "G"]],
+            BandwidthUnit::AutomaticBytes => [&["kB/s", "MB/s", "GB/s"], &["kB", "MB", "GB"], &["k", "M", "G"]],
+            BandwidthUnit::Kilobits => [&["kbit/s"], &["kbit"], &["k"]],
+            BandwidthUnit::Megabits => [&["Mbit/s"], &["Mbit"], &["M"]],
+            BandwidthUnit::Gigabits => [&["Gbit/s"], &["Gbit"], &["G"]],
+            BandwidthUnit::Kilobytes => [&["kB/s"], &["kB"], &["k"]],
+            BandwidthUnit::Megabytes => [&["MB/s"], &["MB"], &["M"]],
+            BandwidthUnit::Gigabytes => [&["GB/s"], &["GB"], &["G"]],
+        };
+        let units = match units {
+            Units::Full => full,
+            Units::Short => short,
+            Units::Shortest => shortest,
+        };
+        Self { numbers, units }
+    }
+}
+
 const PERCENT: Samples = Samples { numbers: &["100"], units: &["%"] };
 const GIGABYTES: Samples = Samples { numbers: &["99,9", "999"], units: &["GB"] };
 /// Not every font has digits of equal width. Up to 199 °C or 299 °F, no temperature is wider than all of these.
@@ -104,13 +128,13 @@ pub struct Value {
     pub arrow: Option<Icon>,
     pub number: String,
     pub unit: String,
-    pub samples: &'static Samples,
+    pub samples: Samples,
     pub heat: Heat,
 }
 
 impl Value {
     /// Splits a text such as "34 kbit/s".
-    fn new(text: String, samples: &'static Samples) -> Self {
+    fn new(text: String, samples: Samples) -> Self {
         let (number, unit) = text.rsplit_once(' ').unwrap_or((&text, ""));
         Self { arrow: None, number: number.into(), unit: unit.into(), samples, heat: Heat::Normal }
     }
@@ -220,26 +244,26 @@ struct Values {
 impl Values {
     fn new(readings: &Readings, look: &Look, formatter: &Formatter, units: Units) -> Self {
         let shows = |section| look.shows(section) && readings.has(section);
-        let rate = |arrow, text: String, [full, short]: [&'static Samples; 2]| {
-            let value = Value::new(text, full);
-            let (unit, samples) = match units {
-                Units::Full => (value.unit.clone(), full),
-                Units::Short => (value.unit.trim_end_matches("/s").into(), short),
-                Units::Shortest => (value.unit.chars().take(1).collect(), &SHORTEST_RATE),
+        let rate = |arrow, text: String, unit: BandwidthUnit| {
+            let value = Value::new(text, Samples::rate(unit, units));
+            let unit = match units {
+                Units::Full => value.unit.clone(),
+                Units::Short => value.unit.trim_end_matches("/s").into(),
+                Units::Shortest => value.unit.chars().take(1).collect(),
             };
-            Value { arrow: Some(arrow), unit, samples, ..value }
+            Value { arrow: Some(arrow), unit, ..value }
         };
         let network = |arrow, value: fn(&Rate) -> f64| {
-            let text = formatter.rate(value(&readings.history.last()), readings.history.recent_peak(value));
-            rate(arrow, text, [&RATE, &SHORT_RATE])
+            let peak = readings.history.recent_peak(value);
+            rate(arrow, formatter.rate(value(&readings.history.last()), peak, look.bandwidth), look.bandwidth)
         };
         let disk = |arrow, value: fn(&Rate) -> f64| {
             let text = formatter.disk_rate(value(&readings.disk.last()), readings.disk.recent_peak(value));
-            rate(arrow, text, [&DISK_RATE, &SHORT_DISK_RATE])
+            rate(arrow, text, BandwidthUnit::AutomaticBytes)
         };
-        let share = |section, share: Option<f64>| shows(section).then(|| Value::new(share.map_or("– %".into(), percent), &PERCENT));
+        let share = |section, share: Option<f64>| shows(section).then(|| Value::new(share.map_or("– %".into(), percent), PERCENT));
         let degrees = |section, celsius: Option<f64>| {
-            let samples = if look.temperature == TemperatureUnit::Celsius { &CELSIUS } else { &FAHRENHEIT };
+            let samples = if look.temperature == TemperatureUnit::Celsius { CELSIUS } else { FAHRENHEIT };
             let heat = match celsius {
                 Some(celsius) if celsius.round() >= HOT => Heat::Hot,
                 Some(celsius) if celsius.round() >= WARM => Heat::Warm,
@@ -268,7 +292,7 @@ impl Values {
             video_memory: match look.video_memory {
                 VideoMemoryUnit::Percent => share(Section::VideoMemory, video_memory.map(|memory| memory.share())),
                 VideoMemoryUnit::Gigabytes => shows(Section::VideoMemory)
-                    .then(|| Value::new(video_memory.map_or("– GB".into(), |memory| formatter.gigabytes(memory.used)), &GIGABYTES)),
+                    .then(|| Value::new(video_memory.map_or("– GB".into(), |memory| formatter.gigabytes(memory.used)), GIGABYTES)),
             },
             memory: share(Section::Memory, readings.memory.map(|memory| memory.share())),
             board: degrees(Section::BoardTemperature, sensors.and_then(|sensors| sensors.board)),
@@ -277,7 +301,7 @@ impl Values {
                     Power::OnBattery(watts) => (Icon::Bolt, watts),
                     Power::PluggedIn(watts) => (Icon::Plug, watts),
                 };
-                (icon, Value::new(watts.map_or("– W".into(), |watts| formatter.watts(watts)), &WATTS))
+                (icon, Value::new(watts.map_or("– W".into(), |watts| formatter.watts(watts)), WATTS))
             }),
         }
     }
@@ -693,6 +717,38 @@ mod tests {
         assert_eq!(units(Design::Tiles), "Mbit/s");
         assert_eq!(units(Design::IconRings), "Mbit");
         assert_eq!(units(Design::IconsAbove), "M");
+    }
+
+    #[test]
+    fn every_design_follows_the_bandwidth_unit_and_disks_stay_in_bytes() {
+        let mut readings = readings(None);
+        readings.history = RateHistory::new(1.0);
+        readings.history.push(Rate { download: 1_250_000.0, upload: 4_250.0 });
+        for (design, _, title) in Design::ALL.iter().filter(|design| design.0 != Design::Text) {
+            let shown = |bandwidth| {
+                let look = Look { design: *design, bandwidth, ..look(vec![Section::Network, Section::Disk]) };
+                shown(&readings, &look).into_iter().map(|group| group.1.replace('|', " ")).collect::<Vec<_>>()
+            };
+            let automatic = shown(BandwidthUnit::Automatic);
+            for (unit, upload, download, symbol) in [
+                (BandwidthUnit::AutomaticBytes, "4", "1,2", ["kB/s", "MB/s"]),
+                (BandwidthUnit::Kilobits, "34", "10000", ["kbit/s"; 2]),
+                (BandwidthUnit::Megabits, "0,03", "10,0", ["Mbit/s"; 2]),
+                (BandwidthUnit::Gigabits, "0,00", "0,01", ["Gbit/s"; 2]),
+                (BandwidthUnit::Kilobytes, "4", "1250", ["kB/s"; 2]),
+                (BandwidthUnit::Megabytes, "0,00", "1,25", ["MB/s"; 2]),
+                (BandwidthUnit::Gigabytes, "0,00", "0,00", ["GB/s"; 2]),
+            ] {
+                let [up, down] = symbol.map(|symbol| match design {
+                    Design::IconsAbove => &symbol[..1],
+                    Design::IconRings | Design::Glass => symbol.trim_end_matches("/s"),
+                    _ => symbol,
+                });
+                let texts = shown(unit);
+                assert_eq!(texts[0], format!("{upload}{up} {download}{down}"), "{title}, {unit:?}");
+                assert_eq!(texts[1], automatic[1], "{title}, {unit:?}");
+            }
+        }
     }
 
     #[test]

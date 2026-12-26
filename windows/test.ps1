@@ -373,6 +373,30 @@ try {
     }
     CloseMenu
 
+    Step 'Bandwidth unit'
+    function OpenUnits {
+        [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($display.Left + 20, $display.Top + 10)
+        [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
+        WaitFor 'The menu offers settings for upload and download' 10 { MenuItem 'Upload und Download' }
+        [Test.Native]::Click((MenuItem 'Upload und Download').Place)
+        WaitFor 'The menu lists the units' 10 { MenuItem 'Megabyte pro Sekunde*' }
+        Start-Sleep 1
+    }
+    OpenUnits
+    Assert (MenuItem 'Automatisch in Bit*').Checked 'At first the unit is automatic'
+    [Test.Native]::Click((MenuItem 'Megabyte pro Sekunde*').Place)
+    WaitFor 'The menu closes' 10 { -not (MenuIsOpen) }
+    WaitFor 'NetMet remembers the unit' 5 { (Value $settings bandwidthUnit) -eq 'megabytes' }
+    Start-Sleep 2
+    TaskbarScreenshot taskbar-megabytes
+    OpenUnits
+    Screenshot menu-units
+    Assert (MenuItem 'Megabyte pro Sekunde*').Checked 'The menu shows the chosen unit'
+    Assert (-not (MenuItem 'Automatisch in Bit*').Checked) 'Only one unit is chosen'
+    [Test.Native]::Click((MenuItem 'Automatisch in Bit*').Place)
+    WaitFor 'The unit is automatic again' 5 { (Value $settings bandwidthUnit) -eq 'automatic' }
+    WaitFor 'The menu closes' 10 { -not (MenuIsOpen) }
+
     Step 'All values'
     function CloseNetMet {
         [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
@@ -474,7 +498,8 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
 
     [Test.Native]::Drag($place.Left + 30, $place.Top + 10, 0, 100)
     WaitFor 'The overlay can be dragged' 5 { (Bounds (Overlay)).Top -eq $place.Top + 100 }
-    Assert ((Value $settings overlayY) -eq $place.Top + 100) 'NetMet remembers where the overlay is'
+    # Saved when the mouse button is released, which can be shortly after the last movement.
+    WaitFor 'NetMet remembers where the overlay is' 5 { (Value $settings overlayY) -eq $place.Top + 100 }
 
     OpenOverlayMenu
     Screenshot overlay-menu
