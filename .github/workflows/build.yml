@@ -53,6 +53,17 @@ jobs:
           screencapture -x menu.png
           pkill -x NetMet
           base64 -i menu.png
+      - name: Check that segments can be dragged in the menu bar
+        timeout-minutes: 3
+        run: |
+          open dist/NetMet.app
+          sleep 4
+          result=0
+          swift scripts/check-drag.swift drag.png || result=$?
+          test ! -f drag.png || base64 -i drag.png
+          pkill -x NetMet
+          defaults delete io.github.rensda.netmet segmentOrder || true
+          exit $result
       - name: Check that the overlay stays in front of a full-screen app and obeys its shortcut
         run: |
           defaults write io.github.rensda.netmet overlay -bool true
@@ -99,5 +110,6 @@ jobs:
             screen.png
             looks.png
             menu.png
+            drag.png
             overlay.png
             icon.png

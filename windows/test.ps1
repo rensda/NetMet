@@ -91,8 +91,8 @@ public static void Click(Rect place) {
     mouse_event(2, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTDOWN
     mouse_event(4, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTUP
 }
-/// Drags with the mouse in several steps, as a hand would.
-public static void Drag(int x, int y, int dx, int dy) {
+/// Presses the mouse button and moves in several steps, as a hand would.
+public static void Pull(int x, int y, int dx, int dy) {
     SetCursorPos(x, y);
     mouse_event(2, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTDOWN
     for (var i = 1; i <= 10; i++) {
@@ -100,6 +100,8 @@ public static void Drag(int x, int y, int dx, int dy) {
         SetCursorPos(x + dx * i / 10, y + dy * i / 10);
     }
     System.Threading.Thread.Sleep(200);
+}
+public static void Release() {
     mouse_event(4, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTUP
 }
 [DllImport("user32.dll")] static extern void keybd_event(byte key, byte code, uint flags, UIntPtr extra);
@@ -109,6 +111,10 @@ public static void Press(params byte[] keys) {
     System.Threading.Thread.Sleep(100);
     Array.Reverse(keys);
     foreach (var key in keys) keybd_event(key, 0, 2, UIntPtr.Zero); // KEYEVENTF_KEYUP
+}
+public static void Drag(int x, int y, int dx, int dy) {
+    Pull(x, y, dx, dy);
+    Release();
 }
 [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
 '@
@@ -404,6 +410,28 @@ try {
     [Test.Native]::Click((MenuItem 'Automatisch in Bit*').Place)
     WaitFor 'The unit is automatic again' 5 { (Value $settings bandwidthUnit) -eq 'automatic' }
     WaitFor 'The menu closes' 10 { -not (MenuIsOpen) }
+
+    Step 'Order of the segments'
+    Assert ($null -eq (Value $settings segmentOrder)) 'The order is the standard one'
+    $place = Bounds (Display)
+    [Test.Native]::Pull($place.Left + 30, $place.Top + [int]($place.Height / 2), $place.Width - 40, 0)
+    TaskbarScreenshot taskbar-dragging
+    [Test.Native]::Release()
+    WaitFor 'Dragging the bandwidth to the right end puts the CPU first' 5 { @(Value $settings segmentOrder)[0] -eq 'cpu' }
+    Write-Host "Order: $(@(Value $settings segmentOrder) -join ', ')"
+    Start-Sleep 1
+    Assert (-not (MenuIsOpen)) 'Dragging does not open the menu'
+    $after = Bounds (Display)
+    Assert ($after.Width -eq $place.Width) "The display is as wide as before ($($after.Width) pixels)"
+    TaskbarScreenshot taskbar-reordered
+    [Test.Native]::Click([Test.Native+Rect]@{ Left = $after.Left; Right = $after.Right; Top = $after.Top; Bottom = $after.Bottom })
+    WaitFor 'A click still opens the menu' 10 { MenuItem 'In der Taskleiste' }
+    [Test.Native]::Click((MenuItem 'In der Taskleiste').Place)
+    WaitFor 'The menu offers the standard order' 10 { MenuItem 'Reihenfolge zur*' }
+    Start-Sleep 1
+    Screenshot menu-order
+    [Test.Native]::Click((MenuItem 'Reihenfolge zur*').Place)
+    WaitFor 'The standard order is back' 5 { $null -eq (Value $settings segmentOrder) }
 
     Step 'All values'
     function CloseNetMet {

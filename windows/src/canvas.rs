@@ -5,6 +5,7 @@ use crate::draw::{Artist, HEIGHT, INK_MARGIN, Image, Readings, Style, rect};
 use crate::icons::{Icon, Ink, Segment, segments};
 use crate::look::{Design, Look, Weight};
 use crate::measure::{Formatter, RateHistory};
+use crate::segments::Slot;
 use std::mem::ManuallyDrop;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -75,7 +76,7 @@ impl Artist {
             x += width + arrangement.gap;
         }
         let width = x - arrangement.gap + arrangement.margin;
-        self.image(width, HEIGHT, scale, || {
+        let mut image = self.image(width, HEIGHT, scale, || {
             if solid {
                 self.background(width, HEIGHT, dark)?;
             }
@@ -91,7 +92,9 @@ impl Artist {
                 canvas.group(group, *x, *width, *size)?;
             }
             Ok(())
-        })
+        })?;
+        image.slots = placed.iter().map(|(group, x, width, _)| Slot::new(&group.segments, *x, *width, scale)).collect();
+        Ok(image)
     }
 }
 
