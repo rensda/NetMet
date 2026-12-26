@@ -287,7 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         let slider = NSMenuItem()
         slider.view = TransparencySlider(value: overlay.transparency) { [overlay] in overlay.transparency = $0 }
         menu.addItem(slider)
-        let keys = overlayShortcut.shortcut.map { "Tastenkombination: \($0.title)\(overlayShortcut.isActive ? "" : " (nicht verfügbar)") …" }
+        let keys = overlayShortcut.keys.map { "Tastenkombination: \($0) …" }
         menu.addItem(withTitle: keys ?? "Tastenkombination festlegen …", action: #selector(chooseOverlayShortcut), keyEquivalent: "").target = self
         let parent = NSMenuItem(title: "Overlay", action: nil, keyEquivalent: "")
         parent.submenu = menu
