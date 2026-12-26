@@ -12,11 +12,12 @@ use crate::sensors::{self, Service};
 use crate::shortcut::{Reaction, Recorder};
 use crate::{Action, App, apps_are_dark, sources, startup, with_app};
 use std::cell::Cell;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -39,12 +40,11 @@ const HINT: usize = 2;
 const HINT_DELAY: u32 = 500;
 /// Between the panel and the taskbar or the edges of the screen, in units.
 const DISTANCE: f32 = 12.0;
-/// A click on the display first takes the focus from the panel, which closes it. Then it must not open again.
-const CLICK_TIME: Duration = Duration::from_millis(500);
 
 thread_local! {
-    /// When the panel closed because it lost the focus, and whether the current click on the display began with an open panel.
-    static LOST_FOCUS: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// When the panel lost the focus while it was open, in the clock of messages, and whether the current click on the
+    /// display is there to close it.
+    static LOST_FOCUS: Cell<Option<u32>> = const { Cell::new(None) };
     static CLOSES: Cell<bool> = const { Cell::new(false) };
     /// The device of the last time.
     static DEVICE: Cell<Device> = const { Cell::new(Device::Network) };
@@ -122,10 +122,11 @@ pub fn open(anchor: Option<RECT>) {
     }
 }
 
-/// Whether a click on the display is there to close the panel. `lost_focus` is how long ago the panel closed because of
-/// that. After Escape and all other ways to close it, a click opens it right away.
-fn is_closing_click(is_open: bool, lost_focus: Option<Duration>) -> bool {
-    is_open || lost_focus.is_some_and(|time| time < CLICK_TIME)
+/// Whether a click on the display is there to close the panel: it is still open, or this very click took the focus from it,
+/// which closed it before the message about the click came. Then the button went down before the panel lost the focus.
+/// Both times are milliseconds that start again at 0 after 49 days.
+fn is_closing_click(is_open: bool, lost_focus: Option<u32>, pressed: u32) -> bool {
+    is_open || lost_focus.is_some_and(|lost| lost.wrapping_sub(pressed) as i32 >= 0)
 }
 
 /// How large Windows shows text in addition to the scale of the screen, from 1 to 2.25.
@@ -278,7 +279,9 @@ fn decorate(window: HWND, dark: bool) {
 impl App {
     /// A mouse button goes down on the display. That decides whether the click opens or closes the panel.
     pub fn note_click(&mut self) {
-        CLOSES.set(is_closing_click(self.panel.is_some(), LOST_FOCUS.take().map(|time| time.elapsed())));
+        // SAFETY: Plain call. When the button went down, not when its message arrived.
+        let pressed = unsafe { GetMessageTime() } as u32;
+        CLOSES.set(is_closing_click(self.panel.is_some(), LOST_FOCUS.take(), pressed));
     }
 
     pub fn close_panel(&mut self) {
@@ -498,10 +501,7 @@ impl App {
             USE => panel.state.use_element(wparam.0 as i32, scene),
             FOCUS => panel.state.focus_element(wparam.0 as i32, scene),
             SLIDE => Effect::Transparency(wparam.0 as u32),
-            CLOSE => {
-                LOST_FOCUS.set(Some(Instant::now()));
-                Effect::Close
-            }
+            CLOSE => Effect::Close,
             _ => Effect::None,
         };
         if let Effect::Arrange(_) = effect {
@@ -552,6 +552,11 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
         // Everything is in the image.
         WM_ERASEBKGND => return LRESULT(1),
         WM_ACTIVATE if wparam.0 as u32 & 0xFFFF == WA_INACTIVE => {
+            // While the app closes the panel itself, it is busy.
+            if with_app(|app| app.panel.is_some()) == Some(true) {
+                // SAFETY: Plain call.
+                LOST_FOCUS.set(Some(unsafe { GetTickCount() }));
+            }
             // SAFETY: The window belongs to this thread.
             let _ = unsafe { PostMessageW(Some(window), CLOSE, WPARAM(0), LPARAM(0)) };
         }
@@ -623,10 +628,13 @@ mod tests {
 
     #[test]
     fn only_the_click_that_took_the_focus_keeps_the_panel_closed() {
-        assert!(is_closing_click(true, None));
-        assert!(is_closing_click(false, Some(Duration::from_millis(20))), "this click has just closed it");
-        assert!(!is_closing_click(false, Some(Duration::from_secs(1))));
-        assert!(!is_closing_click(false, None), "closed with Escape");
+        assert!(is_closing_click(true, None, 1000));
+        assert!(is_closing_click(false, Some(1000), 1000), "this click has just closed it");
+        assert!(is_closing_click(false, Some(1015), 1000));
+        assert!(!is_closing_click(false, Some(1000), 1016), "another click had closed it");
+        assert!(!is_closing_click(false, None, 1000), "closed with Escape");
+        assert!(is_closing_click(false, Some(5), u32::MAX - 5), "the clock starts again");
+        assert!(!is_closing_click(false, Some(u32::MAX - 5), 5));
     }
 
     #[test]

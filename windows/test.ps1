@@ -275,7 +275,12 @@ function ClosePanel {
 }
 # With real clicks, because Windows brings a window to the front only after those.
 function OpenPanel($page) {
-    $place = Bounds (Display)
+    # The way from window to window to the taskbar can end early while another window closes.
+    WaitFor 'There is a display to click on' 5 {
+        $script:displayPlace = Bounds (Display)
+        $script:displayPlace.Width -gt 0
+    }
+    $place = $script:displayPlace
     [Test.Native]::Click([Test.Native+Rect]@{ Left = $place.Left + 15; Right = $place.Left + 25; Top = $place.Top + 5; Bottom = $place.Top + 15 })
     WaitFor 'A click opens the panel' 10 { PanelIsOpen }
     WaitFor 'The panel has contents' 10 { Item quit }
@@ -433,7 +438,7 @@ try {
     OpenPanel
     [Test.Native]::Click([Test.Native+Rect]@{ Left = $screen.Bounds.Left + 4; Right = $screen.Bounds.Left + 6; Top = $screen.Bounds.Top + 4; Bottom = $screen.Bounds.Top + 6 })
     WaitFor 'A click elsewhere closes the panel' 5 { -not (PanelIsOpen) }
-    Start-Sleep 1
+    # Right away. It is not the click that closed the panel.
     [Test.Native]::RightClick($place.Left + 20, $place.Top + 10)
     WaitFor 'A right click opens the panel as well' 10 { PanelIsOpen }
     ClosePanel
