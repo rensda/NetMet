@@ -558,6 +558,11 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     WaitFor 'They do once the window has lost the focus' 5 { (Overlay) -eq [IntPtr]::Zero }
     [Test.Native]::Press((0x11, 0x10, 0x78))
     WaitFor 'The overlay is back' 5 { (Overlay) -ne [IntPtr]::Zero }
+    # The other program now covers the window. The menu brings it back to the front.
+    OpenOverlayMenu
+    [Test.Native]::Click((MenuItem 'Tastenkombination*').Place)
+    WaitFor 'The menu closes' 10 { -not (MenuIsOpen) }
+    Start-Sleep 1
     [Test.Native]::Click((New-Object Test.Native+Rect -Property @{ Left = $window.Left; Top = $window.Top; Right = $window.Right; Bottom = $window.Bottom }))
     Start-Sleep 1
     [Test.Native]::Press((0x12, 0x10, 0x4F)) # Alt+Shift+O
