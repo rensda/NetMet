@@ -381,13 +381,9 @@ final class StatusImageTests: XCTestCase {
         }
     }
 
-    func testSystemFontWeightsDiffer() {
-        XCTAssertEqual(Set(FontWeight.allCases.map { FontStyle.system.font(size: 9, weight: $0).fontName }).count, FontWeight.allCases.count)
-    }
-
     /// How much of the area digits cover, in points.
     private func ink(_ font: NSFont) throws -> CGFloat {
-        let scale = 8, size = NSSize(width: 100, height: 24)
+        let scale = 4, size = NSSize(width: 100, height: 24)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale, bitsPerSample: 8,
             samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
@@ -403,29 +399,27 @@ final class StatusImageTests: XCTestCase {
         return sum / CGFloat(scale * scale)
     }
 
-    func testProbeWeights() throws {
-        let weights: [(String, NSFont.Weight)] = [("ultraLight", .ultraLight), ("thin", .thin), ("light", .light), ("regular", .regular), ("medium", .medium),
-                                                  ("semibold", .semibold), ("bold", .bold), ("heavy", .heavy), ("black", .black)]
-        for size in [9.0, 12] {
-            for (name, weight) in weights {
-                let system = NSFont.systemFont(ofSize: size, weight: weight)
-                var row = "PROBE \(size) \(name) system \(try ink(system))"
-                for (label, design) in [("rounded", NSFontDescriptor.SystemDesign.rounded), ("mono", .monospaced), ("serif", .serif)] {
-                    let font = system.fontDescriptor.withDesign(design).flatMap { NSFont(descriptor: $0, size: size) }
-                    row += " \(label) \(try font.map { try ink($0) } ?? 0)"
-                }
-                print(row)
-            }
-        }
-        for family in ["Avenir Next", "Helvetica Neue", "Futura", "DIN Alternate", "Optima", "American Typewriter"] {
-            for member in NSFontManager.shared.availableMembers(ofFontFamily: family) ?? [] {
-                guard let name = member.first as? String, let font = NSFont(name: name, size: 9) else { continue }
-                print("PROBE \(name) \(try ink(font)) height \(font.ink.height)")
-            }
-        }
+    /// Weights that macOS tells apart by name can still look the same in the menu bar.
+    func testEveryWeightIsClearlyHeavierThanTheOneBefore() throws {
         for font in FontStyle.allCases {
-            for weight in FontWeight.allCases where font.has(weight) {
-                print("PROBE now \(font) \(weight) \(try ink(font.font(size: 9, weight: weight)))")
+            let weights = FontWeight.allCases.filter { font.has($0) }
+            for size in [FontSize.small.twoLines, FontSize.standard.twoLines, FontSize.standard.oneLine] {
+                let numbers = try weights.map { try ink(font.font(size: size, weight: $0)) }
+                let units = try weights.map { try ink(font.unitFont(size: size, weight: $0)) }
+                for index in weights.indices.dropFirst() {
+                    XCTAssertGreaterThan(numbers[index] / numbers[index - 1], 1.15, "\(font) \(weights[index]) \(size)")
+                    XCTAssertGreaterThanOrEqual(units[index], units[index - 1], "\(font) \(weights[index]) \(size)")
+                }
+                XCTAssertGreaterThan(try XCTUnwrap(units.last) / units[0], weights.count > 1 ? 1.4 : 0.99, "\(font) \(size)")
+            }
+        }
+    }
+
+    func testThickArrowsStayInsideTheirSquare() {
+        let square = NSRect(x: 0, y: 0, width: 24, height: 24)
+        for icon in Icon.allCases where icon.isArrow {
+            for (_, path) in icon.allLayers(in: square, set: .standard, lineScale: FontWeight.bold.arrowScale) {
+                XCTAssertTrue(square.contains(path.bounds.insetBy(dx: -path.lineWidth / 2, dy: -path.lineWidth / 2)), "\(icon)")
             }
         }
     }
@@ -476,6 +470,10 @@ final class StatusImageTests: XCTestCase {
             images.append(image(everything, design: design, graph: .mirrored))
             images.append(StatusImage(readings: hot, sections: everything, badge: true, design: design, icons: .solid, colors: .tealPink).make())
         }
+        for design in [Design.tiles, .icons, .rings] {
+            images += FontWeight.allCases.map { image(everything, design: design, weight: $0) }
+        }
+        images += [FontStyle.monospaced, .serif].flatMap { font in FontWeight.allCases.map { image(everything, font: font, weight: $0) } }
         images += IconSet.allCases.map { image(everything, design: .icons, icons: $0, size: .large) }
         let row: CGFloat = 26
         let barWidth: CGFloat = 640
