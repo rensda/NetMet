@@ -291,7 +291,7 @@ impl<'a> Builder<'a> {
     }
 
     /// 32 high, with its right edge at `right`.
-    pub fn button(&mut self, key: &str, text: &str, (right, middle): (f32, f32), enabled: bool, action: Action) -> Area {
+    pub fn button(&mut self, key: &str, text: &str, (right, middle): (f32, f32), enabled: bool, act: Act) -> Area {
         let width = self.width(text, NORMAL, false) + 24.0;
         let area = Area::new(right - width, middle - 16.0, width, 32.0);
         let colors = self.colors;
@@ -307,7 +307,7 @@ impl<'a> Builder<'a> {
             builder.frame(area, 4.0, 1.0, colors.group_border);
             builder.centered(text, NORMAL, false, area, colors.text);
         });
-        self.element(key, text, Role::Button, area, Act::Perform(action)).enabled = enabled;
+        self.element(key, text, Role::Button, area, act).enabled = enabled;
         area
     }
 }

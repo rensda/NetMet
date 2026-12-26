@@ -54,7 +54,7 @@ pub struct State {
     pub shifts: Vec<(Device, f32)>,
     /// The weights that the chosen font really has.
     pub weights: Vec<Weight>,
-    /// The keyboard chooses the keys for the overlay instead of moving the focus.
+    /// The keyboard chooses the keys for the overlay instead of moving the focus. `Recorder` gets them before `key`.
     pub records: bool,
     grab: Option<Grab>,
     moves: Vec<Move>,
@@ -309,9 +309,6 @@ impl State {
         if key == Key::Escape {
             return if self.lifted.is_some() {
                 self.interrupt()
-            } else if self.records {
-                self.records = false;
-                Effect::Draw
             } else if self.list.take().is_some() {
                 Effect::Draw
             } else {
@@ -387,6 +384,7 @@ impl State {
                 self.list = None;
                 self.focus = None;
             }
+            Act::Record => self.records = true,
             Act::None | Act::Slide | Act::Scroll(..) => {}
         }
         Effect::Draw

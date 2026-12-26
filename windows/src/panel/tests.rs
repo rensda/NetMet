@@ -1,4 +1,4 @@
-use super::pages::{Facts, HEIGHT, WIDTH, devices, scene};
+use super::pages::{Facts, HEIGHT, WIDTH, devices, disk_title, scene};
 use super::paint::{Pictures, Ruler, paint};
 use super::scene::{Element, Mark, Picture};
 use super::*;
@@ -569,12 +569,19 @@ fn the_keyboard_opens_and_chooses() {
 }
 
 #[test]
-fn escape_first_ends_the_choice_of_keys() {
+fn the_choice_of_keys_ends_with_a_click_elsewhere_or_another_page() {
     let fixture = Fixture::new();
-    let mut state = State { records: true, ..on(Page::Overlay) };
+    let mut state = on(Page::Overlay);
+    click(&fixture, &mut state, "shortcut");
+    assert!(state.records);
+    click(&fixture, &mut state, "shortcut");
+    assert!(state.records, "it starts again");
     let scene = fixture.scene(&state);
-    assert!(matches!(state.key(Key::Escape, &scene), Effect::Draw));
-    assert!(matches!(state.key(Key::Escape, &scene), Effect::Close));
+    state.press((5.0, 300.0), &scene, &Order::default());
+    assert!(!state.records);
+    click(&fixture, &mut state, "shortcut");
+    state.use_element(scene.find("page:system").unwrap().id(), &scene);
+    assert!(!state.records);
 }
 
 #[test]
@@ -679,6 +686,10 @@ fn every_page_can_be_drawn() {
         fixture.overlay_is_on = false;
         fixture.shortcut = ("Strg+Alt+N".into(), "Schaltet das Overlay in allen Programmen ein und aus".into());
     };
+    let waiting = |fixture: &mut Fixture| {
+        fixture.shortcut = ("Strg+Alt+N".into(), "Tasten drücken und loslassen. Entf entfernt sie, Esc bricht ab.".into());
+    };
+    scenes.push((Box::new(waiting), State { records: true, ..on(Page::Overlay) }));
     let focused = State { focus: Some("shortcut".into()), shows_focus: true, ..on(Page::Overlay) };
     scenes.push((Box::new(disabled), focused));
     let crowded = |fixture: &mut Fixture| {
@@ -733,4 +744,16 @@ fn every_scale_can_be_drawn() {
         let row = ((1.0 * scale).round() as usize) * width;
         assert_eq!(image.pixels()[row + (60.0 * scale) as usize], 0xFF4CC2FF, "{scale}");
     }
+}
+
+#[test]
+fn disks_are_named_after_product_and_letters() {
+    let title = |name: &str, number| {
+        let (name, place) = disk_title(&Disk { id: "".into(), name: name.into(), number, counters: Default::default() }, &LETTERS);
+        (name.leak() as &str, place.leak() as &str)
+    };
+    const LETTERS: [(u32, char); 3] = [(0, 'C'), (1, 'D'), (0, 'E')];
+    assert_eq!(title("Samsung SSD 990 PRO 2TB", 0), ("Samsung SSD 990 PRO 2TB", "C:, E:"));
+    assert_eq!(title("SanDisk Ultra", 2), ("SanDisk Ultra", "Datenträger 2"));
+    assert_eq!(title("", 1), ("D:", ""));
 }

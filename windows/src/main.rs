@@ -160,7 +160,6 @@ fn main() -> Result<()> {
             });
         }
         overlay::register(instance)?;
-        shortcut::register(instance)?;
         panel::register(instance)?;
         // Never shown. It gets the messages that Windows only sends to windows outside of others.
         let window = CreateWindowExW(WS_EX_TOOLWINDOW, MAIN_CLASS, w!("NetMet"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)?;

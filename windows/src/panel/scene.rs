@@ -300,6 +300,8 @@ pub enum Act {
     Show(Page),
     Open(List),
     Gpu(Id),
+    /// Waits for new keys for the overlay.
+    Record,
     Slide,
     /// The bar of a scroller, with the number of units it moves per unit of the mouse.
     Scroll(Scroller, f32),

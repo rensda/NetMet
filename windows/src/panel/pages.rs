@@ -15,7 +15,7 @@ use crate::measure::{BandwidthUnit, Formatter, Memory, Power, Rate, RateHistory,
 use crate::overlay::MAX_TRANSPARENCY;
 use crate::sensors::{self, Service};
 use crate::sources::{Adapter, Disk};
-use crate::{Action, look, shortcut};
+use crate::{Action, look};
 
 pub const WIDTH: f32 = 640.0;
 pub const HEIGHT: f32 = 647.0;
@@ -164,7 +164,7 @@ fn list_names(names: &[String], kind: &str) -> String {
 }
 
 /// Product and drive letters. Without a product, the letters are the name.
-fn disk_title(disk: &Disk, letters: &[(u32, char)]) -> (String, String) {
+pub fn disk_title(disk: &Disk, letters: &[(u32, char)]) -> (String, String) {
     let letters: Vec<_> = letters.iter().filter(|(number, _)| *number == disk.number).map(|(_, letter)| format!("{letter}:")).collect();
     let place = if letters.is_empty() { format!("Datenträger {}", disk.number) } else { letters.join(", ") };
     if disk.name.is_empty() { (place, String::new()) } else { (disk.name.clone(), place) }
@@ -1228,10 +1228,10 @@ fn setting(b: &mut Builder, top: f32, name: &str, detail: &str, width: f32) -> (
 }
 
 /// Such a setting with a button.
-fn button_setting(b: &mut Builder, top: f32, (name, detail): (&str, &str), key: &str, text: &str, enabled: bool, action: Action) -> Area {
+fn button_setting(b: &mut Builder, top: f32, (name, detail): (&str, &str), key: &str, text: &str, enabled: bool, act: Act) -> Area {
     let width = b.width(text, NORMAL, false) + 24.0;
     let end = setting(b, top, name, detail, width);
-    b.button(key, text, end, enabled, action)
+    b.button(key, text, end, enabled, act)
 }
 
 fn switch_setting(b: &mut Builder, top: f32, name: &str, key: &str, on: bool, action: Action) {
@@ -1249,7 +1249,7 @@ fn overlay_page(b: &mut Builder, facts: &Facts) {
     top += 60.0;
 
     let (keys, detail) = &facts.shortcut;
-    let button = button_setting(b, top, ("Tastenkombination", detail), "shortcut", keys, true, Action::Ask(shortcut::open));
+    let button = button_setting(b, top, ("Tastenkombination", detail), "shortcut", keys, true, Act::Record);
     if b.state.records {
         // Waits for the keys.
         b.frame(button, 4.0, 2.0, colors.accent);
@@ -1291,12 +1291,12 @@ fn system_page(b: &mut Builder, facts: &Facts) {
     top += 60.0;
     if facts.can_update {
         let detail = format!("Installiert ist Version {}", facts.version);
-        button_setting(b, top, ("Updates", &detail), "update", "Nach Updates suchen …", true, Action::Update);
+        button_setting(b, top, ("Updates", &detail), "update", "Nach Updates suchen …", true, Act::Perform(Action::Update));
         top += 60.0;
     }
     let texts = ("Reihenfolge", "Reiter oder Segmente in der Taskleiste mit der Maus ziehen");
     let can_reset = facts.look.order.is_chosen();
-    button_setting(b, top, texts, "reset-order", "Reihenfolge zurücksetzen", can_reset, Action::ResetOrder);
+    button_setting(b, top, texts, "reset-order", "Reihenfolge zurücksetzen", can_reset, Act::Perform(Action::ResetOrder));
     top += 60.0 + 20.0;
 
     b.title("In der Taskleiste", LEFT, top);

@@ -672,40 +672,45 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     WaitFor 'The keys show the overlay again' 5 { (Overlay) -ne [IntPtr]::Zero -and [Test.Native]::IsWindowVisible((Overlay)) }
     WaitFor 'It is in front of the other program' 5 { [Math]::Abs((OverlayColor).R - 168) -lt 8 }
 
-    function ShortcutWindow { [Test.Native]::FindWindowW('NetMetShortcut', [IntPtr]::Zero) }
+    function Keys { (Item shortcut).Current.Name }
+    function ShortcutHint { (Item 'setting:Tastenkombination').Current.Name }
     OpenOverlayPage
-    Assert ((Item shortcut).Current.Name -like 'Strg+Umschalt+F9*') "The panel shows the keys ('$((Item shortcut).Current.Name)')"
+    Assert ((Keys) -eq 'Strg+Umschalt+F9') "The panel shows the keys ('$(Keys)')"
     ClickItem shortcut
-    WaitFor 'The window for the keys opens' 10 { [Test.Native]::IsWindowVisible((ShortcutWindow)) }
-    Start-Sleep 1
-    $window = Bounds (ShortcutWindow)
-    [Test.Native]::Click((New-Object Test.Native+Rect -Property @{ Left = $window.Left; Top = $window.Top; Right = $window.Right; Bottom = $window.Bottom }))
+    WaitFor 'The panel waits for new keys' 5 { (ShortcutHint) -like '*Tasten dr*Esc bricht ab*' }
+    PanelScreenshot panel-shortcut-recording
     [Test.Native]::Press((, 0x4F)) # O
-    Start-Sleep 1
+    WaitFor 'The panel says why a letter alone is not enough' 5 { (ShortcutHint) -like '*Strg oder Alt*' }
     Assert ((Value $settings overlayShortcut) -eq 0x60078) 'A letter alone is refused'
-    Screenshot overlay-shortcut-refused
+    PanelScreenshot panel-shortcut-refused
     [Test.Native]::Press((0x11, 0x10, 0x78))
+    WaitFor 'The panel takes the old keys as well' 5 { (ShortcutHint) -like '*Gespeichert*' }
     Start-Sleep 1
-    Assert ((Overlay) -ne [IntPtr]::Zero) 'The old keys do not switch the overlay while the window waits for new ones'
+    Assert ((Overlay) -ne [IntPtr]::Zero) 'The old keys do not switch the overlay while the panel waits for new ones'
+    ClickItem shortcut
+    WaitFor 'The panel waits for new keys again' 5 { (ShortcutHint) -like '*Esc bricht ab*' }
     $corner = New-Object Test.Native+Rect -Property @{ Left = $screen.Right - 40; Top = $screen.Top + 300; Right = $screen.Right - 20; Bottom = $screen.Top + 320 }
     [Test.Native]::Click($corner)
+    WaitFor 'The panel closes when it loses the focus' 5 { -not (PanelIsOpen) }
     [Test.Native]::Press((0x11, 0x10, 0x78))
-    WaitFor 'They do once the window has lost the focus' 5 { (Overlay) -eq [IntPtr]::Zero }
+    WaitFor 'Then the old keys work again' 5 { (Overlay) -eq [IntPtr]::Zero }
     [Test.Native]::Press((0x11, 0x10, 0x78))
     WaitFor 'The overlay is back' 5 { (Overlay) -ne [IntPtr]::Zero }
-    # The other program now covers the window. The menu brings it back to the front.
-    OpenOverlayMenu
-    [Test.Native]::Click((MenuItem 'Tastenkombination*').Place)
-    WaitFor 'The menu closes' 10 { -not (MenuIsOpen) }
-    Start-Sleep 1
-    [Test.Native]::Click((New-Object Test.Native+Rect -Property @{ Left = $window.Left; Top = $window.Top; Right = $window.Right; Bottom = $window.Bottom }))
-    Start-Sleep 1
+
+    OpenOverlayPage
+    ClickItem shortcut
     [Test.Native]::Press((0x12, 0x10, 0x4F)) # Alt+Shift+O
     WaitFor 'NetMet remembers the new keys' 5 { (Value $settings overlayShortcut) -eq 0x5004F }
     Assert ((Overlay) -ne [IntPtr]::Zero) 'Choosing the keys does not switch the overlay'
-    Screenshot overlay-shortcut
+    WaitFor 'The panel shows the new keys' 5 { (Keys) -eq 'Alt+Umschalt+O' -and (ShortcutHint) -like '*Gespeichert*' }
+    PanelScreenshot panel-shortcut-chosen
+    ClickItem shortcut
+    WaitFor 'The panel waits for other keys' 5 { (ShortcutHint) -like '*Esc bricht ab*' }
     [Test.Native]::Press((, 0x1B)) # Escape
-    WaitFor 'Escape closes the window' 5 { (ShortcutWindow) -eq [IntPtr]::Zero }
+    WaitFor 'Escape ends the choice of keys' 5 { (ShortcutHint) -notlike '*Esc bricht ab*' }
+    Assert (PanelIsOpen) 'But the panel stays open'
+    Assert ((Value $settings overlayShortcut) -eq 0x5004F) 'Escape keeps the keys'
+    ClosePanel
     [Test.Native]::Press((0x11, 0x10, 0x78))
     Start-Sleep 1
     Assert ((Overlay) -ne [IntPtr]::Zero) 'The old keys do nothing any more'
@@ -716,14 +721,10 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
 
     OpenOverlayPage
     ClickItem shortcut
-    WaitFor 'The window for the keys opens again' 10 { [Test.Native]::IsWindowVisible((ShortcutWindow)) }
-    Start-Sleep 1
-    $window = Bounds (ShortcutWindow)
-    [Test.Native]::Click((New-Object Test.Native+Rect -Property @{ Left = $window.Left; Top = $window.Top; Right = $window.Right; Bottom = $window.Bottom }))
     [Test.Native]::Press((, 0x2E)) # Delete
     WaitFor 'Delete removes the keys' 5 { $null -eq (Value $settings overlayShortcut) }
-    [Test.Native]::Press((, 0x1B))
-    WaitFor 'Escape closes the window' 5 { (ShortcutWindow) -eq [IntPtr]::Zero }
+    WaitFor 'The panel offers to choose keys' 5 { (Keys) -like 'Tastenkombination festlegen*' }
+    ClosePanel
 
     OpenOverlayPage
     Assert (IsOn (Item overlay)) 'The panel shows that the overlay is on'

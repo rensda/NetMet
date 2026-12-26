@@ -9,6 +9,7 @@ use crate::draw::{Artist, Image};
 use crate::look::{Choice, Design, Look, Weight};
 use crate::overlay;
 use crate::sensors::{self, Service};
+use crate::shortcut::{Reaction, Recorder};
 use crate::{Action, App, apps_are_dark, sources, startup, with_app};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -68,6 +69,10 @@ pub struct Panel {
     starts_at_login: bool,
     dark: bool,
     tracks_mouse: bool,
+    /// Takes the keys for the overlay as long as `state.records` says so.
+    recorder: Option<Recorder>,
+    /// What became of the keys that were chosen last.
+    shortcut_note: Option<String>,
 }
 
 pub fn register(instance: HINSTANCE) -> Result<()> {
@@ -196,6 +201,8 @@ impl Panel {
                 starts_at_login: false,
                 dark,
                 tracks_mouse: false,
+                recorder: None,
+                shortcut_note: None,
             })
         }
     }
@@ -274,6 +281,9 @@ impl App {
             if let Effect::Restore(order) = panel.state.interrupt() {
                 self.look.order = order;
             }
+            if let Some(recorder) = &mut panel.recorder {
+                recorder.cancel(&mut self.hotkey);
+            }
             DEVICE.set(panel.state.device());
             CLOSED.set(Some(Instant::now()));
             // SAFETY: The window belongs to this thread. Its messages find the app borrowed and do nothing.
@@ -316,7 +326,7 @@ impl App {
             letters: &panel.letters.clone(),
             overlay_is_on: self.overlay.is_on,
             transparency: self.overlay.transparency,
-            shortcut: self.shortcut_texts(),
+            shortcut: self.shortcut_texts(&panel),
             service: panel.service,
             starts_at_login: panel.starts_at_login,
             can_update: self.can_update,
@@ -338,10 +348,52 @@ impl App {
     }
 
     /// The button with the keys and the line below the name of the setting.
-    fn shortcut_texts(&self) -> (String, String) {
+    fn shortcut_texts(&self, panel: &Panel) -> (String, String) {
         const PURPOSE: &str = "Schaltet das Overlay in allen Programmen ein und aus";
-        let title = self.hotkey.title();
-        (title.strip_prefix("Tastenkombination: ").unwrap_or(&title).to_string(), PURPOSE.into())
+        if let Some(recorder) = &panel.recorder {
+            return (recorder.keys.clone().unwrap_or_else(|| "Tasten drücken …".into()), recorder.hint.clone());
+        }
+        let detail = panel.shortcut_note.as_deref().unwrap_or(PURPOSE);
+        (self.hotkey.keys().unwrap_or_else(|| "Tastenkombination festlegen …".into()), detail.into())
+    }
+
+    /// While the panel waits for new keys, it gets every key first. Returns whether the message is done.
+    fn record(&mut self, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
+        let Some(panel) = &mut self.panel else { return false };
+        let Some(recorder) = &mut panel.recorder else { return false };
+        match recorder.handle(&mut self.hotkey, message, wparam, lparam) {
+            Reaction::Ignored => return false,
+            Reaction::Handled => {}
+            Reaction::Chosen => {
+                panel.shortcut_note = Some(recorder.hint.clone());
+                (panel.recorder, panel.state.records) = (None, false);
+            }
+            Reaction::Done => (panel.recorder, panel.state.records) = (None, false),
+        }
+        self.draw_panel();
+        true
+    }
+
+    /// Starts or ends the recorder after the state has changed.
+    fn follow_recording(&mut self) {
+        let Some(panel) = &mut self.panel else { return };
+        // Without the keyboard, nothing would ever end it, and the old keys would stay without effect.
+        // SAFETY: Plain call.
+        panel.state.records &= unsafe { GetFocus() } == panel.window;
+        match &mut panel.recorder {
+            None if panel.state.records => {
+                panel.recorder = Some(Recorder::new(&self.hotkey));
+                panel.shortcut_note = None;
+            }
+            Some(recorder) if !panel.state.records => {
+                recorder.cancel(&mut self.hotkey);
+                panel.recorder = None;
+            }
+            _ => {}
+        }
+        if panel.state.page != Page::Overlay {
+            panel.shortcut_note = None;
+        }
     }
 
     /// Returns what has to run once the app is no longer borrowed.
@@ -422,6 +474,8 @@ impl App {
                 let point = (mouse.x as f32 / panel.scale, mouse.y as f32 / panel.scale);
                 panel.state.wheel(point, f32::from((wparam.0 >> 16) as i16) / WHEEL_DELTA as f32, scene)
             }
+            // Held after it has ended the choice of keys, it must not close the panel as well.
+            WM_KEYDOWN if wparam.0 == VK_ESCAPE.0.into() && lparam.0 >> 30 & 1 != 0 => Effect::None,
             WM_KEYDOWN => panel.state.key(key(VIRTUAL_KEY(wparam.0 as u16))?, scene),
             WM_TIMER if wparam.0 == HINT => {
                 // SAFETY: The timer belongs to this window.
@@ -447,6 +501,7 @@ impl App {
             // SAFETY: The window belongs to this thread.
             unsafe { SetTimer(Some(window), ANIMATION, 15, None) };
         }
+        self.follow_recording();
         self.follow(effect)
     }
 
@@ -473,6 +528,9 @@ fn key(key: VIRTUAL_KEY) -> Option<Key> {
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if (WM_KEYFIRST..=WM_KEYLAST).contains(&message) && with_app(|app| app.record(message, wparam, lparam)) == Some(true) {
+        return LRESULT(0);
+    }
     match message {
         WM_PAINT => {
             let mut paint = PAINTSTRUCT::default();
