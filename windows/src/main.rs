@@ -8,6 +8,7 @@ mod gpu;
 mod icons;
 mod look;
 mod measure;
+mod overlay;
 mod sensors;
 mod sources;
 mod space;
@@ -20,6 +21,7 @@ use gpu::{Gpu, GpuReader};
 use icons::IconSet;
 use look::{Choice, Colors, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, VideoMemoryUnit, Weight};
 use measure::{CpuMeter, Formatter, Memory, Power, RateHistory, RateMeter, TemperatureUnit, percent};
+use overlay::Overlay;
 use sensors::Service;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -59,6 +61,7 @@ struct App {
     taskbar: Option<Taskbar>,
     hook: HWINEVENTHOOK,
     look: Look,
+    overlay: Overlay,
     refresh: Refresh,
     hidden_adapters: List,
     hidden_disks: List,
@@ -89,6 +92,7 @@ enum Action {
     Size(Size),
     Weight(Weight),
     Refresh(Refresh),
+    Overlay,
     TemperatureUnit(TemperatureUnit),
     VideoMemoryUnit(VideoMemoryUnit),
     /// Asks the user something, so the app must not be borrowed meanwhile. See `open_menu`.
@@ -133,6 +137,7 @@ fn main() -> Result<()> {
                 ..Default::default()
             });
         }
+        overlay::register(instance)?;
         // Never shown. It gets the messages that Windows only sends to windows outside of others.
         let window = CreateWindowExW(WS_EX_TOOLWINDOW, MAIN_CLASS, w!("NetMet"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)?;
         startup::register_if_wanted();
@@ -145,6 +150,7 @@ fn main() -> Result<()> {
             taskbar: None,
             hook: HWINEVENTHOOK::default(),
             look: Look::load(),
+            overlay: Overlay::load(),
             refresh,
             hidden_adapters: List::load(HIDDEN_ADAPTERS),
             hidden_disks: List::load(HIDDEN_DISKS),
@@ -177,8 +183,10 @@ fn main() -> Result<()> {
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
+            if !overlay::is_slider_message(&message) {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
         }
         APP.set(None);
         update::stop();
@@ -317,7 +325,13 @@ impl App {
         self.readings.has_gpu_temperature = self.readings.gpus.first().is_some_and(|gpu| self.gpu_reader.has_thermometer(gpu));
     }
 
+    fn draw_overlay(&mut self) {
+        // If it fails, the old image stays until the next refresh.
+        let _ = self.overlay.draw(&mut self.artist, &self.readings, &self.look, &self.formatter, self.menu_is_open);
+    }
+
     fn draw(&mut self) {
+        self.draw_overlay();
         if !self.taskbar.as_ref().is_some_and(Taskbar::is_alive) {
             self.join_taskbar();
         }
@@ -471,6 +485,12 @@ impl App {
                 menu.disable(weights, position);
             }
         }
+        let overlay = menu.submenu(root, "Overlay")?;
+        menu.item(overlay, "Immer im Vordergrund anzeigen", self.overlay.is_on, Action::Overlay)?;
+        menu.item(overlay, &format!("Transparenz: {} % …", self.overlay.transparency), false, Action::Ask(overlay::open_slider))?;
+        if !self.overlay.is_on {
+            menu.disable(overlay, 1);
+        }
         let temperature = menu.choices(root, "Temperatur", self.look.temperature, Action::TemperatureUnit)?;
         if service != Service::Unavailable {
             menu.separator(temperature)?;
@@ -530,6 +550,7 @@ impl App {
                 choose(&mut self.refresh, choice);
                 self.start_timer();
             }
+            Action::Overlay => self.overlay.toggle(),
             Action::TemperatureUnit(choice) => choose(&mut self.look.temperature, choice),
             Action::VideoMemoryUnit(choice) => choose(&mut self.look.video_memory, choice),
             Action::Ask(_) => return,
