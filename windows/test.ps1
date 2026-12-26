@@ -356,6 +356,23 @@ try {
     ToggleSystemDisk $false menu-disks-hidden
     WaitFor 'The disk counts again' 5 { $null -eq (Value $settings hiddenDisks) }
 
+    Step 'Designs'
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($display.Left + 20, $display.Top + 10)
+    [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
+    WaitFor 'The menu offers a choice of designs' 10 { MenuItem Design }
+    [Test.Native]::Click((MenuItem Design).Place)
+    WaitFor 'The menu lists the designs' 10 { MenuItem Verlaufskurven }
+    Start-Sleep 1
+    Screenshot menu-designs
+    $plain = MenuItem Design
+    foreach ($name in 'Verlaufskurven', 'Ein Icon pro *', 'Unterlinie', 'Segmentanzeige', 'Icon im Ring', 'Icon oben', 'Glasleiste', 'Farbige Felder', 'Ringe mit Zahl', 'Nur Text') {
+        $item = MenuItem $name
+        $height = $item.Place.Bottom - $item.Place.Top
+        # The lowest preview has 36 pixels, an entry without one is only as high as its text.
+        Assert ($height -ge 36 -and $height -gt $plain.Place.Bottom - $plain.Place.Top) "The menu has a preview of the design '$name' ($height pixels high)"
+    }
+    CloseMenu
+
     Step 'All values'
     function CloseNetMet {
         [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
@@ -464,7 +481,12 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     [Test.Native]::Click((MenuItem 'Transparenz*').Place)
     WaitFor 'The slider opens' 10 { [Test.Native]::IsWindowVisible((Slider)) }
     Start-Sleep 1
-    [Windows.Forms.SendKeys]::SendWait('{RIGHT}{RIGHT}{PGDN}{PGDN}{PGDN}')
+    # A click to the right of the thumb moves it by 10. It also activates the window, which once stayed inactive in this test, so that the keys went elsewhere.
+    $track = Bounds ([Test.Native]::FindWindowExW((Slider), [IntPtr]::Zero, 'msctls_trackbar32', [IntPtr]::Zero))
+    $end = New-Object Test.Native+Rect -Property @{ Left = $track.Right - 30; Top = $track.Top; Right = $track.Right - 10; Bottom = $track.Bottom }
+    [Test.Native]::Click($end)
+    WaitFor 'A click moves the slider' 5 { (Value $settings overlayTransparency) -eq 40 }
+    [Windows.Forms.SendKeys]::SendWait('{RIGHT}{RIGHT}{PGDN}{PGDN}')
     WaitFor 'The slider changes the transparency' 5 { (Value $settings overlayTransparency) -eq 62 }
     $color = OverlayColor
     Assert ([Math]::Abs($color.R - 168) -lt 8) "The overlay is more transparent now ($color)"

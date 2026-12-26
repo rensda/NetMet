@@ -9,6 +9,7 @@ mod icons;
 mod look;
 mod measure;
 mod overlay;
+mod preview;
 mod sensors;
 mod sources;
 mod space;
@@ -461,7 +462,13 @@ impl App {
                 menu.item(submenu, &disk_title(&disk, &letters), shown, Action::Disk(disk.id))?;
             }
         }
-        menu.choices(root, "Design", self.look.design, Action::Design)?;
+        // SAFETY: Plain call with a valid window.
+        let dpi = unsafe { GetDpiForWindow(self.taskbar.as_ref().map_or(self.window, |taskbar| taskbar.bar)) }.max(96);
+        let designs = menu.choices(root, "Design", self.look.design, Action::Design)?;
+        let previews = self.artist.previews(&self.look, &self.formatter, dpi as f32 / 96.0, apps_are_dark())?;
+        for (position, preview) in previews.into_iter().enumerate() {
+            menu.image(designs, position, preview.into_bitmap())?;
+        }
         if self.look.design != Design::Text {
             menu.choices(root, "Icons", self.look.icon_set, Action::IconSet)?;
         }
@@ -471,10 +478,8 @@ impl App {
             menu.choices(root, "Graph", self.look.graph, Action::Graph)?;
         }
         let colors = menu.choices(root, "Farbe", self.look.colors, Action::Colors)?;
-        // SAFETY: Plain call with a valid window.
-        let dot_size = unsafe { GetDpiForWindow(self.taskbar.as_ref().map_or(self.window, |taskbar| taskbar.bar)) }.max(96) as i32 / 6;
         for (position, (choice, _, _)) in Colors::ALL.iter().enumerate().filter(|(_, choice)| choice.0 != Colors::Automatic) {
-            menu.image(colors, position, self.artist.dot(*choice, dot_size, apps_are_dark())?.into_bitmap())?;
+            menu.image(colors, position, self.artist.dot(*choice, dpi as i32 / 6, apps_are_dark())?.into_bitmap())?;
         }
         menu.choices(root, "Schrift", self.look.font, Action::Font)?;
         menu.choices(root, "Schriftgröße", self.look.size, Action::Size)?;
