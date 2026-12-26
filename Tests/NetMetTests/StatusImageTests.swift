@@ -385,6 +385,51 @@ final class StatusImageTests: XCTestCase {
         XCTAssertEqual(Set(FontWeight.allCases.map { FontStyle.system.font(size: 9, weight: $0).fontName }).count, FontWeight.allCases.count)
     }
 
+    /// How much of the area digits cover, in points.
+    private func ink(_ font: NSFont) throws -> CGFloat {
+        let scale = 8, size = NSSize(width: 100, height: 24)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        font.draw("0123456789", at: NSPoint(x: 4, y: 6), color: .black)
+        NSGraphicsContext.restoreGraphicsState()
+        var sum: CGFloat = 0
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide { sum += bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0 }
+        }
+        return sum / CGFloat(scale * scale)
+    }
+
+    func testProbeWeights() throws {
+        let weights: [(String, NSFont.Weight)] = [("ultraLight", .ultraLight), ("thin", .thin), ("light", .light), ("regular", .regular), ("medium", .medium),
+                                                  ("semibold", .semibold), ("bold", .bold), ("heavy", .heavy), ("black", .black)]
+        for size in [9.0, 12] {
+            for (name, weight) in weights {
+                let system = NSFont.systemFont(ofSize: size, weight: weight)
+                var row = "PROBE \(size) \(name) system \(try ink(system))"
+                for (label, design) in [("rounded", NSFontDescriptor.SystemDesign.rounded), ("mono", .monospaced), ("serif", .serif)] {
+                    let font = system.fontDescriptor.withDesign(design).flatMap { NSFont(descriptor: $0, size: size) }
+                    row += " \(label) \(try font.map { try ink($0) } ?? 0)"
+                }
+                print(row)
+            }
+        }
+        for family in ["Avenir Next", "Helvetica Neue", "Futura", "DIN Alternate", "Optima", "American Typewriter"] {
+            for member in NSFontManager.shared.availableMembers(ofFontFamily: family) ?? [] {
+                guard let name = member.first as? String, let font = NSFont(name: name, size: 9) else { continue }
+                print("PROBE \(name) \(try ink(font)) height \(font.ink.height)")
+            }
+        }
+        for font in FontStyle.allCases {
+            for weight in FontWeight.allCases where font.has(weight) {
+                print("PROBE now \(font) \(weight) \(try ink(font.font(size: 9, weight: weight)))")
+            }
+        }
+    }
+
     func testSymbolsExist() {
         for name in ["bolt.fill", "powerplug.fill"] {
             XCTAssertNotNil(NSImage(systemSymbolName: name, accessibilityDescription: nil), name)
