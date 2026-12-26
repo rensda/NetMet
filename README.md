@@ -85,6 +85,16 @@ Weitere Einstellungen im Menü:
 
 Auf dem Mac startet NetMet künftig bei der Anmeldung automatisch mit, sobald es aus dem Programme-Ordner geöffnet wurde, unter Windows nach der Installation mit der MSI. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
 
+### Overlay
+
+Unter „Overlay“ blendet „Immer im Vordergrund anzeigen“ die Anzeige ein zweites Mal ein: auf einer dunklen Fläche vor allen Fenstern, auch vor Videos und Programmen im Vollbild. Sie zeigt dieselben Werte im selben Design wie die Menü- oder Taskleiste. Anfangs ist das Overlay aus.
+
+- **Transparenz:** Ein Schieberegler stellt sie von 0 bis 90 % ein, voreingestellt sind 30 %. Sie gilt für Fläche und Werte gemeinsam. Auf dem Mac sitzt der Regler direkt im Menü, unter Windows öffnet der Menüpunkt „Transparenz“ ein kleines Fenster damit.
+- **Position:** Anfangs oben in der Mitte des Hauptbildschirms. Mit der linken Maustaste lässt es sich verschieben, auch auf einen anderen Bildschirm; NetMet merkt sich die Stelle.
+- **Menü:** Ein Rechtsklick auf das Overlay öffnet es, auch im Vollbild.
+
+Spiele im exklusiven Vollbild geben den Bildschirm unter Windows nicht frei, dort ist das Overlay nicht zu sehen. Im randlosen Fenstermodus erscheint es.
+
 ### CPU- und Mainboard-Temperatur unter Windows
 
 Diese beiden Temperaturen gibt Windows nur an einen Treiber heraus. NetMet bringt dafür einen eigenen Dienst mit, der erst auf Wunsch eingerichtet wird: im Menü unter „Temperatur“ auf „CPU und Mainboard messen …“ klicken. Windows fragt einmal nach Administratorrechten.
