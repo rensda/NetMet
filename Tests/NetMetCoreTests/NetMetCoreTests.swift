@@ -70,6 +70,9 @@ final class RateFormatterTests: XCTestCase {
 
     func testUsesLocaleDecimalSeparator() {
         XCTAssertEqual(RateFormatter.string(1_500_000 / 8, peak: 0, locale: Locale(identifier: "de_DE")), "1,5 Mbit/s")
+        for identifier in ["de_DE", "de_CH", "en_US"] {
+            XCTAssertEqual(RateFormatter.string(31_250_000, peak: 0, step: 0, locale: Locale(identifier: identifier)), "250000 kbit/s")
+        }
     }
 
     func testUnitFollowsRecentPeakAndDropsBackOnceTrafficCalmsDown() {

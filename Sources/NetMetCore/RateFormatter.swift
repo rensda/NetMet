@@ -63,6 +63,8 @@ public enum RateFormatter {
         let value = bytesPerSecond * factor / divisor
         // In a fixed unit, a second decimal keeps low rates visible.
         let decimals = step == 0 || value >= 99.95 ? 0 : fixedStep != nil && value < 9.995 ? 2 : 1
-        return String(format: "%.\(decimals)f", locale: locale, value) + " " + unit.symbols[step]
+        // Without separators between thousands, which only fixed units could have.
+        let style = FloatingPointFormatStyle<Double>(locale: locale).precision(.fractionLength(decimals)).grouping(.never)
+        return value.formatted(style) + " " + unit.symbols[step]
     }
 }
