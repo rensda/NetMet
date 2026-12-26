@@ -498,7 +498,8 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
 
     [Test.Native]::Drag($place.Left + 30, $place.Top + 10, 0, 100)
     WaitFor 'The overlay can be dragged' 5 { (Bounds (Overlay)).Top -eq $place.Top + 100 }
-    Assert ((Value $settings overlayY) -eq $place.Top + 100) 'NetMet remembers where the overlay is'
+    # Saved when the mouse button is released, which can be shortly after the last movement.
+    WaitFor 'NetMet remembers where the overlay is' 5 { (Value $settings overlayY) -eq $place.Top + 100 }
 
     OpenOverlayMenu
     Screenshot overlay-menu
