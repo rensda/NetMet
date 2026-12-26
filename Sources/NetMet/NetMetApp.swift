@@ -44,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private lazy var overlay = Overlay(menu: menu)
     private var detailItems: [NSMenuItem] = []
     private var lastRefresh = 0.0
+    private var segmentOrder = SegmentOrder(defaults: .standard)
+    private let segmentDrag = SegmentDrag()
     private let adapterSelection = Selection(key: "hiddenAdapters")
     private let diskSelection = DiskSelection(key: "hiddenDisks")
     private var updater: SPUStandardUpdaterController?
@@ -59,7 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         registerLoginItemIfWanted()
 
         menu.delegate = self
-        statusItem.menu = menu
+        // With a menu of its own, the status item would never pass on the mouse.
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(pressDisplay)
+        statusItem.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        segmentDrag.onHighlight = { [weak self] in self?.updateImage() }
 
         refresh()
         startTimer()
@@ -71,6 +77,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         return false
+    }
+
+    /// The left mouse button drags a segment or, if the mouse stays where it is, opens the menu.
+    @objc private func pressDisplay() {
+        // Without a mouse, for example from VoiceOver, there is nothing to drag.
+        guard let event = NSApp.currentEvent, event.type == .leftMouseDown, !event.modifierFlags.contains(.control),
+              let button = statusItem.button, let window = button.window, let image = button.image else { return openMenu() }
+        // With this key, macOS moves the whole item.
+        guard !event.modifierFlags.contains(.command) else { return }
+        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        segmentDrag.start(slots: look.slots, imageLeft: frame.midX - image.size.width / 2) { [weak self] segment, left in
+            self?.drag(segment, to: left)
+        } onEnd: { [weak self] wasDragged in
+            guard let self else { return }
+            if wasDragged {
+                segmentOrder.save()
+            } else {
+                // Waits until the button is done with the mouse.
+                perform(#selector(openMenu), with: nil, afterDelay: 0)
+            }
+        }
+    }
+
+    private func drag(_ segment: Segment, to left: CGFloat) {
+        let slots = look.slots
+        guard let index = slots.firstIndex(where: { $0.segments.contains(segment) }) else { return }
+        let order = segmentOrder.moving(from: index, to: SegmentSlot.target(of: index, left: left, in: slots), in: slots.map(\.segments))
+        guard order != segmentOrder else { return }
+        segmentOrder = order
+        updateImage()
+    }
+
+    @objc private func openMenu() {
+        // The click below must not get here again.
+        guard statusItem.menu == nil else { return }
+        statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
     }
 
     /// Shows a plugged in cable at once, even at a slow refresh rate.
@@ -136,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     /// The display as it is set up right now.
     private var look: StatusImage {
         StatusImage(
-            readings: readings, sections: Section.visible(), badge: pendingUpdate != nil,
+            readings: readings, sections: Section.visible(), order: segmentOrder, badge: pendingUpdate != nil,
             design: .current, icons: .current, layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current,
             bandwidthUnit: .current, temperatureUnit: .current, videoMemoryUnit: .current
         )
@@ -144,7 +188,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
 
     private func updateImage() {
         let image = look
-        statusItem.button?.image = image.make()
+        let dragged = segmentDrag.dragged.flatMap { segment in image.slots.first { $0.segments.contains(segment) } }
+        statusItem.button?.image = dragged.map { image.make().highlighting($0) } ?? image.make()
         overlay.update(image.make)
         updateDetails()
         statusItem.button?.setAccessibilityLabel(image.columns.flatMap(\.lines).map { "\($0.name) \($0.text)" }.joined(separator: ", "))
@@ -257,6 +302,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
             item.representedObject = section.rawValue
             item.state = visible.contains(section) ? .on : .off
         }
+        menu.addItem(.separator())
+        menu.addItem(disabledItem("Reihenfolge: Segmente in der Anzeige mit der Maus ziehen"))
+        // Without an action, macOS shows it as disabled.
+        let reset = menu.addItem(withTitle: "Reihenfolge zurücksetzen", action: segmentOrder.segments == nil ? nil : #selector(resetSegmentOrder), keyEquivalent: "")
+        reset.target = self
         let parent = NSMenuItem(title: "In der Menüleiste", action: nil, keyEquivalent: "")
         parent.submenu = menu
         return parent
@@ -299,6 +349,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     @objc private func toggleSection(_ sender: NSMenuItem) {
         guard let section = (sender.representedObject as? String).flatMap(Section.init) else { return }
         Section.toggle(section)
+        updateImage()
+    }
+
+    @objc private func resetSegmentOrder() {
+        segmentOrder = SegmentOrder()
+        segmentOrder.save()
         updateImage()
     }
 

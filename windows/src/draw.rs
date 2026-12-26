@@ -3,6 +3,7 @@
 use crate::gpu::Gpu;
 use crate::look::{Colors, Design, Font, Graph, Layout, Look, Section, VideoMemoryUnit, Weight};
 use crate::measure::{BandwidthUnit, Formatter, LoadHistory, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
+use crate::segments::{Segment, Slot};
 use crate::sensors::Sensors;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -96,6 +97,7 @@ struct Line {
 }
 
 struct Column {
+    segments: Vec<Segment>,
     lines: Vec<Line>,
     /// The longest texts that can appear, so that the width never changes.
     samples: &'static [&'static str],
@@ -123,6 +125,8 @@ pub struct Image {
     pub bitmap: HBITMAP,
     pub width: i32,
     pub height: i32,
+    /// Where the groups of the display are.
+    pub slots: Vec<Slot>,
     bits: *mut u32,
     previous: HGDIOBJ,
 }
@@ -149,7 +153,7 @@ impl Image {
                 let _ = DeleteDC(dc);
             })?;
             let previous = SelectObject(dc, bitmap.into());
-            Ok(Self { dc, bitmap, width, height, bits: bits.cast(), previous })
+            Ok(Self { dc, bitmap, width, height, slots: Vec::new(), bits: bits.cast(), previous })
         }
     }
 
@@ -242,22 +246,30 @@ impl Artist {
         let style = Style { font: look.font, weight: self.weight(look.font, look.weight), symbol: small };
         let line_height = (small + 4.0).min(TEXT_HEIGHT / 2.0);
         let graph = look.graph != Graph::Off && look.shows(Section::Network);
-        let mut x = MARGIN + if graph { GRAPH_WIDTH + GAP } else { 0.0 };
+        let mut x = MARGIN;
+        let mut graph_left = x;
         let mut placed = Vec::new();
+        let mut slots = Vec::new();
         for column in &mut columns {
             column.size = self.fitting_size(column, style)?;
+            let left = x;
+            if graph && column.segments == [Segment::Network] {
+                graph_left = x;
+                x += GRAPH_WIDTH + GAP;
+            }
             let width = self.column_width(column, style)?;
+            slots.push(Slot::new(&column.segments, left, x + width - left, scale));
             placed.push((column, x, width));
             x += width + COLUMN_GAP;
         }
         let width = x - COLUMN_GAP + MARGIN;
 
-        self.image(width, TEXT_HEIGHT, scale, || {
+        let mut image = self.image(width, TEXT_HEIGHT, scale, || {
             if solid {
                 self.background(width, TEXT_HEIGHT, dark)?;
             }
             if graph {
-                let area = rect(MARGIN, 5.0, MARGIN + GRAPH_WIDTH, TEXT_HEIGHT - 5.0);
+                let area = rect(graph_left, 5.0, graph_left + GRAPH_WIDTH, TEXT_HEIGHT - 5.0);
                 self.graph(readings, look, area, look.colors.pair(dark))?;
             }
             for (column, x, width) in &placed {
@@ -269,7 +281,9 @@ impl Artist {
                 }
             }
             Ok(())
-        })
+        })?;
+        image.slots = slots;
+        Ok(image)
     }
 
     pub fn background(&self, width: f32, height: f32, dark: bool) -> Result<()> {
@@ -572,10 +586,10 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
     let (primary, secondary) = look.colors.pair(dark);
     let shows = |section| look.shows(section) && readings.has(section);
     let mut columns = Vec::new();
-    let column = |lines: Vec<Line>, samples| {
+    let column = |segments: &[Segment], lines: Vec<Line>, samples| {
         let (small, large) = look.size.units();
         let size = if lines.len() == 1 { large } else { small };
-        Column { lines, samples, size }
+        Column { segments: segments.to_vec(), lines, samples, size }
     };
 
     // Without any section there would be nothing left to click, for example after the only one shown went away with its service.
@@ -589,7 +603,7 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
             Layout::Separate => vec![line("↑", secondary, |rate| rate.upload), line("↓", primary, |rate| rate.download)],
             Layout::Combined => vec![line("↕", primary, Rate::total)],
         };
-        columns.push(column(lines, rate_samples(look.bandwidth)));
+        columns.push(column(&[Segment::Network], lines, rate_samples(look.bandwidth)));
     }
 
     if shows(Section::Disk) {
@@ -599,7 +613,7 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
             color,
         };
         let lines = vec![line("L", secondary, |rate| rate.download), line("S", primary, |rate| rate.upload)];
-        columns.push(column(lines, rate_samples(BandwidthUnit::AutomaticBytes)));
+        columns.push(column(&[Segment::Disk], lines, rate_samples(BandwidthUnit::AutomaticBytes)));
     }
 
     let line = |section, label, text, color| shows(section).then_some(Line { label: Label::Text(label), text, color });
@@ -611,12 +625,21 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
     let video_memory =
         if in_gigabytes { video_memory.map_or("– GB".into(), |memory| formatter.gigabytes(memory.used)) } else { used(video_memory) };
     let gpu_samples: &[&str] = if in_gigabytes && shows(Section::VideoMemory) { &["100 %", "99,9 GB", "999 GB"] } else { &["100 %"] };
-    for (load, samples) in [
+    let mut processor = Vec::new();
+    if shows(Section::Cpu) {
+        processor.push(Segment::Cpu);
+    }
+    if shows(Section::Memory) {
+        processor.push(Segment::Memory);
+    }
+    for (segments, load, samples) in [
         (
+            &processor[..],
             [line(Section::Cpu, "CPU", share(readings.cpu), secondary), line(Section::Memory, "RAM", used(readings.memory), primary)],
             &["100 %"][..],
         ),
         (
+            &[Segment::Gpu],
             [
                 line(Section::Gpu, "GPU", share(gpu.and_then(|gpu| gpu.load)), secondary),
                 line(Section::VideoMemory, "VRAM", video_memory, primary),
@@ -626,7 +649,7 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
     ] {
         let lines: Vec<_> = load.into_iter().flatten().collect();
         if !lines.is_empty() {
-            columns.push(column(lines, samples));
+            columns.push(column(segments, lines, samples));
         }
     }
 
@@ -650,7 +673,14 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
         if let Some(lower) = lines.get_mut(1) {
             lower.color = primary;
         }
-        columns.push(Column { lines, samples, size });
+        // The mainboard comes last. It shares a column unless there are three.
+        let has_board = temperatures.is_empty() && shows(Section::BoardTemperature);
+        let segments = match (has_board, lines.len()) {
+            (false, _) => vec![Segment::Temperature],
+            (true, 1) => vec![Segment::Board],
+            (true, _) => vec![Segment::Temperature, Segment::Board],
+        };
+        columns.push(Column { segments, lines, samples, size });
     }
 
     if let Some(power) = readings.power
@@ -661,8 +691,9 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
             Power::PluggedIn(watts) => (Label::Plug, watts, primary),
         };
         let text = watts.map_or("– W".into(), |watts| formatter.watts(watts));
-        columns.push(column(vec![Line { label, text, color }], WATT_SAMPLES));
+        columns.push(column(&[Segment::Power], vec![Line { label, text, color }], WATT_SAMPLES));
     }
+    look.order.sort(&mut columns, |column| &column.segments);
     columns
 }
 
@@ -671,6 +702,7 @@ pub mod tests {
     use super::*;
     use crate::icons::IconSet;
     use crate::look::{Choice, Size};
+    use crate::segments::Order;
 
     pub fn readings(power: Option<Power>) -> Readings {
         let mut history = RateHistory::new(1.0);
@@ -725,6 +757,7 @@ pub mod tests {
             temperature: TemperatureUnit::Celsius,
             video_memory: VideoMemoryUnit::Gigabytes,
             sections,
+            order: Default::default(),
         }
     }
 
@@ -886,6 +919,41 @@ pub mod tests {
             }
             canvas.iter().for_each(|pixel| data.extend(pixel.to_le_bytes()));
             std::fs::write(file, data).unwrap();
+        }
+    }
+
+    #[test]
+    fn every_design_follows_the_chosen_order() {
+        use Segment::{Cpu, Disk, Memory, Network};
+        let artist = Artist::new().unwrap();
+        let formatter = Formatter { decimal: ",".into() };
+        let readings = readings(Some(Power::OnBattery(Some(8.4))));
+        let everything = look(Section::ALL.iter().map(|section| section.0).collect());
+        for (design, _, title) in Design::ALL {
+            let standard = Look { design: *design, ..everything.clone() };
+            let chosen = Look { order: Order::starting_with(&[Cpu, Memory, Network]), ..standard.clone() };
+            let draw = |look| artist.display(&readings, look, &formatter, 1.5, true, false).unwrap();
+            let (mut before, mut after) = (draw(&standard), draw(&chosen));
+            let first = |image: &Image| image.slots.iter().map(|slot| slot.segments[0]).collect::<Vec<_>>();
+            assert_eq!(first(&before)[..3], [Network, Disk, Cpu], "{title}");
+            // The design with text has CPU and memory in one column.
+            let expected: &[Segment] = if *design == Design::Text { &[Cpu, Network, Disk] } else { &[Cpu, Memory, Network] };
+            assert_eq!(first(&after)[..3], *expected, "{title}");
+            assert_eq!(before.width, after.width, "{title}");
+            for image in [&before, &after] {
+                assert!(image.slots.windows(2).all(|pair| pair[0].left < pair[0].right && pair[0].right <= pair[1].left), "{title}");
+                assert!(image.slots[0].left >= 0 && image.slots.last().unwrap().right <= image.width, "{title}");
+            }
+            // The network, with its graph, looks the same in both places.
+            let mut network = [&mut before, &mut after].map(|image| {
+                let slot = image.slots.iter().find(|slot| slot.segments == [Network]).unwrap().clone();
+                let width = image.width as usize;
+                let ink = image.pixels().chunks_exact(width).flat_map(|row| row[slot.left as usize..slot.right as usize].to_vec());
+                (slot.right - slot.left, ink.filter(|pixel| pixel >> 24 > 128).count() as i32)
+            });
+            network.sort();
+            let [(narrow, less), (wide, more)] = network;
+            assert!(wide - narrow <= 1 && less > 0 && more - less <= more / 5, "{title}: {network:?}");
         }
     }
 
