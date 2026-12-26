@@ -3,7 +3,7 @@ import IOKit
 
 enum PhysicalDisks {
     /// Calls `read` with the driver and the description of every physical disk. The key of a
-    /// disk stays the same across restarts.
+    /// disk stays the same across restarts, see `DiskSelection` for how it is remembered.
     static func map<Value>(_ read: (_ driver: io_registry_entry_t, _ device: [String: Any]) -> Value?) -> [String: Value] {
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &iterator) == KERN_SUCCESS else { return [:] }
@@ -25,7 +25,7 @@ enum PhysicalDisks {
             disks.append((text("Serial Number", in: device) ?? usbSerial, path))
             values.append(read(driver, device))
         }
-        let pairs = zip(keys(disks), values).compactMap { key, value in value.map { (key, $0) } }
+        let pairs = zip(disks, values).compactMap { disk, value in value.map { (key(serial: disk.serial, path: disk.path), $0) } }
         return Dictionary(pairs, uniquingKeysWith: { first, _ in first })
     }
 
@@ -34,14 +34,19 @@ enum PhysicalDisks {
         connection["Physical Interconnect"] as? String != "Virtual Interface" && text("Product Name", in: device) != "Disk Image"
     }
 
-    /// The serial number stays the same at another port too. Without one, or if several disks have
-    /// the same one, as in some docks, the place where the disk is connected has to do.
-    static func keys(_ disks: [(serial: String?, path: String)]) -> [String] {
-        let count = Dictionary(disks.map { ($0.serial, 1) }, uniquingKeysWith: +)
-        return disks.map { disk in
-            guard let serial = disk.serial, count[serial] == 1 else { return disk.path }
-            return serial
-        }
+    /// The serial number, if there is one, and in the next line the place where the disk is connected.
+    /// It needs both because several disks can have the same serial number, as in some docks.
+    static func key(serial: String?, path: String) -> String {
+        guard let serial else { return path }
+        return serial + "\n" + path
+    }
+
+    static func serial(ofKey key: String) -> String? {
+        key.lastIndex(of: "\n").map { String(key[..<$0]) }
+    }
+
+    static func path(ofKey key: String) -> String {
+        key.lastIndex(of: "\n").map { String(key[key.index(after: $0)...]) } ?? key
     }
 
     static func text(_ key: String, in device: [String: Any]) -> String? {

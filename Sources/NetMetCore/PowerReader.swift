@@ -8,7 +8,7 @@ import IOKit.ps
 public final class PowerReader {
     private let smc = netmet_smc_open()
     /// Differences between input and use in the last few seconds, see PowerReading.init(source:...).
-    private var surplus: [(watts: Double, time: Double)] = []
+    private var surplus: [(watts: Double, time: ContinuousClock.Instant)] = []
 
     public init() {}
 
@@ -28,8 +28,9 @@ public final class PowerReader {
         }
         guard system != nil || source.hasBattery else { return nil }
 
-        let now = ProcessInfo.processInfo.systemUptime
-        surplus.removeAll { !source.isConnected || now - $0.time > 3 }
+        // This clock also runs during sleep, so that no value from before it is left.
+        let now = ContinuousClock().now
+        surplus.removeAll { !source.isConnected || $0.time.duration(to: now) > .seconds(3) }
         if source.isConnected, let system, let input {
             surplus.append((input - system, now))
         }
@@ -94,7 +95,8 @@ extension PowerReading {
         guard !surplus.isEmpty else { return }
         // Negative if the adapter is too weak and the battery has to help.
         let average = surplus.reduce(0, +) / Double(surplus.count)
-        // The two measurements never match exactly, so a small rest is not a flow.
-        battery = !source.isCharging && abs(average) < 1 ? 0 : average
+        // The two measurements never match exactly, so a small rest is not a flow. If macOS
+        // says that the battery is not charging, a surplus of any size is not one either.
+        battery = !source.isCharging && average > -1 ? 0 : average
     }
 }

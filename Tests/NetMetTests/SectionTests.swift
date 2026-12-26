@@ -1,3 +1,4 @@
+import ServiceManagement
 import XCTest
 @testable import NetMet
 
@@ -42,5 +43,28 @@ final class SectionTests: XCTestCase {
         defaults.set(["network", "cpu", "memory", "power"], forKey: "hiddenSections")
         defaults.set([String](), forKey: "shownSections")
         XCTAssertEqual(Section.visible(in: defaults), [.network])
+    }
+}
+
+final class LoginItemTests: XCTestCase {
+    private func step(_ status: SMAppService.Status, build: String? = "1.1", registered: String?) -> LoginItemStep {
+        LoginItemStep(status: status, build: build, registeredBuild: registered)
+    }
+
+    func testARemovedLoginItemIsNotAddedAgain() {
+        XCTAssertEqual(step(.notRegistered, registered: "1.1"), .giveUp)
+        XCTAssertEqual(step(.notFound, registered: "1.1"), .giveUp)
+    }
+
+    func testANewInstallationOrAnUpdateRegisters() {
+        XCTAssertEqual(step(.notRegistered, registered: nil), .register)
+        XCTAssertEqual(step(.notFound, registered: "1.0"), .register)
+        XCTAssertEqual(step(.notRegistered, build: nil, registered: nil), .register)
+    }
+
+    func testAnExistingLoginItemIsLeftAlone() {
+        XCTAssertEqual(step(.enabled, registered: nil), .remember)
+        XCTAssertEqual(step(.requiresApproval, registered: "1.0"), .leave)
+        XCTAssertEqual(step(.requiresApproval, registered: "1.1"), .leave)
     }
 }

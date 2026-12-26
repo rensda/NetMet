@@ -107,7 +107,7 @@ Die Anzeige sitzt in der Taskleiste, normalerweise links neben dem Infobereich m
 
 ## Updates
 
-Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Installation an ([Sparkle](https://sparkle-project.org)). Ein Punkt neben den Zahlen zeigt ein gefundenes Update an, installiert wird es über das Menü. Jedes Update ist signiert; die App prüft die Signatur vor dem Entpacken und lehnt andere ab. Selbst gebaute Versionen haben keine Update-Funktion.
+Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Installation an ([Sparkle](https://sparkle-project.org)). Ein Punkt neben den Zahlen zeigt ein gefundenes Update an, installiert wird es über das Menü. Jedes Update und die Liste der Updates sind signiert; die App prüft beide Signaturen, die des Updates vor dem Entpacken, und lehnt andere ab. Selbst gebaute Versionen haben keine Update-Funktion.
 
 Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls täglich und mit demselben Schlüssel signiert. Ein gefundenes Update meldet es in einem eigenen Fenster statt mit einem Punkt.
 
