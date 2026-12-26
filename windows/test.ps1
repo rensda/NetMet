@@ -827,14 +827,6 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     Write-Host "Installed: $(InstalledVersion)"
     Get-Process NetMet, msiexec, explorer -ErrorAction Ignore | Format-Table Id, ProcessName, StartTime, MainWindowTitle | Out-String | Write-Host
     [Test.Native]::Windows() | Write-Host
-    $place = Bounds (Display)
-    if ($place) {
-        foreach ($i in 1, 2) {
-            Write-Host "NetMet used $((Get-Process NetMet).CPU) s of the processor, another click"
-            [Test.Native]::Click([Test.Native+Rect]@{ Left = $place.Left + 15; Right = $place.Left + 25; Top = $place.Top + 5; Bottom = $place.Top + 15 })
-            Start-Sleep 3
-        }
-    }
     [Test.Native]::Events() | Write-Host
     Write-Host "Taskbar: $(Taskbar), with FindWindow: $([Test.Native]::FindWindowW('Shell_TrayWnd', [IntPtr]::Zero))"
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
