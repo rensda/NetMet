@@ -18,8 +18,8 @@ use windows::Win32::System::Ioctl::{
 };
 use windows::Win32::System::Power::{CallNtPowerInformation, SYSTEM_BATTERY_STATE, SystemBatteryState};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::Threading::GetSystemTimes;
-use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE};
+use windows::Win32::System::Threading::{GetActiveProcessorGroupCount, GetSystemTimes};
+use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE, SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION};
 use windows::core::{HSTRING, Owned};
 
 /// From winioctl.h, missing in the `windows` crate.
@@ -181,13 +181,48 @@ fn ask<T>(device: HANDLE, code: u32, query: Option<&STORAGE_PROPERTY_QUERY>, ans
     .ok()
 }
 
+/// Of all processors together.
 pub fn cpu_ticks() -> Option<Ticks> {
+    // SAFETY: Plain call.
+    let groups = unsafe { GetActiveProcessorGroupCount() };
+    // With more than 64 processors, Windows splits them into groups, and GetSystemTimes only sees one of these.
+    if groups > 1
+        && let Some(ticks) = (0..groups).map(group_ticks).collect::<Option<Vec<_>>>()
+    {
+        return Some(Ticks { busy: ticks.iter().map(|ticks| ticks.busy).sum(), idle: ticks.iter().map(|ticks| ticks.idle).sum() });
+    }
     let [mut idle, mut kernel, mut user] = [FILETIME::default(); 3];
     // SAFETY: All three pointers are valid.
     unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.ok()?;
     let value = |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
     // The kernel time includes the idle time.
     Some(Ticks { busy: (value(kernel) + value(user)).saturating_sub(value(idle)), idle: value(idle) })
+}
+
+fn group_ticks(group: u16) -> Option<Ticks> {
+    // Missing in the `windows` crate. The first buffer holds the number of the group.
+    windows::core::link!("ntdll.dll" "system" fn NtQuerySystemInformationEx(class: i32, input: *const c_void, input_size: u32, output: *mut c_void, output_size: u32, length: *mut u32) -> NTSTATUS);
+    const PROCESSOR_PERFORMANCE: i32 = 8;
+    // A group has at most 64 processors.
+    let mut processors = [SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION::default(); 64];
+    let mut length = 0;
+    // SAFETY: Both buffers are valid and their sizes are passed along.
+    let status = unsafe {
+        NtQuerySystemInformationEx(
+            PROCESSOR_PERFORMANCE,
+            (&raw const group).cast(),
+            size_of_val(&group) as u32,
+            (&raw mut processors).cast(),
+            size_of_val(&processors) as u32,
+            &mut length,
+        )
+    };
+    let count = length as usize / size_of::<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>();
+    let processors = processors.get(..count).filter(|processors| status == NTSTATUS(0) && !processors.is_empty())?;
+    let sum = |value: fn(&SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION) -> i64| processors.iter().map(value).sum::<i64>() as u64;
+    let idle = sum(|processor| processor.IdleTime);
+    // The kernel time includes the idle time.
+    Some(Ticks { busy: sum(|processor| processor.KernelTime + processor.UserTime).saturating_sub(idle), idle })
 }
 
 /// "Used" as in the Task Manager.
@@ -228,6 +263,18 @@ mod tests {
         for adapter in adapters() {
             println!("{} {} ({}): {:?}", adapter.id, adapter.name, adapter.description, adapter.counters);
         }
+    }
+
+    /// Only PCs with more than one group use `group_ticks`, but it has to work with a single one, too.
+    #[test]
+    fn processor_groups_add_up() {
+        // SAFETY: Plain call.
+        if unsafe { GetActiveProcessorGroupCount() } != 1 {
+            return;
+        }
+        let (all, group) = (cpu_ticks().unwrap(), group_ticks(0).unwrap());
+        let share = (group.busy + group.idle) as f64 / (all.busy + all.idle) as f64;
+        assert!((0.99..1.01).contains(&share), "{share}");
     }
 
     #[test]

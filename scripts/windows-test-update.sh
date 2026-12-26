@@ -23,5 +23,8 @@ windows/package.sh 1.0.1
 mv dist/windows/NetMet.msi "$out/site/NetMet.msi"
 for key in right wrong; do
     signature=$(openssl pkeyutl -sign -rawin -inkey "$work/$key.pem" -in "$out/site/NetMet.msi" | base64 -w0)
-    scripts/windows-appcast.sh 1.0.1 "${url}NetMet.msi" "$out/site/NetMet.msi" "$signature" > "$out/$key.xml"
+    # The signature does not cover the feed, so NetMet has to ignore its arguments. With this one the installer would fail.
+    scripts/windows-appcast.sh 1.0.1 "${url}NetMet.msi" "$out/site/NetMet.msi" "$signature" |
+        sed 's|installerArguments="|&TRANSFORMS=missing.mst |' > "$out/$key.xml"
+    grep -q TRANSFORMS "$out/$key.xml"
 done
