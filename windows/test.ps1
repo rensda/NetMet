@@ -481,7 +481,12 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     [Test.Native]::Click((MenuItem 'Transparenz*').Place)
     WaitFor 'The slider opens' 10 { [Test.Native]::IsWindowVisible((Slider)) }
     Start-Sleep 1
-    [Windows.Forms.SendKeys]::SendWait('{RIGHT}{RIGHT}{PGDN}{PGDN}{PGDN}')
+    # A click to the right of the thumb moves it by 10. It also activates the window, which once stayed inactive in this test, so that the keys went elsewhere.
+    $track = Bounds ([Test.Native]::FindWindowExW((Slider), [IntPtr]::Zero, 'msctls_trackbar32', [IntPtr]::Zero))
+    $end = New-Object Test.Native+Rect -Property @{ Left = $track.Right - 30; Top = $track.Top; Right = $track.Right - 10; Bottom = $track.Bottom }
+    [Test.Native]::Click($end)
+    WaitFor 'A click moves the slider' 5 { (Value $settings overlayTransparency) -eq 40 }
+    [Windows.Forms.SendKeys]::SendWait('{RIGHT}{RIGHT}{PGDN}{PGDN}')
     WaitFor 'The slider changes the transparency' 5 { (Value $settings overlayTransparency) -eq 62 }
     $color = OverlayColor
     Assert ([Math]::Abs($color.R - 168) -lt 8) "The overlay is more transparent now ($color)"
