@@ -52,8 +52,7 @@ jobs:
           mkdir menu menu/light menu/dark
           result=0
           for mode in light dark; do
-            # Read at the start of the app.
-            if [ $mode = dark ]; then defaults write -g AppleInterfaceStyle Dark; fi
+            osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ $mode = dark ] && echo true || echo false)"
             open dist/NetMet.app
             # Long enough for a curve.
             sleep 20
@@ -63,7 +62,7 @@ jobs:
             swift scripts/check-panel.swift menu/$mode || result=$?
             pkill -x NetMet
           done
-          defaults delete -g AppleInterfaceStyle
+          osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
           for file in menu/*.png menu/*/*.png; do
             echo "Picture $file"
             base64 -i "$file"
