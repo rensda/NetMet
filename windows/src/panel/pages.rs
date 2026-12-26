@@ -834,11 +834,14 @@ fn columns(b: &mut Builder, facts: &Facts, device: Device) {
             b.title(DISPLAY, last.left, last.top);
             section_switch(b, facts, row(last, 0), Section::Network, "In der Taskleiste");
             let unit_row = row(last, 1);
-            b.text("Einheit", NORMAL, false, (last.left, baseline(unit_row.top, ROW, NORMAL)), b.colors.text);
-            let unit = title_of(look.bandwidth).0;
-            let width = b.choice_width(unit, false);
+            let end = b.text("Einheit", NORMAL, false, (last.left, baseline(unit_row.top, ROW, NORMAL)), b.colors.text);
+            let (unit, short) = title_of(look.bandwidth);
+            // The longest names would touch the label.
+            let fits = end + 4.0 + b.choice_width(unit, false) <= last.right + 8.0;
+            let text = if fits { unit } else { short };
+            let width = b.choice_width(text, false);
             let area = Area::new(last.right + 8.0 - width, unit_row.top + 2.0, width, 28.0);
-            b.choice("unit", &format!("Einheit: {unit}"), unit, None, area, List::Unit, b.colors.text);
+            b.choice("unit", &format!("Einheit: {unit}"), text, None, area, List::Unit, b.colors.text);
             let layouts = [(Layout::Separate, "Getrennt"), (Layout::Combined, "Summe")];
             b.group_row(row(last, 2), "Werte", "layout", fields("layout", look.layout, &layouts, Action::Layout));
         }
