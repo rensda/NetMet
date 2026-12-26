@@ -35,6 +35,9 @@ static class Setup {
 
     /// Returns what the user should know, or null.
     public static string? Install() {
+        // Taken from this very program, whose resources come from the image in memory. Its folder belongs to
+        // the user, so another program could have put a different file under its name by now.
+        using var program = Program.Resource("NetMetSensors.exe") ?? throw new InvalidOperationException("Einrichten lässt sich der Dienst nur mit der Datei, die bei NetMet liegt.");
         using var entry = Registry.LocalMachine.CreateSubKey(Entry);
         var own = Assembly.GetExecutingAssembly().GetName().Version;
         // Every user of this PC has their own NetMet, perhaps an older one.
@@ -54,7 +57,7 @@ static class Setup {
 
         Stop();
         try {
-            return SetUp(entry, own);
+            return SetUp(entry, own, program);
         } catch {
             // Better an older service than none.
             StartAgain();
@@ -62,22 +65,20 @@ static class Setup {
         }
     }
 
-    static string? SetUp(RegistryKey entry, Version own) {
+    static string? SetUp(RegistryKey entry, Version own, Stream program) {
         // A service that crashed leaves its last values behind.
         SensorService.RemoveValues();
         Directory.CreateDirectory(Folder);
-        var self = Assembly.GetExecutingAssembly().Location;
-        if (!string.Equals(self, Exe, StringComparison.OrdinalIgnoreCase)) {
-            Discard(Exe);
-            File.Copy(self, Exe);
-        }
-        var restart = InstallDriver(entry, Path.Combine(Path.GetDirectoryName(self), DriverSetup));
+        Discard(Exe);
+        using (var file = new FileStream(Exe, FileMode.CreateNew)) program.CopyTo(file);
+        var restart = InstallDriver(entry, Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), DriverSetup));
 
         // It starts with Windows, even if someone had switched it off. The driver only answers to the system and to
         // administrators, so no smaller account will do.
         Run("sc.exe", $"{(ServiceExists ? "config" : "create")} {ServiceName} binPath= \"\\\"{Exe}\\\" service\" start= auto DisplayName= \"NetMet Sensoren\"");
         Run("sc.exe", $"description {ServiceName} \"Misst die Temperatur von CPU und Mainboard für NetMet.\"");
-        Run("sc.exe", $"failure {ServiceName} reset= 86400 actions= restart/60000/restart/60000//");
+        // Windows repeats the last action after every further crash.
+        Run("sc.exe", $"failure {ServiceName} reset= 86400 actions= restart/60000/restart/60000/restart/600000");
         // Of all the rights of the system account, the service keeps only the one that every program has.
         Run("sc.exe", $"privs {ServiceName} SeChangeNotifyPrivilege");
         using (var service = new ServiceController(ServiceName)) {

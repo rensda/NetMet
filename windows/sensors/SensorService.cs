@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.ServiceProcess;
@@ -12,7 +13,6 @@ using Microsoft.Win32;
 sealed class SensorService : ServiceBase {
     const string Parent = @"SOFTWARE\NetMet";
     const string Values = Parent + @"\Sensors";
-    static readonly TimeSpan Interval = TimeSpan.FromSeconds(2);
 
     readonly ManualResetEvent stop = new(false);
     Thread? thread;
@@ -20,7 +20,9 @@ sealed class SensorService : ServiceBase {
     public SensorService() => ServiceName = Setup.ServiceName;
 
     protected override void OnStart(string[] arguments) {
-        thread = new Thread(Measure) { IsBackground = true };
+        var uptime = Stopwatch.StartNew();
+        var endurance = new Endurance(() => new Source(), stop.WaitOne, () => uptime.Elapsed, Log);
+        thread = new Thread(endurance.Run) { IsBackground = true };
         thread.Start();
     }
 
@@ -29,26 +31,46 @@ sealed class SensorService : ServiceBase {
         thread?.Join(TimeSpan.FromSeconds(20));
     }
 
-    // An error ends the program. Windows notes it in the event log and starts the service again.
-    void Measure() {
-        var computer = new Computer { IsCpuEnabled = true, IsMotherboardEnabled = true };
-        computer.Open();
-        try {
-            using var key = Registry.LocalMachine.CreateSubKey(Values, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryOptions.Volatile);
-            do {
-                foreach (var hardware in computer.Hardware) Update(hardware);
-                var cpu = Temperatures(computer, HardwareType.Cpu);
-                var board = Temperatures(computer, HardwareType.Motherboard);
-                Write(key, "Cpu", Choice.Cpu(cpu, board)?.Celsius);
-                var choice = Choice.Board(board);
-                Write(key, "Mainboard", choice?.Celsius);
-                if (choice is { IsCertain: false }) key.SetValue("MainboardSensor", choice.Name);
-                else key.DeleteValue("MainboardSensor", throwOnMissingValue: false);
-                key.SetValue("Updated", (long)GetTickCount64(), RegistryValueKind.QWord);
-            } while (!stop.WaitOne(Interval));
-        } finally {
-            RemoveValues();
-            computer.Close();
+    static void Log(Exception error) =>
+        EventLog.WriteEntry(Setup.ServiceName, $"Die Messung ist fehlgeschlagen und wird wiederholt. Fehler stehen hier höchstens einmal pro Stunde.\n\n{error}", EventLogEntryType.Error);
+
+    sealed class Source : ISource {
+        readonly Computer computer = new();
+        readonly RegistryKey key;
+
+        public Source() {
+            try {
+                // Opened while still empty, because Close does nothing if Open fails.
+                computer.Open();
+                computer.IsMotherboardEnabled = true;
+                computer.IsCpuEnabled = true;
+                key = Registry.LocalMachine.CreateSubKey(Values, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryOptions.Volatile);
+            } catch {
+                computer.Close();
+                throw;
+            }
+        }
+
+        public void Measure() {
+            foreach (var hardware in computer.Hardware) Update(hardware);
+            var cpu = Temperatures(computer, HardwareType.Cpu);
+            var board = Temperatures(computer, HardwareType.Motherboard);
+            Write(key, "Cpu", Choice.Cpu(cpu, board)?.Celsius);
+            var choice = Choice.Board(board);
+            Write(key, "Mainboard", choice?.Celsius);
+            if (choice is { IsCertain: false }) key.SetValue("MainboardSensor", choice.Name);
+            else key.DeleteValue("MainboardSensor", throwOnMissingValue: false);
+            // Last, so that an error leaves the old time. NetMet then soon ignores the values.
+            key.SetValue("Updated", (long)GetTickCount64(), RegistryValueKind.QWord);
+        }
+
+        public void Dispose() {
+            try {
+                RemoveValues();
+            } finally {
+                key.Dispose();
+                computer.Close();
+            }
         }
     }
 

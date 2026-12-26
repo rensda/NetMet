@@ -36,7 +36,7 @@
     <AssemblyMetadata Include="DriverSetup" Value="$(PawnIO)" />
   </ItemGroup>
   <!-- One file to copy and to trust: the libraries go into the program, see Program.Load. -->
-  <Target Name="EmbedLibraries" AfterTargets="ResolveAssemblyReferences">
+  <Target Name="EmbedLibraries" AfterTargets="ResolveAssemblyReferences" Condition="'$(IsService)' == 'true'">
     <ItemGroup>
       <EmbeddedResource Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll'">
         <LogicalName>%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)</LogicalName>
@@ -44,5 +44,16 @@
       <EmbeddedSensorLibrary Include="@(EmbeddedResource)" Condition="'%(EmbeddedResource.LogicalName)' == 'LibreHardwareMonitorLib.dll'" />
     </ItemGroup>
     <Error Condition="'@(EmbeddedSensorLibrary)' == ''" Text="LibreHardwareMonitorLib.dll would be missing in the program." />
+  </Target>
+  <!-- The setup contains the program that it installs, built from the same source, so that it need not copy a file that somebody
+       may have swapped. See Setup.Install. -->
+  <Target Name="EmbedService" AfterTargets="ResolveAssemblyReferences" Condition="'$(IsService)' != 'true'">
+    <PropertyGroup>
+      <ServiceFolder>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)service/</ServiceFolder>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Properties="IsService=true;IntermediateOutputPath=$(ServiceFolder);OutputPath=$(ServiceFolder)out/" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(ServiceFolder)out/NetMetSensors.exe" LogicalName="NetMetSensors.exe" />
+    </ItemGroup>
   </Target>
 </Project>

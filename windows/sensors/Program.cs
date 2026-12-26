@@ -1,5 +1,6 @@
 // Measures the temperature of CPU and mainboard for NetMet. Windows only hands them to a driver, and only an
-// administrator may ask that driver, so this runs as a service apart from NetMet itself.
+// administrator may ask that driver, so this runs as a service apart from NetMet itself. The program next to NetMet only
+// sets up: it contains the one that gets installed, see NetMetSensors.csproj.
 //   NetMetSensors install [silent]              sets up the driver and the service, or replaces an older service
 //   NetMetSensors uninstall                     removes the service and asks whether to remove the driver too
 //   NetMetSensors uninstall silent [driver]     asks nothing and removes the driver only with "driver"
@@ -61,5 +62,5 @@ static class Program {
         return Assembly.Load(content.ToArray());
     }
 
-    static Stream? Resource(string name) => Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
+    public static Stream? Resource(string name) => Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
 }
