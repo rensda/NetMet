@@ -471,7 +471,7 @@ final class StatusImageTests: XCTestCase {
     }
 
     func testTheGraphMovesWithTheBandwidth() throws {
-        var look = StatusImage(readings: readings(), sections: [.network, .power], design: .text)
+        var look = StatusImage(readings: readings(), sections: [.network, .power], design: .text, graph: .area)
         let first = try XCTUnwrap(look.slots.first)
         look.order = SegmentOrder([.power, .network])
         let last = try XCTUnwrap(look.slots.last)
