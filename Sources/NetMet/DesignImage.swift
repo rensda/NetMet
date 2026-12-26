@@ -139,9 +139,8 @@ struct DesignImage {
 
     private func metrics(isLarge: Bool, height: CGFloat) -> Metrics {
         let number = look.fittingFont(isLarge: isLarge, height: height)
-        let weight = [.light, .regular].contains(look.weight) ? look.weight : FontWeight.regular
-        return Metrics(number: number, unit: look.font.font(size: number.pointSize * 0.8, weight: weight),
-                       degree: look.font.font(size: number.pointSize, weight: weight),
+        return Metrics(number: number, unit: look.font.unitFont(size: number.pointSize * 0.8, weight: look.weight),
+                       degree: look.font.unitFont(size: number.pointSize, weight: look.weight),
                        digit: (0...9).map { number.width(of: "\($0)") }.max() ?? 0,
                        separator: max(number.width(of: ","), number.width(of: ".")),
                        lineHeight: height / (isLarge ? 1 : 2))
@@ -153,8 +152,7 @@ struct DesignImage {
 
     /// Width and height of an icon in front of a number.
     private func iconSize(_ icon: Icon, _ metrics: Metrics) -> CGFloat {
-        let isArrow = [.up, .down, .both].contains(icon)
-        return fitting(look.size.twoLines * (isArrow ? 0.85 : 1.15), height: metrics.lineHeight)
+        fitting(look.size.twoLines * (icon.isArrow ? 0.85 : 1.15), height: metrics.lineHeight)
     }
 
     /// The space for the number, up to "99,9" or "100".
@@ -254,7 +252,8 @@ struct DesignImage {
         var x = line.minX
         if let icon = value.icon {
             let size = iconSize(icon, metrics)
-            icon.draw(in: NSRect(x: x, y: line.midY - size / 2, width: size, height: size), color: value.color.withAlphaComponent(0.85), set: look.icons)
+            icon.draw(in: NSRect(x: x, y: line.midY - size / 2, width: size, height: size), color: value.color.withAlphaComponent(0.85), set: look.icons,
+                      lineScale: icon.isArrow ? look.font.available(look.weight).arrowScale : 1)
             x += size + Self.cellGap
         }
         x += numberWidth(value, metrics)
