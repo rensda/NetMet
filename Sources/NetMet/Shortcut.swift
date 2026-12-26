@@ -156,42 +156,6 @@ final class OverlayShortcut {
     }
 }
 
-/// The window that waits for the keys of a new shortcut.
-@MainActor
-final class ShortcutPanel: NSObject, NSWindowDelegate {
-    private let panel: NSPanel
-    private let recorder: ShortcutRecorder
-
-    init(shortcut: OverlayShortcut) {
-        recorder = ShortcutRecorder(shortcut: shortcut)
-        panel = NSPanel(contentRect: recorder.frame, styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: true)
-        super.init()
-        // Until the window has the focus.
-        recorder.cancel()
-        panel.delegate = self
-        panel.title = "Tastenkombination fürs Overlay"
-        panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.contentView = recorder
-        recorder.onClose = { [weak panel] in panel?.close() }
-    }
-
-    func show() {
-        let mouse = NSEvent.mouseLocation
-        if let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main {
-            let area = screen.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2, y: area.midY - panel.frame.height / 2))
-        }
-        panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(recorder)
-    }
-
-    func windowDidBecomeKey(_ notification: Notification) { recorder.reset() }
-    func windowDidResignKey(_ notification: Notification) { recorder.cancel() }
-}
-
 /// Takes a new shortcut from the keyboard events of any view that has the focus. The view passes on what it gets in
 /// `performKeyEquivalent` (keys with ⌘ or ⌃), `keyDown`, `keyUp` and `flagsChanged`. The old shortcut does nothing
 /// meanwhile, so `cancel` has to follow when the view goes away or loses the focus.
@@ -289,67 +253,4 @@ final class ShortcutRecording {
         keys = shortcut.keys
         self.hint = hint
     }
-}
-
-/// Shows the recording in a window of its own.
-final class ShortcutRecorder: NSView {
-    var onClose: () -> Void = {}
-    let keysLabel = NSTextField(labelWithString: "")
-    let hintLabel = NSTextField(wrappingLabelWithString: "")
-    private let shortcut: OverlayShortcut
-    private var recording: ShortcutRecording
-
-    init(shortcut: OverlayShortcut) {
-        self.shortcut = shortcut
-        recording = ShortcutRecording(shortcut: shortcut)
-        super.init(frame: NSRect(x: 0, y: 0, width: 340, height: 120))
-        keysLabel.font = .systemFont(ofSize: 28, weight: .medium)
-        keysLabel.alignment = .center
-        keysLabel.frame = NSRect(x: 16, y: 66, width: 308, height: 38)
-        hintLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        hintLabel.textColor = .secondaryLabelColor
-        hintLabel.alignment = .center
-        hintLabel.isSelectable = false
-        hintLabel.frame = NSRect(x: 16, y: 14, width: 308, height: 44)
-        addSubview(keysLabel)
-        addSubview(hintLabel)
-        showRecording()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    func reset() {
-        recording = ShortcutRecording(shortcut: shortcut)
-        showRecording()
-    }
-
-    func cancel() {
-        recording.cancel()
-        showRecording()
-    }
-
-    private func showRecording() {
-        keysLabel.stringValue = recording.keys ?? "Keine"
-        hintLabel.stringValue = recording.hint
-    }
-
-    private func record(_ event: NSEvent) {
-        switch recording.handle(event) {
-        case .handled, .chosen: showRecording()
-        case .done: onClose()
-        }
-    }
-
-    override var acceptsFirstResponder: Bool { true }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.type == .keyDown else { return false }
-        record(event)
-        return true
-    }
-
-    override func keyDown(with event: NSEvent) { record(event) }
-    override func keyUp(with event: NSEvent) { record(event) }
-    override func flagsChanged(with event: NSEvent) { record(event) }
 }

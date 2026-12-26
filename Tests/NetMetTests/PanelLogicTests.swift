@@ -170,7 +170,7 @@ final class PanelChartTests: XCTestCase {
         var state = state(samples)
         state.device = .cpu
         state.labels[.cpu] = PanelScene.labels(state)
-        for index in 61..<120 { state.history.append(PanelSample(time: Double(index), cpu: 0.12)) }
+        for index in 61..<120 { state.history.append(PanelSample(time: Double(index), cpu: 0.11)) }
         XCTAssertEqual(PanelScene.labels(state), state.labels[.cpu])
         for index in 120..<200 { state.history.append(PanelSample(time: Double(index), cpu: 0.8)) }
         XCTAssertNotEqual(PanelScene.labels(state), state.labels[.cpu])

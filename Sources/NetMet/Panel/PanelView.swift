@@ -1,17 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Takes over the keyboard until it has the keys of a new shortcut.
-@MainActor
-protocol PanelKeyRecorder: AnyObject {
-    /// What the button shows.
-    var keys: String { get }
-    /// What is below the title of the row.
-    var hint: String { get }
-    /// Gets every key that is pressed or released, with or without modifiers.
-    func handle(_ event: NSEvent)
-}
-
 /// Shows the panel and reacts to mouse and keyboard. `PanelScene` does the drawing.
 @MainActor
 final class PanelView: NSView {
@@ -20,9 +9,13 @@ final class PanelView: NSView {
     /// Everything that has an effect outside of the panel, and also when another part of the panel is visible.
     var onAction: (PanelAction) -> Void = { _ in }
     var onClose: () -> Void = {}
-    /// While there is one, it gets all keys. Only Escape ends it.
-    var recorder: (any PanelKeyRecorder)? {
-        didSet { update { $0.recording = recording } }
+    /// While there is one, it gets all keys. A click ends it, and so does everything else that hides its row.
+    private(set) var recording: ShortcutRecording? {
+        didSet {
+            // The old shortcut has to work again. This does no harm if a new one was chosen.
+            oldValue?.cancel()
+            showRecording()
+        }
     }
 
     private static let animationTime = 0.12
@@ -74,9 +67,10 @@ final class PanelView: NSView {
     /// Back to the chart, as if the panel had never been used.
     func reset() {
         endDrag(isCancelled: true)
-        recorder = nil
+        recording = nil
         update { state in
             state.page = nil
+            state.shortcutHint = nil
             state.list = nil
             state.hovered = nil
             state.pressed = nil
@@ -117,6 +111,8 @@ final class PanelView: NSView {
     // MARK: Actions
 
     private func perform(_ action: PanelAction) {
+        recording = nil
+        if state.shortcutHint != nil { update { $0.shortcutHint = nil } }
         switch action {
         case .show(let device):
             update { state in
@@ -181,7 +177,7 @@ final class PanelView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = point(event)
-        recorder = nil
+        recording = nil
         let hit = item(at: point)
         if state.list != nil, hit == nil {
             update { state in
@@ -319,19 +315,28 @@ final class PanelView: NSView {
 
     // MARK: Keyboard
 
-    private var recording: PanelState.Recording? { recorder.map { PanelState.Recording(keys: $0.keys, hint: $0.hint) } }
+    /// From now on all keys belong to a new shortcut.
+    func record(_ recording: ShortcutRecording) { self.recording = recording }
+
+    private func showRecording() {
+        update { $0.recording = recording.map { PanelState.Recording(keys: $0.keys ?? "Keine", hint: $0.hint) } }
+    }
 
     /// Returns whether the event belongs to a new shortcut.
     private func record(_ event: NSEvent) -> Bool {
-        guard let recorder else { return false }
-        let isPlain = event.modifierFlags.isDisjoint(with: Shortcut.usableModifiers)
-        if event.type == .keyDown, Int(event.keyCode) == kVK_Escape, isPlain {
-            self.recorder = nil
-            onAction(.toggle(.overlay))
-        } else {
-            recorder.handle(event)
-            update { $0.recording = recording }
+        guard let recording else { return false }
+        switch recording.handle(event) {
+        case .handled:
+            showRecording()
+            return true
+        case .chosen:
+            self.recording = nil
+            update { $0.shortcutHint = recording.hint }
+            NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [.announcement: recording.hint])
+        case .done:
+            self.recording = nil
         }
+        onAction(.endRecording)
         return true
     }
 
@@ -456,7 +461,9 @@ final class PanelView: NSView {
         if item.id.hasPrefix("adapter.") || item.id.hasPrefix("disk."), let list = PanelScene.sourceList(state) {
             update { $0.sourceScroll += distance(item.frame, in: list) }
         }
-        if let moved = self.item(item.id) { update { $0.scroll += distance(moved.frame, in: visibleBody) } }
+        guard let moved = self.item(item.id) else { return }
+        let rest = distance(moved.frame, in: visibleBody)
+        update { $0.scroll += rest }
     }
 
     enum Direction { case left, right, up, down }

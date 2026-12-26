@@ -259,8 +259,8 @@ extension PanelScene {
         if let recording = state.recording {
             buttonRow(2, id: "shortcut", "Tastenkombination", recording.hint, button: recording.keys, action: .chooseShortcut, isActive: true)
         } else {
-            let button = state.shortcut.map { "\($0)\(state.isShortcutActive ? "" : " (nicht verfügbar)")" } ?? "Tastenkombination festlegen …"
-            buttonRow(2, id: "shortcut", "Tastenkombination", "Schaltet das Overlay in allen Programmen ein und aus", button: button, action: .chooseShortcut)
+            buttonRow(2, id: "shortcut", "Tastenkombination", state.shortcutHint ?? "Schaltet das Overlay in allen Programmen ein und aus",
+                      button: state.shortcut ?? "Tastenkombination festlegen …", action: .chooseShortcut)
         }
 
         let top = Self.rowTop(3) + 20

@@ -124,7 +124,7 @@ enum PanelAction: Equatable {
 
     case choose(PanelChoice)
     case toggleSection(Section), toggleAdapter(String), toggleDisk(String)
-    case toggleOverlay, setTransparency(Double), chooseShortcut
+    case toggleOverlay, setTransparency(Double), chooseShortcut, endRecording
     /// `isFinal` is false while the mouse still holds the tab.
     case setOrder(SegmentOrder, isFinal: Bool), resetOrder
     case toggleLoginItem, update, quit
@@ -240,15 +240,16 @@ struct PanelState {
     var chip = ""
     var isOverlayOn = false
     var transparency = Overlay.standardTransparency
+    /// The keys that switch the overlay, if there are any.
     var shortcut: String?
-    /// False if macOS refused the shortcut.
-    var isShortcutActive = true
     /// While the panel waits for the keys of a new shortcut: what the button shows and what is below the title.
     struct Recording: Equatable {
         var keys: String
         var hint: String
     }
     var recording: Recording?
+    /// What became of the keys that were just chosen.
+    var shortcutHint: String?
     var startsAtLogin = false
     /// Whether the login item was switched off in System Settings.
     var needsApproval = false
