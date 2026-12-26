@@ -28,11 +28,23 @@ extension DesignImage {
     static let warmColor = NSColor.adapting(light: 0xB45300, dark: 0xFFB43D)
     static let hotColor = NSColor.adapting(light: 0xC42B1C, dark: 0xFF6B60)
 
+    enum Heat {
+        case calm, warm, hot
+
+        init(celsius: Double?) {
+            switch (celsius ?? 0).rounded() {
+            case 90...: self = .hot
+            case 80...: self = .warm
+            default: self = .calm
+            }
+        }
+    }
+
     static func color(celsius: Double?) -> NSColor {
-        switch (celsius ?? 0).rounded() {
-        case 90...: hotColor
-        case 80...: warmColor
-        default: textColor
+        switch Heat(celsius: celsius) {
+        case .hot: hotColor
+        case .warm: warmColor
+        case .calm: textColor
         }
     }
 

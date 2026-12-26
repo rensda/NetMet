@@ -405,9 +405,9 @@ final class DiskTests: XCTestCase {
 
     func testTitlesNameTheVolumes() {
         let device = ["Vendor Name": "Samsung ", "Product Name": "PSSD T7         "]
-        XCTAssertEqual(DiskNames.title(device: device, volumes: ["Backup", "Fotos"], part: "disk4"), "Samsung PSSD T7 (Backup, Fotos)")
-        XCTAssertEqual(DiskNames.title(device: ["Product Name": "APPLE SSD AP0512Z"], volumes: [], part: "disk0"), "APPLE SSD AP0512Z (disk0)")
-        XCTAssertEqual(DiskNames.title(device: ["Vendor Name": ""], volumes: [], part: nil), "Festplatte")
+        XCTAssertEqual(DiskNames.name(device: device, volumes: ["Backup", "Fotos"], part: "disk4").title, "Samsung PSSD T7 (Backup, Fotos)")
+        XCTAssertEqual(DiskNames.name(device: ["Product Name": "APPLE SSD AP0512Z"], volumes: [], part: "disk0").title, "APPLE SSD AP0512Z (disk0)")
+        XCTAssertEqual(DiskNames.name(device: ["Vendor Name": ""], volumes: [], part: nil).title, "Festplatte")
     }
 
     func testEveryDiskHasANameAndTheSystemVolumeIsOnOneOfThem() {
@@ -416,7 +416,7 @@ final class DiskTests: XCTestCase {
         print("disks: \(names), read in \(Date().timeIntervalSince(start)) s")
         XCTAssertEqual(names.keys.sorted(), DiskCounters.read().keys.sorted())
         let system = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeNameKey]).volumeName
-        XCTAssertEqual(names.values.filter { $0.contains(system ?? "?") }.count, 1)
+        XCTAssertEqual(names.values.filter { $0.places.contains(system ?? "?") }.count, 1)
     }
 
     /// Only prints the result: in a virtual machine there may be no disk that counts.

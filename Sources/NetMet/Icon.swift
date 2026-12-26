@@ -66,7 +66,8 @@ enum Icon: CaseIterable {
         }
     }
 
-    private static func path(_ outline: String, in rect: NSRect) -> NSBezierPath {
+    /// `outline` has absolute coordinates, only with the commands M, L, C and Z.
+    static func path(_ outline: String, in rect: NSRect) -> NSBezierPath {
         let scale = rect.width / grid
         let path = NSBezierPath()
         path.lineCapStyle = .round

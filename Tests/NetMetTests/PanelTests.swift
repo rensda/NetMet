@@ -1,0 +1,533 @@
+import AppKit
+import Carbon.HIToolbox
+import NetMetCore
+import XCTest
+@testable import NetMet
+
+/// Draws every page of the panel in light and dark mode. Saves the pictures if NETMET_PANEL_FOLDER is set.
+@MainActor
+final class PanelSceneTests: XCTestCase {
+    /// The same made up values as in the drafts of the panel.
+    static func demo() -> PanelState {
+        func random(_ index: Int, _ seed: Int) -> Double {
+            let value = sin(Double(index) * 12.9898 + Double(seed) * 78.233) * 43758.5
+            return value - floor(value)
+        }
+        func curve(_ value: (Int) -> Double) -> (Int) -> Double {
+            { second in
+                let place = Double(second) * 47 / 60
+                let index = min(47, Int(place)), next = min(47, index + 1)
+                return value(index) + (value(next) - value(index)) * (place - Double(index))
+            }
+        }
+        func bump(_ second: Int, _ start: Double, _ top: Double, _ end: Double) -> Double {
+            let second = Double(second)
+            if second <= start || second >= end { return 0 }
+            return second < top ? sin((second - start) / (top - start) * .pi / 2) : cos((second - top) / (end - top) * .pi / 2)
+        }
+        let down = curve { 0.06 + (random($0, 1) > 0.62 ? random($0, 3) * 0.85 : random($0, 2) * 0.1) }
+        let up = curve { 0.05 + (random($0, 7) > 0.75 ? random($0, 8) * 0.5 : random($0, 9) * 0.08) }
+        let disk = curve { $0 > 40 ? 0.2 + 0.7 * random($0, 4) : 0.03 + 0.06 * random($0, 5) }
+        let cpu = curve { 0.07 + 0.1 * random($0, 6) + ($0 > 15 && $0 < 20 ? 0.3 : 0) }
+        let gpu = curve { 0.02 + 0.03 * random($0, 11) + ($0 > 28 && $0 < 33 ? 0.18 : 0) }
+        let memory = curve { 0.41 + 0.03 * sin(Double($0) / 7) }
+        let gigabyte = Double(1 << 30)
+
+        var state = PanelState(locale: Locale(identifier: "de_DE"))
+        for second in 0...60 {
+            let isLast = second == 60
+            state.history.append(PanelSample(
+                time: Double(second),
+                network: isLast ? Rate(download: 150_000, upload: 8_750) : Rate(download: down(second) * 250_000, upload: up(second) * 187_500),
+                disk: isLast ? Rate(download: 0, upload: 800_000) : Rate(download: max(0, up(second) - 0.12) * 900_000, upload: disk(second) * 1_000_000),
+                cpu: isLast ? 0.08 : cpu(second) - 0.03, memory: isLast ? 0.43 : memory(second),
+                gpu: isLast ? 0.01 : max(0.01, gpu(second) * 1.1 - 0.02), videoMemory: 0.16 + 0.05 * bump(second, 35, 38, 46),
+                cpuTemperature: isLast ? 54 : 47 + 1.2 * sin(Double(second) / 7) + 6 * bump(second, 18, 24, 40), gpuTemperature: 45 + 6 * bump(second, 36, 42, 56),
+                power: isLast ? 8.4 : 6 + 14 * cpu(second)))
+        }
+        state.readings = Readings(cpu: 0.08, memory: MemoryUsage(used: UInt64(7.7 * gigabyte), total: UInt64(18 * gigabyte)),
+                                  gpu: GPUReading(load: 0.01, memory: MemoryUsage(used: UInt64(2.9 * gigabyte), total: UInt64(18 * gigabyte))),
+                                  temperatures: Temperatures(cpu: 54, gpu: 45), power: PowerReading(system: 8.4, input: 45.2, battery: 36.8, adapterRating: 96, isConnected: true))
+        for second in 0..<60 {
+            state.readings.history.append(state.history.samples[second + 1].network ?? .zero)
+            state.readings.diskHistory.append(state.history.samples[second + 1].disk ?? .zero)
+            state.readings.loads.cpu.append(state.history.samples[second + 1].cpu)
+            state.readings.loads.gpu.append(state.history.samples[second + 1].gpu)
+            state.readings.loads.memory.append(state.history.samples[second + 1].memory)
+        }
+        state.settings.design = .tiles
+        state.settings.icons = .ssd
+        state.settings.layout = .separate
+        state.settings.graph = .off
+        state.settings.colors = .automatic
+        state.settings.font = .system
+        state.settings.size = .standard
+        state.settings.weight = .standard
+        state.settings.bandwidthUnit = .automatic
+        state.settings.temperatureUnit = .celsius
+        state.settings.videoMemoryUnit = .gigabytes
+        state.settings.refreshRate = .one
+        state.settings.sections = Set(Section.allCases).subtracting([.power])
+        state.adapters = [PanelSource(id: "en0", name: "WLAN", detail: "en0"), PanelSource(id: "en5", name: "Thunderbolt Ethernet", detail: "en5")]
+        state.disks = [PanelSource(id: "1", name: "APPLE SSD AP0512Z", detail: "Macintosh HD"), PanelSource(id: "2", name: "Samsung PSSD T7", detail: "Backup")]
+        state.chip = "Apple M3 Pro"
+        state.version = "1.5.0"
+        state.isOverlayOn = true
+        state.startsAtLogin = true
+        state.canUpdate = true
+        return state
+    }
+
+    private static func look(_ state: PanelState) -> StatusImage {
+        let settings = state.settings
+        return StatusImage(readings: state.readings, sections: settings.sections, order: state.order, design: settings.design, icons: settings.icons, layout: settings.layout,
+                           graph: settings.graph, colors: settings.colors, font: settings.font, size: settings.size, weight: settings.weight)
+    }
+
+    /// Everything that looks different, by the name of its picture.
+    private static func states() -> [(name: String, state: PanelState)] {
+        var states: [(String, PanelState)] = []
+        func add(_ name: String, _ change: (inout PanelState) -> Void) {
+            var state = demo()
+            change(&state)
+            if state.page == .look { state.previews = DesignPreview.images(look: look(state)) }
+            if state.page == .overlay {
+                let image = look(state).make()
+                state.display = image.isTemplate ? DesignPreview.tinted(image) : image
+            }
+            states.append((name, state))
+        }
+        for device in PanelDevice.allCases { add(device.rawValue) { $0.device = device } }
+        for page in PanelPage.allCases { add(page.rawValue) { $0.page = page } }
+        add("gpu-readout") {
+            $0.device = .gpu
+            $0.mouse = NSPoint(x: 398, y: 300)
+        }
+        add("network-readout") { $0.mouse = NSPoint(x: 560, y: 300) }
+        add("network-list") {
+            $0.list = .bandwidthUnit
+            $0.hovered = PanelScene.id(entry: 3)
+        }
+        add("network-rate-list") { $0.list = .refreshRate }
+        add("network-drag") {
+            $0.order = $0.order(moving: .cpu, to: 0)
+            $0.drag = PanelDrag(device: .cpu, left: 12)
+        }
+        add("network-sum") {
+            $0.settings.layout = .combined
+            $0.settings.sections = [.network]
+        }
+        // The longest texts: many adapters with long names, a unit that does not fit the traffic.
+        add("network-crowded") { state in
+            state.adapters += [PanelSource(id: "en12", name: "Belkin USB-C 2.5 Gigabit Ethernet Adapter", detail: "en12"), PanelSource(id: "en13", name: "iPhone USB", detail: "en13", isOn: false),
+                               PanelSource(id: "en14", name: "Thunderbolt Bridge", detail: "en14")]
+            state.sourceScroll = 20
+            state.settings.bandwidthUnit = .kilobits
+            state.settings.refreshRate = .half
+            state.history.append(PanelSample(time: 61, network: Rate(download: 312_500_000, upload: 118_000_000)))
+            state.focused = "adapter.en13"
+            state.showsFocus = true
+        }
+        add("cpu-hot") { state in
+            state.device = .cpu
+            state.settings.temperatureUnit = .fahrenheit
+            state.readings.cpu = 1
+            state.readings.temperatures.cpu = 104
+            state.readings.temperatures.gpu = 84
+            state.history.append(PanelSample(time: 61, cpu: 1, cpuTemperature: 104, gpuTemperature: 84))
+            state.settings.refreshRate = .half
+        }
+        // Just started on a Mac that reports little, without a connection.
+        add("network-empty") { state in
+            state.history = PanelHistory()
+            for second in 0...12 { state.history.append(PanelSample(time: Double(second), cpu: 0.1)) }
+            state.adapters = [PanelSource(id: "en0", name: "WLAN", detail: "en0", isOn: false)]
+        }
+        add("cpu-started") { state in
+            state.device = .cpu
+            state.history = PanelHistory()
+            for second in 0...12 { state.history.append(PanelSample(time: Double(second), cpu: second == 5 ? nil : 0.1 + 0.02 * Double(second % 3), gpu: 0.02)) }
+            state.readings.temperatures = Temperatures()
+        }
+        add("network-small") { state in
+            state.height = 500
+            state.scroll = 135
+        }
+        add("look-text") { state in
+            state.page = .look
+            state.settings.design = .text
+            state.settings.graph = .mirrored
+            state.settings.colors = .tealPink
+            state.settings.font = .futura
+        }
+        add("system-update") { state in
+            state.page = .system
+            state.pendingUpdate = "1.6.0"
+            state.needsApproval = true
+            state.startsAtLogin = false
+            state.order = state.order(moving: .cpu, to: 0)
+            state.focused = "update"
+            state.showsFocus = true
+        }
+        add("overlay-off") { state in
+            state.page = .overlay
+            state.isOverlayOn = false
+            state.shortcut = "⌃⌥⇧⌘Leertaste"
+            state.isShortcutActive = false
+        }
+        add("overlay-recording") { state in
+            state.page = .overlay
+            state.recording = PanelState.Recording(keys: "⌃⌘", hint: ShortcutRecorder.hint)
+        }
+        return states
+    }
+
+    private func draw(_ state: PanelState, dark: Bool) throws -> (canvas: PanelCanvas, bitmap: NSBitmapImageRep) {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 2 * Int(PanelScene.size.width), pixelsHigh: 2 * Int(state.height), bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = NSSize(width: PanelScene.size.width, height: state.height)
+        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap)).cgContext
+        context.translateBy(x: 0, y: state.height)
+        context.scaleBy(x: 1, y: -1)
+        let canvas = PanelCanvas(context: context)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        defer { NSGraphicsContext.current = nil }
+        try XCTUnwrap(NSAppearance(named: dark ? .darkAqua : .aqua)).performAsCurrentDrawingAppearance {
+            PanelScene(state: state, canvas: canvas).draw()
+        }
+        return (canvas, bitmap)
+    }
+
+    func testDrawsEveryPage() throws {
+        let folder = ProcessInfo.processInfo.environment["NETMET_PANEL_FOLDER"].map { URL(fileURLWithPath: $0) }
+        if let folder { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        for (name, state) in Self.states() {
+            for dark in [false, true] {
+                let bitmap = try draw(state, dark: dark).bitmap
+                // The middle of the left edge is inside of the panel, the corner is not.
+                XCTAssertEqual(bitmap.colorAt(x: 6, y: bitmap.pixelsHigh / 2)?.alphaComponent ?? 0, 1, accuracy: 0.01, name)
+                XCTAssertEqual(bitmap.colorAt(x: 0, y: 0)?.alphaComponent ?? 1, 0, accuracy: 0.01, name)
+                guard let folder else { continue }
+                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try png.write(to: folder.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+    }
+
+    /// No text is cut off, runs out of the panel or covers another one.
+    func testEveryTextHasItsSpace() {
+        for (name, state) in Self.states() {
+            let canvas = PanelCanvas(context: nil)
+            PanelScene(state: state, canvas: canvas).draw()
+            let whole = NSRect(x: 1, y: 1, width: PanelScene.size.width - 2, height: state.height - 2)
+            for run in canvas.runs {
+                // Only the adapter with the very long name may be shortened.
+                if run.isShortened { XCTAssertTrue(run.text.hasPrefix("Belkin"), "\(name): \(run.text)") }
+                XCTAssertGreaterThanOrEqual(run.frame.minX, max(whole.minX, run.clip.minX), "\(name): \(run.text)")
+                XCTAssertLessThanOrEqual(run.frame.maxX, min(whole.maxX, run.clip.maxX), "\(name): \(run.text)")
+                if run.clip == .infinite { XCTAssertTrue(whole.contains(run.frame), "\(name): \(run.text) at \(run.frame)") }
+            }
+            for (index, run) in canvas.runs.enumerated() {
+                for other in canvas.runs[..<index] where other.layer == run.layer {
+                    let common = run.frame.intersection(run.clip).intersection(other.frame.intersection(other.clip))
+                    XCTAssertTrue(common.width < 1 || common.height < 1, "\(name): \(run.text) covers \(other.text)")
+                }
+            }
+        }
+    }
+
+    func testGroupsStayInsideTheirCells() {
+        for (name, state) in Self.states() where state.page != nil {
+            let canvas = PanelCanvas(context: nil)
+            PanelScene(state: state, canvas: canvas).draw()
+            for item in canvas.items where item.role == .choice && item.group != "Design" {
+                for run in canvas.runs where item.frame.contains(NSPoint(x: run.frame.midX, y: run.frame.midY)) {
+                    XCTAssertGreaterThanOrEqual(run.frame.minX, item.frame.minX + 3, "\(name): \(run.text)")
+                    XCTAssertLessThanOrEqual(run.frame.maxX, item.frame.maxX - 3, "\(name): \(run.text)")
+                }
+            }
+        }
+    }
+
+    func testEverythingHasANameAndIsUnique() {
+        for (name, state) in Self.states() {
+            let canvas = PanelCanvas(context: nil)
+            PanelScene(state: state, canvas: canvas).draw()
+            XCTAssertEqual(Set(canvas.items.map(\.id)).count, canvas.items.count, name)
+            for item in canvas.items { XCTAssertFalse(item.label.isEmpty, "\(name): \(item.id)") }
+        }
+    }
+
+    /// Every choice of the old menu is still there.
+    func testEverySettingIsReachable() {
+        var choices: Set<String> = []
+        var sections: Set<String> = []
+        for (_, state) in Self.states() {
+            let canvas = PanelCanvas(context: nil)
+            PanelScene(state: state, canvas: canvas).draw()
+            for item in canvas.items {
+                if case .choose(let choice)? = item.action { choices.insert(choice.id) }
+                if case .toggleSection(let section)? = item.action { sections.insert(section.rawValue) }
+            }
+        }
+        var expected = Set(Design.allCases.map { PanelChoice.design($0).id })
+        expected.formUnion(IconSet.allCases.map { PanelChoice.icons($0).id })
+        expected.formUnion(Layout.allCases.map { PanelChoice.layout($0).id })
+        expected.formUnion(GraphStyle.allCases.map { PanelChoice.graph($0).id })
+        expected.formUnion(ColorScheme.allCases.map { PanelChoice.colors($0).id })
+        expected.formUnion(FontStyle.allCases.map { PanelChoice.font($0).id })
+        expected.formUnion(FontSize.allCases.map { PanelChoice.size($0).id })
+        expected.formUnion(FontWeight.allCases.map { PanelChoice.weight($0).id })
+        expected.formUnion(BandwidthUnit.allCases.map { PanelChoice.bandwidthUnit($0).id })
+        expected.formUnion(TemperatureUnit.allCases.map { PanelChoice.temperatureUnit($0).id })
+        expected.formUnion(VideoMemoryUnit.allCases.map { PanelChoice.videoMemoryUnit($0).id })
+        expected.formUnion(RefreshRate.allCases.map { PanelChoice.refreshRate($0).id })
+        XCTAssertEqual(choices, expected)
+        XCTAssertEqual(sections, Set(Section.allCases.map(\.rawValue)))
+    }
+
+    func testTheLastValueOfTheDisplayStaysOn() {
+        var state = Self.demo()
+        state.settings.sections = [.network]
+        let canvas = PanelCanvas(context: nil)
+        PanelScene(state: state, canvas: canvas).draw()
+        XCTAssertEqual(canvas.items.first { $0.id == "section.network" }?.isEnabled, false)
+    }
+
+    func testEveryIconOfTheControlsIsDrawn() {
+        for icon in PanelIcon.allCases {
+            let path = icon.path(in: NSRect(x: 0, y: 0, width: 24, height: 24), lineWidth: 2)
+            XCTAssertFalse(path.isEmpty)
+            XCTAssertTrue(NSRect(x: 1, y: 1, width: 22, height: 22).contains(path.bounds), "\(icon): \(path.bounds)")
+        }
+    }
+}
+
+/// Clicks and types in the panel.
+@MainActor
+final class PanelViewTests: XCTestCase {
+    private var view: PanelView!
+    private var window: NSWindow!
+    private var actions: [PanelAction] = []
+    private var closed = 0
+
+    override func setUp() async throws {
+        view = PanelView()
+        actions = []
+        closed = 0
+        window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        view.update { $0 = PanelSceneTests.demo() }
+        view.onAction = { [weak self] in self?.actions.append($0) }
+        view.onClose = { [weak self] in self?.closed += 1 }
+    }
+
+    private func mouse(_ type: NSEvent.EventType, _ point: NSPoint) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                         context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+
+    private func center(_ id: String) throws -> NSPoint {
+        let item = try XCTUnwrap(view.items.last { $0.id == id }, id)
+        return NSPoint(x: item.frame.midX, y: item.frame.midY)
+    }
+
+    private func click(_ id: String) throws {
+        let point = try center(id)
+        view.mouseDown(with: try mouse(.leftMouseDown, point))
+        view.mouseUp(with: try mouse(.leftMouseUp, point))
+    }
+
+    private func key(_ code: Int, _ modifiers: NSEvent.ModifierFlags = [], characters: String = "") throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                       characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code)))
+    }
+
+    private func press(_ codes: Int...) throws {
+        for code in codes { view.keyDown(with: try key(code)) }
+    }
+
+    func testClicksSwitchTabsAndPages() throws {
+        try click("tab.gpu")
+        XCTAssertEqual(view.state.device, .gpu)
+        try click("page.system")
+        XCTAssertEqual(view.state.page, .system)
+        try click("page.system")
+        XCTAssertNil(view.state.page)
+        try click("page.units")
+        try click("tab.disk")
+        XCTAssertNil(view.state.page)
+        XCTAssertEqual(view.state.device, .disk)
+    }
+
+    func testClicksReachNetMet() throws {
+        try click("adapter.en5")
+        try click("section.network")
+        try click("quit")
+        XCTAssertEqual(actions, [.toggleAdapter("en5"), .toggleSection(.network), .quit])
+    }
+
+    func testAPressThatMovesAwayDoesNothing() throws {
+        view.mouseDown(with: try mouse(.leftMouseDown, center("quit")))
+        view.mouseUp(with: try mouse(.leftMouseUp, center("page.look")))
+        XCTAssertEqual(actions, [])
+    }
+
+    func testAListOpensAndCloses() throws {
+        try click("list.bandwidthUnit")
+        XCTAssertEqual(view.state.list, .bandwidthUnit)
+        // Only closes the list. What is behind it does not react.
+        let quit = try XCTUnwrap(view.items.last { $0.id == "quit" }).frame
+        view.mouseDown(with: try mouse(.leftMouseDown, NSPoint(x: quit.midX, y: quit.midY)))
+        view.mouseUp(with: try mouse(.leftMouseUp, NSPoint(x: quit.midX, y: quit.midY)))
+        XCTAssertNil(view.state.list)
+        XCTAssertFalse(actions.contains(.quit))
+        try click("list.bandwidthUnit")
+        try click(PanelScene.id(entry: 3))
+        XCTAssertNil(view.state.list)
+        XCTAssertEqual(actions.last, .choose(.bandwidthUnit(BandwidthUnit.allCases[3])))
+    }
+
+    func testDraggingATabChangesTheOrder() throws {
+        let start = try center("tab.cpu")
+        view.mouseDown(with: try mouse(.leftMouseDown, start))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, NSPoint(x: start.x + 2, y: start.y)))
+        XCTAssertNil(view.state.drag)
+        view.mouseDragged(with: try mouse(.leftMouseDragged, NSPoint(x: 40, y: start.y)))
+        XCTAssertEqual(view.state.devices.first, .cpu)
+        XCTAssertEqual(actions, [.setOrder(view.state.order, isFinal: false)])
+        view.mouseUp(with: try mouse(.leftMouseUp, NSPoint(x: 40, y: start.y)))
+        XCTAssertNil(view.state.drag)
+        XCTAssertEqual(actions.last, .setOrder(view.state.order, isFinal: true))
+        // Another tab was selected before, and it still is.
+        XCTAssertEqual(view.state.device, .network)
+    }
+
+    func testEscapeBringsTheOldOrderBack() throws {
+        let start = try center("tab.memory")
+        view.mouseDown(with: try mouse(.leftMouseDown, start))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, NSPoint(x: 40, y: start.y)))
+        try press(kVK_Escape)
+        XCTAssertEqual(view.state.devices, PanelDevice.allCases)
+        XCTAssertEqual(actions.last, .setOrder(SegmentOrder(), isFinal: true))
+        view.mouseUp(with: try mouse(.leftMouseUp, NSPoint(x: 40, y: start.y)))
+        XCTAssertEqual(view.state.device, .network)
+        XCTAssertEqual(closed, 0)
+        try press(kVK_Escape)
+        XCTAssertEqual(closed, 1)
+    }
+
+    func testTheKeyboardReachesEverything() throws {
+        try press(kVK_Tab)
+        XCTAssertEqual(view.state.focused, "tab.network")
+        try press(kVK_RightArrow, kVK_RightArrow)
+        XCTAssertEqual(view.state.device, .cpu)
+        var stops: [String] = []
+        for _ in 0..<20 {
+            try press(kVK_Tab)
+            let focused = try XCTUnwrap(view.state.focused)
+            if focused == "tab.cpu" { break }
+            stops.append(focused)
+        }
+        XCTAssertEqual(stops, ["list.refreshRate", "section.cpu", "section.cpuTemperature", "temperatureUnit.celsius", "page.look", "page.units", "page.overlay", "page.system", "quit"])
+        view.keyDown(with: try key(kVK_Tab, .shift))
+        XCTAssertEqual(view.state.focused, "quit")
+        try press(kVK_Space)
+        XCTAssertEqual(actions.last, .quit)
+    }
+
+    func testTheKeyboardUsesLists() throws {
+        try press(kVK_Tab, kVK_Tab, kVK_Space)
+        XCTAssertEqual(view.state.list, .refreshRate)
+        XCTAssertEqual(view.state.hovered, PanelScene.id(entry: 1))
+        try press(kVK_DownArrow, kVK_Return)
+        XCTAssertNil(view.state.list)
+        XCTAssertEqual(actions.last, .choose(.refreshRate(.two)))
+        try press(kVK_Space, kVK_Escape)
+        XCTAssertNil(view.state.list)
+        XCTAssertEqual(closed, 0)
+    }
+
+    func testArrowsMoveThroughRows() {
+        // Three in the first row, two in the second one.
+        let frames = [0, 1, 2, 3, 4].map { NSRect(x: CGFloat($0 % 3) * 100, y: CGFloat($0 / 3) * 50, width: 90, height: 40) }
+        XCTAssertEqual(PanelView.neighbor(of: 1, .down, in: frames), 4)
+        XCTAssertEqual(PanelView.neighbor(of: 2, .down, in: frames), 4)
+        XCTAssertEqual(PanelView.neighbor(of: 3, .up, in: frames), 0)
+        XCTAssertNil(PanelView.neighbor(of: 1, .up, in: frames))
+        XCTAssertEqual(PanelView.neighbor(of: 2, .right, in: frames), 3)
+        XCTAssertEqual(PanelView.neighbor(of: 0, .down, in: Array(frames.prefix(3))), 1)
+    }
+
+    func testTheSliderSetsWholePercent() throws {
+        try click("page.overlay")
+        let frame = try XCTUnwrap(view.items.first { $0.id == "transparency" }).frame
+        view.mouseDown(with: try mouse(.leftMouseDown, NSPoint(x: frame.minX + 120, y: frame.midY)))
+        XCTAssertEqual(actions.last, .setTransparency(0.45))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, NSPoint(x: frame.maxX + 50, y: frame.midY)))
+        XCTAssertEqual(actions.last, .setTransparency(0.9))
+        view.mouseUp(with: try mouse(.leftMouseUp, NSPoint(x: frame.maxX + 50, y: frame.midY)))
+        // The first key only shows the focus.
+        try press(kVK_LeftArrow, kVK_LeftArrow, kVK_PageDown)
+        XCTAssertEqual(view.state.transparency, 0.79, accuracy: 0.001)
+        XCTAssertEqual(view.state.page, .overlay)
+    }
+
+    func testTheMarkFollowsTheMouse() throws {
+        view.mouseMoved(with: try mouse(.mouseMoved, NSPoint(x: 300, y: 300)))
+        XCTAssertEqual(view.state.mouse, NSPoint(x: 300, y: 300))
+        view.mouseMoved(with: try mouse(.mouseMoved, NSPoint(x: 300, y: 500)))
+        XCTAssertNil(view.state.mouse)
+    }
+
+    func testCommandQQuits() throws {
+        XCTAssertTrue(view.performKeyEquivalent(with: try key(kVK_ANSI_Q, .command, characters: "q")))
+        XCTAssertEqual(actions, [.quit])
+    }
+
+    private final class Recorder: PanelKeyRecorder {
+        var keys = "Keine"
+        var hint = "Tasten drücken"
+        var codes: [Int] = []
+
+        func handle(_ event: NSEvent) {
+            codes.append(Int(event.keyCode))
+            keys = "⌘Q"
+        }
+    }
+
+    func testAShortcutBeingRecordedGetsAllKeys() throws {
+        let recorder = Recorder()
+        try click("page.overlay")
+        view.recorder = recorder
+        XCTAssertEqual(view.state.recording, PanelState.Recording(keys: "Keine", hint: "Tasten drücken"))
+        XCTAssertTrue(view.performKeyEquivalent(with: try key(kVK_ANSI_Q, .command, characters: "q")))
+        try press(kVK_Tab, kVK_F5)
+        XCTAssertEqual(recorder.codes, [kVK_ANSI_Q, kVK_Tab, kVK_F5])
+        XCTAssertEqual(view.state.recording?.keys, "⌘Q")
+        XCTAssertFalse(actions.contains(.quit))
+        // Escape ends the recording, but not the panel.
+        try press(kVK_Escape)
+        XCTAssertNil(view.recorder)
+        XCTAssertNil(view.state.recording)
+        XCTAssertEqual(closed, 0)
+        try press(kVK_Escape)
+        XCTAssertEqual(closed, 1)
+    }
+
+    func testVoiceOverFindsAndPressesEverything() throws {
+        let elements = try XCTUnwrap(view.accessibilityChildren() as? [NSAccessibilityElement])
+        XCTAssertEqual(elements.count, view.items.count)
+        for element in elements { XCTAssertNotNil(element.accessibilityRole()) }
+        let tab = try XCTUnwrap(elements.first { $0.accessibilityLabel()?.hasPrefix("GPU") == true })
+        XCTAssertEqual(tab.accessibilityValue() as? Int, 0)
+        XCTAssertTrue(tab.accessibilityPerformPress())
+        XCTAssertEqual(view.state.device, .gpu)
+        // The same object as before, now selected.
+        let again = try XCTUnwrap(view.accessibilityChildren() as? [NSAccessibilityElement])
+        XCTAssertTrue(again.contains { $0 === tab })
+        XCTAssertEqual(tab.accessibilityValue() as? Int, 1)
+    }
+}

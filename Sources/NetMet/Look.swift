@@ -1,7 +1,7 @@
 import AppKit
 import NetMetCore
 
-/// One of a fixed set of choices, stored in the user defaults and shown as a submenu.
+/// One of a fixed set of choices, stored in the user defaults and shown in the panel.
 protocol MenuChoice: CaseIterable, RawRepresentable where RawValue == String {
     static var defaultsKey: String { get }
     static var standard: Self { get }

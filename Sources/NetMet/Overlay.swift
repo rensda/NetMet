@@ -10,6 +10,8 @@ final class Overlay {
     private static let enabledKey = "overlay"
     private static let originKey = "overlayOrigin"
     static let padding = NSSize(width: 8, height: 4)
+    static let background = NSColor(white: 0.08, alpha: 0.85)
+    static let radius: CGFloat = 8
     /// Clear of the menu bar, also next to a notch.
     static let topMargin: CGFloat = 44
 
@@ -17,8 +19,10 @@ final class Overlay {
     private let content = OverlayView()
     private let defaults: UserDefaults
 
-    /// `menu` opens with a right click.
-    init(menu: NSMenu, defaults: UserDefaults = .standard) {
+    /// Called with every click on the overlay. `isSecondary` is true for the right mouse button.
+    var onClick: (_ isSecondary: Bool) -> Void = { _ in }
+
+    init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.level = .statusBar
@@ -30,7 +34,7 @@ final class Overlay {
         // Its background is dark, whatever the menu bar looks like.
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.contentView = content
-        content.menu = menu
+        content.onClick = { [weak self] in self?.onClick($0) }
         content.onMoved = { [weak self] in
             guard let self else { return }
             defaults.set(NSStringFromPoint(panel.frame.origin), forKey: Self.originKey)
@@ -86,6 +90,7 @@ final class Overlay {
 /// The dark background with the display on it. The mouse can drag it.
 private final class OverlayView: NSView {
     var onMoved: () -> Void = {}
+    var onClick: (Bool) -> Void = { _ in }
     private let imageView = NSImageView()
     /// Where the mouse holds the window.
     private var grip: NSPoint?
@@ -96,8 +101,8 @@ private final class OverlayView: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 0.08, alpha: 0.85).cgColor
-        layer?.cornerRadius = 8
+        layer?.backgroundColor = Overlay.background.cgColor
+        layer?.cornerRadius = Overlay.radius
         imageView.imageScaling = .scaleNone
         // Only colors template images.
         imageView.contentTintColor = .white
@@ -116,7 +121,12 @@ private final class OverlayView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func rightMouseDown(with event: NSEvent) { onClick(true) }
+
     override func mouseDown(with event: NSEvent) {
+        let isSecondary = event.modifierFlags.contains(.control)
+        onClick(isSecondary)
+        guard !isSecondary else { return }
         grip = event.locationInWindow
         hasMoved = false
     }
@@ -131,41 +141,5 @@ private final class OverlayView: NSView {
     override func mouseUp(with event: NSEvent) {
         grip = nil
         if hasMoved { onMoved() }
-    }
-}
-
-/// A slider inside the menu, with its value above it.
-final class TransparencySlider: NSView {
-    private let label = NSTextField(labelWithString: "")
-    private let slider = NSSlider()
-    private let onChange: (Double) -> Void
-
-    init(value: Double, onChange: @escaping (Double) -> Void) {
-        self.onChange = onChange
-        super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 48))
-        label.font = .menuFont(ofSize: 0)
-        label.frame = NSRect(x: 22, y: 26, width: 224, height: 18)
-        slider.frame = NSRect(x: 20, y: 4, width: 226, height: 20)
-        slider.maxValue = Overlay.maximumTransparency
-        slider.doubleValue = value
-        slider.isContinuous = true
-        slider.target = self
-        slider.action = #selector(changed)
-        slider.setAccessibilityLabel("Transparenz")
-        addSubview(label)
-        addSubview(slider)
-        showValue()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    private func showValue() {
-        label.stringValue = "Transparenz: \(Int((slider.doubleValue * 100).rounded())) %"
-    }
-
-    @objc private func changed() {
-        showValue()
-        onChange(slider.doubleValue)
     }
 }
