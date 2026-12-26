@@ -77,7 +77,8 @@ struct PanelChart {
     var series: [Series]
     var isMirrored: Bool { series.contains { $0.side != .whole } }
 
-    init(_ device: PanelDevice, _ state: PanelState) {
+    /// `isSum` adds up both directions, whatever the settings say.
+    init(_ device: PanelDevice, _ state: PanelState, isSum: Bool? = nil) {
         let samples = state.history.samples
         let reported = state.history.reported
         let percent = Axis(unit: "%", labels: ["100", "75", "50", "25", "0"])
@@ -105,10 +106,10 @@ struct PanelChart {
 
         switch device {
         case .network:
-            (left, series) = rates(samples.map(\.network), unit: state.settings.bandwidthUnit, isSum: state.settings.layout == .combined,
+            (left, series) = rates(samples.map(\.network), unit: state.settings.bandwidthUnit, isSum: isSum ?? (state.settings.layout == .combined),
                                    upper: ("Upload", "↑ Upload"), lower: ("Download", "↓ Download"), flipped: false)
         case .disk:
-            (left, series) = rates(samples.map(\.disk), unit: .automaticBytes, isSum: false, upper: ("Liest", "Liest"), lower: ("Schreibt", "Schreibt"), flipped: true)
+            (left, series) = rates(samples.map(\.disk), unit: .automaticBytes, isSum: isSum ?? false, upper: ("Liest", "Liest"), lower: ("Schreibt", "Schreibt"), flipped: true)
         case .cpu:
             let loads = samples.map(\.cpu)
             left = percent

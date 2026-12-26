@@ -47,7 +47,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private lazy var overlayShortcut = OverlayShortcut { [weak self] shortcut in
         HotKey(shortcut) { self?.toggleOverlay() }
     }
-    private lazy var shortcutPanel = ShortcutPanel(shortcut: overlayShortcut)
     private var adapterNames: [String: String] = [:]
     private var diskNames: [String: DiskName] = [:]
     /// What was connected when the names were read.
@@ -305,8 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             state.chip = chip
             state.isOverlayOn = overlay.isEnabled
             state.transparency = overlay.transparency
-            state.shortcut = overlayShortcut.shortcut?.title
-            state.isShortcutActive = overlayShortcut.isActive
+            state.shortcut = overlayShortcut.keys
             state.startsAtLogin = loginItem == .enabled
             state.needsApproval = loginItem == .requiresApproval
             state.version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"
@@ -324,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
 
     private func perform(_ action: PanelAction) {
         switch action {
-        case .show, .toggle, .open:
+        case .show, .toggle, .open, .endRecording:
             updatePanel()
         case .choose(let choice):
             choice.save()
@@ -349,8 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         case .setTransparency(let transparency):
             overlay.transparency = transparency
         case .chooseShortcut:
-            // The window gets the keyboard, so the panel closes.
-            shortcutPanel.show()
+            panel.view.record(ShortcutRecording(shortcut: overlayShortcut))
         case .setOrder(let order, let isFinal):
             segmentOrder = order
             if isFinal { segmentOrder.save() }

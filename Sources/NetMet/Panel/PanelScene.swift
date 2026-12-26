@@ -117,6 +117,11 @@ struct PanelScene {
                 }
             }
             tab(device, in: frame, isSelected: device == selected)
+        }
+        // The keyboard and VoiceOver go from left to right.
+        for (index, device) in devices.enumerated() {
+            var frame = Self.tabFrame(index, of: devices.count)
+            if let x = state.tabPositions[device] { frame.origin.x = x }
             let summary = state.summary(of: device).map(\.text).joined(separator: ", ")
             canvas.add(PanelItem(id: Self.id(device), role: .tab, frame: frame, label: device.title, value: summary, action: .show(device),
                                  isOn: device == selected, group: "tabs", focusRadius: 6))
@@ -180,7 +185,8 @@ struct PanelScene {
     /// The first curve of a device, or both if they are mirrored.
     private func miniature(_ device: PanelDevice, _ color: NSColor, width: CGFloat) {
         let height: CGFloat = 26
-        let chart = PanelChart(device, state)
+        // The tab has one value for reading and writing together, and so has its curve.
+        let chart = PanelChart(device, state, isSum: device == .disk ? true : nil)
         let ages = state.history.ages
         canvas.shifted(visible: NSRect(x: 0, y: -1, width: width, height: height + 2)) {
             for series in chart.isMirrored ? chart.series : Array(chart.series.prefix(1)) {

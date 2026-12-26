@@ -172,12 +172,16 @@ final class PanelSceneTests: XCTestCase {
         add("overlay-off") { state in
             state.page = .overlay
             state.isOverlayOn = false
-            state.shortcut = "⌃⌥⇧⌘Leertaste"
-            state.isShortcutActive = false
+            state.shortcut = "⌃⌥⇧⌘Leertaste (nicht verfügbar)"
         }
         add("overlay-recording") { state in
             state.page = .overlay
-            state.recording = PanelState.Recording(keys: "⌃⌘", hint: ShortcutRecorder.hint)
+            state.recording = PanelState.Recording(keys: "⌃⌘", hint: ShortcutRecording.hint)
+        }
+        // The longest text next to the longest keys.
+        add("overlay-refused") { state in
+            state.page = .overlay
+            state.recording = PanelState.Recording(keys: "⌃⌥⇧⌘Leertaste (nicht verfügbar)", hint: ShortcutRecording.refusedHint)
         }
         return states
     }
@@ -340,8 +344,8 @@ final class PanelViewTests: XCTestCase {
         view.mouseUp(with: try mouse(.leftMouseUp, point))
     }
 
-    private func key(_ code: Int, _ modifiers: NSEvent.ModifierFlags = [], characters: String = "") throws -> NSEvent {
-        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+    private func key(_ code: Int, _ modifiers: NSEvent.ModifierFlags = [], characters: String = "", type: NSEvent.EventType = .keyDown) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                        characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code)))
     }
 
@@ -487,34 +491,83 @@ final class PanelViewTests: XCTestCase {
         XCTAssertEqual(actions, [.quit])
     }
 
-    private final class Recorder: PanelKeyRecorder {
-        var keys = "Keine"
-        var hint = "Tasten drücken"
-        var codes: [Int] = []
-
-        func handle(_ event: NSEvent) {
-            codes.append(Int(event.keyCode))
-            keys = "⌘Q"
+    /// A shortcut that is already chosen, and what macOS has registered. It works like in the app.
+    private func startRecording() throws -> (shortcut: OverlayShortcut, isRegistered: () -> Bool) {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "PanelViewTests"))
+        defaults.removePersistentDomain(forName: "PanelViewTests")
+        weak var registration: NSObject?
+        let shortcut = OverlayShortcut(defaults: defaults) { _ in
+            let new = NSObject()
+            registration = new
+            return new
         }
+        XCTAssertTrue(shortcut.choose(try XCTUnwrap(Shortcut(keyCode: 40, modifiers: [.control, .command], key: "K"))))
+        view.onAction = { [weak self] action in
+            guard let self else { return }
+            actions.append(action)
+            if action == .chooseShortcut { view.record(ShortcutRecording(shortcut: shortcut)) }
+            view.update { $0.shortcut = shortcut.keys }
+        }
+        try click("page.overlay")
+        XCTAssertTrue(registration != nil)
+        try click("shortcut")
+        XCTAssertEqual(view.state.recording, PanelState.Recording(keys: "⌃⌘K", hint: ShortcutRecording.hint))
+        XCTAssertTrue(registration == nil, "the old shortcut would switch the overlay")
+        return (shortcut, { registration != nil })
     }
 
     func testAShortcutBeingRecordedGetsAllKeys() throws {
-        let recorder = Recorder()
-        try click("page.overlay")
-        view.recorder = recorder
-        XCTAssertEqual(view.state.recording, PanelState.Recording(keys: "Keine", hint: "Tasten drücken"))
+        let (shortcut, isRegistered) = try startRecording()
         XCTAssertTrue(view.performKeyEquivalent(with: try key(kVK_ANSI_Q, .command, characters: "q")))
-        try press(kVK_Tab, kVK_F5)
-        XCTAssertEqual(recorder.codes, [kVK_ANSI_Q, kVK_Tab, kVK_F5])
         XCTAssertEqual(view.state.recording?.keys, "⌘Q")
         XCTAssertFalse(actions.contains(.quit))
-        // Escape ends the recording, but not the panel.
-        try press(kVK_Escape)
-        XCTAssertNil(view.recorder)
+        // Tab does not move the focus.
+        view.keyDown(with: try key(kVK_Tab, .control))
+        XCTAssertEqual(view.state.recording?.keys, "⌃⇥")
+        view.keyUp(with: try key(kVK_Tab, .control, type: .keyUp))
         XCTAssertNil(view.state.recording)
+        XCTAssertEqual(view.state.shortcut, "⌃⇥")
+        XCTAssertEqual(view.state.shortcutHint, ShortcutRecording.savedHint)
+        XCTAssertEqual(shortcut.shortcut?.title, "⌃⇥")
+        XCTAssertTrue(isRegistered())
+        // The hint goes with the next click.
+        try click("page.overlay")
+        XCTAssertNil(view.state.shortcutHint)
+    }
+
+    func testEscapeEndsOnlyTheRecording() throws {
+        let (shortcut, isRegistered) = try startRecording()
+        try press(kVK_Escape)
+        XCTAssertNil(view.state.recording)
+        XCTAssertEqual(view.state.page, .overlay)
+        XCTAssertEqual(shortcut.shortcut?.title, "⌃⌘K")
+        XCTAssertTrue(isRegistered())
         XCTAssertEqual(closed, 0)
         try press(kVK_Escape)
         XCTAssertEqual(closed, 1)
+    }
+
+    func testTheOldShortcutWorksAgainWithoutTheRow() throws {
+        let clicked = try startRecording()
+        try click("page.system")
+        XCTAssertNil(view.state.recording)
+        XCTAssertTrue(clicked.isRegistered())
+
+        // The same as closing the panel.
+        view.reset()
+        let closed = try startRecording()
+        view.reset()
+        XCTAssertNil(view.state.recording)
+        XCTAssertTrue(closed.isRegistered())
+    }
+
+    func testDeleteRemovesTheShortcut() throws {
+        let (shortcut, isRegistered) = try startRecording()
+        try press(kVK_Delete)
+        XCTAssertNil(shortcut.shortcut)
+        XCTAssertNil(view.state.shortcut)
+        XCTAssertEqual(view.state.shortcutHint, ShortcutRecording.removedHint)
+        XCTAssertFalse(isRegistered())
     }
 
     func testVoiceOverFindsAndPressesEverything() throws {
