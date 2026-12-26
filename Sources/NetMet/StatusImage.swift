@@ -5,6 +5,7 @@ import NetMetCore
 struct StatusImage {
     var readings: Readings
     var sections = Set(Section.allCases)
+    var order = SegmentOrder()
     /// Shows a dot at the right edge.
     var badge = false
     var design = Design.standard
@@ -37,23 +38,35 @@ struct StatusImage {
         design == .text ? makeText() : DesignImage(look: self).make()
     }
 
-    private func makeText() -> NSImage {
-        var x = showsGraph ? Self.graphWidth + Self.gap : 0
-        var placed: [(column: Column, x: CGFloat, width: CGFloat)] = []
-        for column in columns {
+    /// The groups that `make` draws, from left to right.
+    var slots: [SegmentSlot] {
+        design == .text ? placedColumns.map(\.slot) : DesignImage(look: self).slots
+    }
+
+    /// `x` and `width` are those of the text. The network column starts with the graph.
+    private var placedColumns: [(column: Column, x: CGFloat, width: CGFloat, slot: SegmentSlot)] {
+        var left: CGFloat = 0
+        return columns.map { column in
+            let x = left + (showsGraph && column.segments == [.network] ? Self.graphWidth + Self.gap : 0)
             let width = column.width(font: fittingFont(isLarge: column.isLarge))
-            placed.append((column, x, width))
-            x += width + Self.columnGap
+            let slot = SegmentSlot(segments: column.segments, x: left, width: x + width - left)
+            left = x + width + Self.columnGap
+            return (column, x, width, slot)
         }
-        let textEnd = x - Self.columnGap
+    }
+
+    private func makeText() -> NSImage {
+        let placed = placedColumns
+        let textEnd = placed.last.map { $0.x + $0.width } ?? 0
+        let graphLeft = placed.first { $0.column.segments == [.network] }?.slot.x ?? 0
         let imageSize = NSSize(width: textEnd + (badge ? 8 : 0), height: Self.height)
 
         let image = NSImage(size: imageSize, flipped: false) { _ in
             if showsGraph {
-                let area = NSRect(x: 0.5, y: 3, width: Self.graphWidth - 1, height: Self.height - 6)
+                let area = NSRect(x: graphLeft + 0.5, y: 3, width: Self.graphWidth - 1, height: Self.height - 6)
                 NetworkGraph(look: self, area: area, primary: colors.primary, secondary: colors.secondary).draw()
             }
-            for (column, x, width) in placed {
+            for (column, x, width, _) in placed {
                 let lineHeight = Self.height / CGFloat(column.lines.count)
                 for (index, line) in column.lines.enumerated() {
                     let y = Self.height - CGFloat(index + 1) * lineHeight
@@ -95,16 +108,18 @@ struct StatusImage {
         var labelSamples: [Label] = []
         /// Whether the text uses the height of both lines.
         var isLarge = false
+        /// Moved together.
+        var segments: [Segment]
     }
 
     /// Also what VoiceOver reads in every design.
     var columns: [Column] {
         var columns: [Column] = []
         if sections.contains(.network) {
-            columns.append(Column(lines: networkLines, samples: ["99,9 Mbit/s", "99,9 Gbit/s", "999 kbit/s"], isLarge: layout == .combined))
+            columns.append(Column(lines: networkLines, samples: ["99,9 Mbit/s", "99,9 Gbit/s", "999 kbit/s"], isLarge: layout == .combined, segments: [.network]))
         }
         if sections.contains(.disk) {
-            columns.append(Column(lines: diskLines, samples: ["99,9 MB/s", "99,9 GB/s", "999 kB/s"]))
+            columns.append(Column(lines: diskLines, samples: ["99,9 MB/s", "99,9 GB/s", "999 kB/s"], segments: [.disk]))
         }
 
         let pairs = [
@@ -122,9 +137,9 @@ struct StatusImage {
                 lines.append(Line(label: .symbol("powerplug.fill"), text: watts(power.input), name: "Netzteil liefert", color: colors.primary))
             }
             // Always small, so that plugging in the cable does not resize the text.
-            columns.append(Column(lines: lines, samples: ["99,9 W", "– W"], labelSamples: [.symbol("powerplug.fill")]))
+            columns.append(Column(lines: lines, samples: ["99,9 W", "– W"], labelSamples: [.symbol("powerplug.fill")], segments: [.power]))
         }
-        return columns
+        return order.sorted(columns, by: \.segments)
     }
 
     private typealias Value = (section: Section, label: String, text: String)
@@ -132,10 +147,12 @@ struct StatusImage {
     /// Two values that belong together, or just one of them in a larger size. Nil if both are switched off.
     private func pair(_ upper: Value, _ lower: Value, samples: [String]) -> Column? {
         var lines: [Line] = []
+        var segments: [Segment] = []
         for (value, color) in [(upper, colors.secondary), (lower, colors.primary)] where sections.contains(value.section) {
             lines.append(Line(label: .text(value.label), text: value.text, name: value.section.title, color: color))
+            if !segments.contains(value.section.segment) { segments.append(value.section.segment) }
         }
-        return lines.isEmpty ? nil : Column(lines: lines, samples: samples, isLarge: lines.count == 1)
+        return lines.isEmpty ? nil : Column(lines: lines, samples: samples, isLarge: lines.count == 1, segments: segments)
     }
 
     /// Not every font has digits of equal width. Up to 199 °C or 299 °F, no text is wider than all of these.

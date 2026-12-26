@@ -452,6 +452,36 @@ final class StatusImageTests: XCTestCase {
         }
     }
 
+    func testEveryDesignFollowsTheOrder() {
+        let order = SegmentOrder([.cpu, .memory, .network])
+        let sections: Set<Section> = [.network, .disk, .cpu, .memory]
+        for design in Design.allCases {
+            var look = StatusImage(readings: readings(), sections: sections, design: design)
+            let before = look.slots
+            let segments = before.flatMap(\.segments)
+            XCTAssertEqual(segments, [.network, .disk, .cpu, .memory], "\(design)")
+            let width = look.make().size.width
+            look.order = order
+            XCTAssertEqual(look.slots.flatMap(\.segments), [.cpu, .memory, .network, .disk], "\(design)")
+            XCTAssertEqual(look.slots.map(\.width).sorted(), before.map(\.width).sorted(), "\(design)")
+            XCTAssertEqual(look.make().size.width, width, "\(design)")
+            XCTAssertEqual(look.slots.last.map { $0.x + $0.width }, width, "\(design)")
+            XCTAssertEqual(look.make().highlighting(look.slots[0]).isTemplate, look.make().isTemplate)
+        }
+    }
+
+    func testTheGraphMovesWithTheBandwidth() throws {
+        var look = StatusImage(readings: readings(), sections: [.network, .power], design: .text)
+        let first = try XCTUnwrap(look.slots.first)
+        look.order = SegmentOrder([.power, .network])
+        let last = try XCTUnwrap(look.slots.last)
+        XCTAssertEqual(last.segments, [.network])
+        XCTAssertEqual(last.width, first.width)
+        look.graph = .off
+        XCTAssertLessThan(try XCTUnwrap(look.slots.last).width, last.width)
+        XCTAssertEqual(look.columns.map(\.segments), [[.power], [.network]])
+    }
+
     /// Draws every design on a light and a dark bar. Saves the picture if NETMET_LOOKS_FILE is set.
     @MainActor
     func testDrawsEveryLook() throws {

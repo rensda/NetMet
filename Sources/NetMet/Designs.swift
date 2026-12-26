@@ -73,7 +73,7 @@ extension DesignImage {
     // MARK: Groups
 
     var groups: [Group] {
-        [network, disk, cpu, gpu, memory, power].compactMap { $0 }
+        look.order.sorted([network, disk, cpu, gpu, memory, power].compactMap { $0 }) { [$0.segment] }
     }
 
     private func shows(_ section: Section) -> Bool { look.sections.contains(section) }
@@ -107,7 +107,7 @@ extension DesignImage {
         case .iconsAbove: .column([graph, .row(rates, gap: Self.cellGap)], isCentered: true)
         default: .row([graph, .column(rates, isCentered: false)], gap: Self.iconGap)
         }
-        return Group(content, color: color(.network), curve: curve(history, minimum: NetworkGraph.minimumScale))
+        return Group(.network, content, color: color(.network), curve: curve(history, minimum: NetworkGraph.minimumScale))
     }
 
     /// The network graph or, if it is switched off, a globe.
@@ -134,7 +134,7 @@ extension DesignImage {
         let rates = [rate(.up, \.download), rate(.down, \.upload)]
         let content: Element = look.design == .iconsAbove ? above(.disk, .disk, .row(rates, gap: Self.cellGap))
             : .row([icon(.disk, .disk), .column(rates, isCentered: false)], gap: Self.iconGap)
-        return Group(content, color: color(.disk), curve: curve(history, minimum: Self.minimumDiskScale))
+        return Group(.disk, content, color: color(.disk), curve: curve(history, minimum: Self.minimumDiskScale))
     }
 
     /// A load, how it is shown and its last values.
@@ -197,7 +197,7 @@ extension DesignImage {
         default:
             content = .row([icon, column], gap: Self.iconGap)
         }
-        return Group(content, color: color(device), curve: usages.first?.history ?? [], loads: usages.map(\.load))
+        return Group(device == .cpu ? .cpu : .gpu, content, color: color(device), curve: usages.first?.history ?? [], loads: usages.map(\.load))
     }
 
     private var memory: Group? {
@@ -212,7 +212,7 @@ extension DesignImage {
         case .rings: .row([ring(share, .memory, around: number), icon(.memory, .memory, size: 1.29)], gap: Self.iconGap)
         case .icons, .glass, .colorTiles: .row([icon(.memory, .memory), value], gap: Self.iconGap)
         }
-        return Group(content, color: color(.memory), curve: look.readings.loads.memory.values, loads: [Load(share: share, isProcessor: false)])
+        return Group(.memory, content, color: color(.memory), curve: look.readings.loads.memory.values, loads: [Load(share: share, isProcessor: false)])
     }
 
     private var power: Group? {
@@ -222,7 +222,7 @@ extension DesignImage {
         }
         var rows = [watts(.bolt, look.readings.power?.system)]
         if let power = look.readings.power, power.isConnected { rows.append(watts(.plug, power.input)) }
-        var group = Group(.column(rows, isCentered: false))
+        var group = Group(.power, .column(rows, isCentered: false))
         // Always small, so that plugging in the cable does not resize the text.
         group.isLarge = false
         return group

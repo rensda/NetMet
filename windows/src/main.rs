@@ -10,6 +10,7 @@ mod look;
 mod measure;
 mod overlay;
 mod preview;
+mod segments;
 mod sensors;
 mod sources;
 mod space;
@@ -23,6 +24,7 @@ use icons::IconSet;
 use look::{Choice, Colors, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, VideoMemoryUnit, Weight};
 use measure::{CpuMeter, Formatter, Memory, Power, RateHistory, RateMeter, TemperatureUnit, percent};
 use overlay::Overlay;
+use segments::{Drag, Order, Slot};
 use sensors::Service;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -35,6 +37,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LO
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCSTR, PCWSTR, Result, w};
@@ -76,6 +79,9 @@ struct App {
     gpu_reader: GpuReader,
     readings: Readings,
     menu_is_open: bool,
+    /// Where the groups in the taskbar are.
+    slots: Vec<Slot>,
+    drag: Option<Drag>,
 }
 
 /// What a menu item does.
@@ -84,6 +90,7 @@ enum Action {
     Adapter(String),
     Disk(String),
     Section(Section),
+    ResetOrder,
     Design(Design),
     IconSet(IconSet),
     Layout(Layout),
@@ -176,6 +183,8 @@ fn main() -> Result<()> {
                 loads: Loads::default(),
             },
             menu_is_open: false,
+            slots: Vec::new(),
+            drag: None,
         };
         app.measure();
         app.start_timer();
@@ -251,7 +260,32 @@ unsafe extern "system" fn main_procedure(window: HWND, message: u32, wparam: WPA
 
 unsafe extern "system" fn taskbar_procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
-        WM_LBUTTONUP | WM_RBUTTONUP => {
+        WM_LBUTTONDOWN => {
+            with_app(|app| app.drag = Drag::new(&app.slots, mouse_x(lparam), &app.look.order));
+            // Keeps the mouse messages coming when it leaves the display.
+            // SAFETY: The window belongs to this thread.
+            unsafe { SetCapture(window) };
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            with_app(|app| app.follow_mouse(mouse_x(lparam)));
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            let was_dragged = with_app(App::drop_segment).unwrap_or(false);
+            // SAFETY: Plain call. It sends WM_CAPTURECHANGED, which finds no drag any more.
+            let _ = unsafe { ReleaseCapture() };
+            if !was_dragged {
+                open_menu();
+            }
+            return LRESULT(0);
+        }
+        // Something else took the mouse away. After a normal end there is nothing left to do.
+        WM_CAPTURECHANGED => {
+            with_app(App::cancel_drag);
+            return LRESULT(0);
+        }
+        WM_RBUTTONUP => {
             open_menu();
             return LRESULT(0);
         }
@@ -260,6 +294,11 @@ unsafe extern "system" fn taskbar_procedure(window: HWND, message: u32, wparam: 
     }
     // SAFETY: Passes on what Windows sent.
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+/// Relative to the window. Negative to the left of it.
+fn mouse_x(lparam: LPARAM) -> i32 {
+    (lparam.0 & 0xFFFF) as i16 as i32
 }
 
 /// Called when a window of the taskbar moves, for example because an icon appears next to the clock.
@@ -351,11 +390,45 @@ impl App {
         if covers_buttons && let Ok(solid) = display(true) {
             image = solid;
         }
-        let _ = taskbar.show(&mut image, x);
+        if let Some(drag) = &self.drag {
+            drag.highlight(&mut image);
+        }
+        if taskbar.show(&mut image, x).is_ok() {
+            self.slots = std::mem::take(&mut image.slots);
+        }
+    }
+
+    fn follow_mouse(&mut self, x: i32) {
+        // SAFETY: Plain call. It returns 0 if it fails.
+        let threshold = unsafe { GetSystemMetrics(SM_CXDRAG) }.max(4);
+        if self.drag.as_mut().is_some_and(|drag| drag.follow(x, &self.slots, &mut self.look.order, threshold)) {
+            self.draw();
+        }
+    }
+
+    /// The mouse button is up. Returns false if it was just a click.
+    fn drop_segment(&mut self) -> bool {
+        let Some(drag) = self.drag.take().filter(Drag::has_moved) else { return false };
+        if self.look.order != drag.before {
+            self.look.order.save();
+        }
+        self.draw();
+        true
+    }
+
+    fn cancel_drag(&mut self) {
+        if let Some(drag) = self.drag.take() {
+            self.look.order = drag.before;
+            self.draw();
+        }
     }
 
     /// At start, and again after the Explorer has been restarted.
     fn join_taskbar(&mut self) {
+        // The old window took the mouse with it.
+        if let Some(drag) = self.drag.take() {
+            self.look.order = drag.before;
+        }
         self.taskbar = Taskbar::new().ok();
         // SAFETY: The callback matches the expected type and only runs in this thread's message loop.
         unsafe {
@@ -452,6 +525,12 @@ impl App {
         for (section, _, title) in Section::ALL.iter().filter(|section| present.contains(&section.0)) {
             menu.item(sections, title, self.look.shows(*section), Action::Section(*section))?;
         }
+        menu.separator(sections)?;
+        menu.text(sections, "Reihenfolge: Segmente in der Anzeige mit der Maus ziehen")?;
+        menu.item(sections, "Reihenfolge zurücksetzen", false, Action::ResetOrder)?;
+        if !self.look.order.is_chosen() {
+            menu.disable(sections, present.len() + 2);
+        }
         let mut disks = sources::disks();
         if !disks.is_empty() {
             disks.sort_by_key(|disk| disk.number);
@@ -542,6 +621,10 @@ impl App {
                 if self.look.shows(Section::GpuTemperature) {
                     self.read_gpu_temperatures();
                 }
+            }
+            Action::ResetOrder => {
+                self.look.order = Order::default();
+                self.look.order.save();
             }
             Action::Design(choice) => choose(&mut self.look.design, choice),
             Action::IconSet(choice) => choose(&mut self.look.icon_set, choice),

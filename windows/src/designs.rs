@@ -4,6 +4,7 @@ use crate::draw::{MINIMUM_SCALE, Readings};
 use crate::icons::Icon;
 use crate::look::{Colors, Design, Graph, Layout, Look, Section, VideoMemoryUnit};
 use crate::measure::{Formatter, Power, Rate, RateHistory, TemperatureUnit, percent};
+use crate::segments::Segment;
 
 /// Below this peak (1 MB/s) the curve of the disks stops scaling up.
 const MINIMUM_DISK_SCALE: f64 = 1_000_000.0;
@@ -34,6 +35,18 @@ pub enum Device {
 }
 
 impl Device {
+    fn segment(self) -> Segment {
+        match self {
+            Self::Network => Segment::Network,
+            Self::Disk => Segment::Disk,
+            Self::Cpu => Segment::Cpu,
+            Self::Gpu => Segment::Gpu,
+            Self::Memory => Segment::Memory,
+            Self::Board => Segment::Board,
+            Self::Power => Segment::Power,
+        }
+    }
+
     /// None for mainboard and power, which have no color of their own.
     fn color(self, colors: Colors, dark: bool) -> Option<u32> {
         let pick = |on_light, on_dark| if dark { on_dark } else { on_light };
@@ -162,6 +175,7 @@ pub enum Element {
 /// One device, or two that share a place.
 pub struct Group {
     pub device: Device,
+    pub segments: Vec<Segment>,
     pub content: Element,
     /// The color of the background. None for none.
     pub tint: Option<u32>,
@@ -177,7 +191,7 @@ pub struct Group {
 impl Group {
     fn new(device: Device, content: Element) -> Self {
         let lines = content.lines();
-        Self { device, content, tint: None, curve: Vec::new(), bars: Vec::new(), padding: 0.0, lines }
+        Self { device, segments: vec![device.segment()], content, tint: None, curve: Vec::new(), bars: Vec::new(), padding: 0.0, lines }
     }
 }
 
@@ -396,6 +410,7 @@ pub fn groups(readings: &Readings, look: &Look, formatter: &Formatter, dark: boo
             _ => {}
         }
     }
+    look.order.sort(&mut groups, |group| &group.segments);
     groups
 }
 
@@ -563,7 +578,8 @@ fn icons_beside(values: &Values, readings: &Readings, look: &Look, paint: &Paint
         let size = if small.len() == 1 { LARGE_ICON } else { SMALL_ICON };
         let line = |(device, symbol, value): &(Device, Icon, &Value)| row([icon(*symbol, size, *device), Element::Value((*value).clone())]);
         if let Some(first) = small.first() {
-            groups.push(Group::new(first.0, Element::Column(small.iter().map(line).collect(), false)));
+            let segments = small.iter().map(|small| small.0.segment()).collect();
+            groups.push(Group { segments, ..Group::new(first.0, Element::Column(small.iter().map(line).collect(), false)) });
         }
         if let Some((symbol, value)) = &values.power {
             groups.push(Group::new(Device::Power, row([icon(*symbol, LARGE_ICON, Device::Power), Element::Value(value.clone())])));
