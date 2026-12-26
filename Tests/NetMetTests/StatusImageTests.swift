@@ -381,8 +381,47 @@ final class StatusImageTests: XCTestCase {
         }
     }
 
-    func testSystemFontWeightsDiffer() {
-        XCTAssertEqual(Set(FontWeight.allCases.map { FontStyle.system.font(size: 9, weight: $0).fontName }).count, FontWeight.allCases.count)
+    /// How much of the area digits cover, in points.
+    private func ink(_ font: NSFont) throws -> CGFloat {
+        let scale = 4, size = NSSize(width: 100, height: 24)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        font.draw("0123456789", at: NSPoint(x: 4, y: 6), color: .black)
+        NSGraphicsContext.restoreGraphicsState()
+        var sum: CGFloat = 0
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide { sum += bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0 }
+        }
+        return sum / CGFloat(scale * scale)
+    }
+
+    /// Weights that macOS tells apart by name can still look the same in the menu bar.
+    func testEveryWeightIsClearlyHeavierThanTheOneBefore() throws {
+        for font in FontStyle.allCases {
+            let weights = FontWeight.allCases.filter { font.has($0) }
+            for size in [FontSize.small.twoLines, FontSize.standard.twoLines, FontSize.standard.oneLine] {
+                let numbers = try weights.map { try ink(font.font(size: size, weight: $0)) }
+                let units = try weights.map { try ink(font.unitFont(size: size, weight: $0)) }
+                for index in weights.indices.dropFirst() {
+                    XCTAssertGreaterThan(numbers[index] / numbers[index - 1], 1.15, "\(font) \(weights[index]) \(size)")
+                    XCTAssertGreaterThanOrEqual(units[index], units[index - 1], "\(font) \(weights[index]) \(size)")
+                }
+                XCTAssertGreaterThan(try XCTUnwrap(units.last) / units[0], weights.count > 1 ? 1.4 : 0.99, "\(font) \(size)")
+            }
+        }
+    }
+
+    func testThickArrowsStayInsideTheirSquare() {
+        let square = NSRect(x: 0, y: 0, width: 24, height: 24)
+        for icon in Icon.allCases where icon.isArrow {
+            for (_, path) in icon.allLayers(in: square, set: .standard, lineScale: FontWeight.bold.arrowScale) {
+                XCTAssertTrue(square.contains(path.bounds.insetBy(dx: -path.lineWidth / 2, dy: -path.lineWidth / 2)), "\(icon)")
+            }
+        }
     }
 
     func testSymbolsExist() {
@@ -445,6 +484,10 @@ final class StatusImageTests: XCTestCase {
             images.append(image(everything, design: design, graph: .mirrored))
             images.append(StatusImage(readings: hot, sections: everything, badge: true, design: design, icons: .solid, colors: .tealPink).make())
         }
+        for design in [Design.tiles, .icons, .rings] {
+            images += FontWeight.allCases.map { image(everything, design: design, weight: $0) }
+        }
+        images += [FontStyle.monospaced, .serif].flatMap { font in FontWeight.allCases.map { image(everything, font: font, weight: $0) } }
         images += IconSet.allCases.map { image(everything, design: .icons, icons: $0, size: .large) }
         let previews = DesignPreview.images(look: StatusImage(readings: Readings()))
         images += Design.allCases.compactMap { previews[$0] }

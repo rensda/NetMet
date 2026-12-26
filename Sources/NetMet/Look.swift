@@ -138,7 +138,7 @@ enum FontStyle: String, MenuChoice {
         }
     }
 
-    /// Fonts that come with macOS, by weight. Nil for the variants of the system font, which have every weight.
+    /// Fonts that come with macOS, by weight. Nil for the variants of the system font, see `systemWeights`.
     var fontNames: [FontWeight: String]? {
         switch self {
         case .system, .rounded, .monospaced, .serif: nil
@@ -146,13 +146,23 @@ enum FontStyle: String, MenuChoice {
         case .helvetica: [.standard: "HelveticaNeue-Medium", .light: "HelveticaNeue-Light", .regular: "HelveticaNeue", .bold: "HelveticaNeue-Bold"]
         case .futura: [.standard: "Futura-Medium", .bold: "Futura-Bold"]
         case .din: [.standard: "DINAlternate-Bold"]
-        case .optima: [.standard: "Optima-Bold", .regular: "Optima-Regular"]
+        case .optima: [.standard: "Optima-Bold", .regular: "Optima-Regular", .bold: "Optima-ExtraBlack"]
         case .typewriter: [.standard: "AmericanTypewriter", .light: "AmericanTypewriter-Light", .semibold: "AmericanTypewriter-Semibold", .bold: "AmericanTypewriter-Bold"]
         }
     }
 
+    /// For the variants of the system font. Neighboring weights of macOS look the same at 9 points, so these are further apart
+    /// than their names. The monospaced and the serif variant have fewer weights: nothing below light and regular.
+    private var systemWeights: [FontWeight: NSFont.Weight] {
+        switch self {
+        case .monospaced: [.light: .light, .standard: .medium, .semibold: .bold, .bold: .heavy]
+        case .serif: [.light: .regular, .standard: .medium, .semibold: .bold, .bold: .black]
+        default: [.light: .thin, .regular: .light, .standard: .medium, .semibold: .bold, .bold: .black]
+        }
+    }
+
     func has(_ weight: FontWeight) -> Bool {
-        fontNames.map { $0[weight] != nil } ?? true
+        fontNames.map { $0[weight] != nil } ?? (systemWeights[weight] != nil)
     }
 
     /// The weight that gets drawn: few fonts have all of them.
@@ -161,12 +171,22 @@ enum FontStyle: String, MenuChoice {
     }
 
     func font(size: CGFloat, weight: FontWeight = .standard) -> NSFont {
-        let system = NSFont.systemFont(ofSize: size, weight: weight.systemWeight)
+        font(size: size, systemWeight: systemWeights[available(weight)] ?? .medium, name: fontNames?[available(weight)])
+    }
+
+    /// For the units behind the numbers. They are a little lighter in the standard weight and follow every other choice.
+    func unitFont(size: CGFloat, weight: FontWeight) -> NSFont {
+        guard available(weight) == .standard else { return font(size: size, weight: weight) }
+        return font(size: size, systemWeight: .regular, name: fontNames?[available(.regular)])
+    }
+
+    private func font(size: CGFloat, systemWeight: NSFont.Weight, name: String?) -> NSFont {
+        let system = NSFont.systemFont(ofSize: size, weight: systemWeight)
         let descriptor: NSFontDescriptor? = switch self {
         case .rounded: system.fontDescriptor.withDesign(.rounded)
         case .monospaced: system.fontDescriptor.withDesign(.monospaced)
         case .serif: system.fontDescriptor.withDesign(.serif)
-        default: fontNames?[available(weight)].flatMap { NSFont(name: $0, size: size) }?.fontDescriptor
+        default: name.flatMap { NSFont(name: $0, size: size) }?.fontDescriptor
         }
         // Digits of equal width keep the numbers from jittering.
         let fixedDigits = (descriptor ?? system.fontDescriptor).addingAttributes([
@@ -229,13 +249,14 @@ enum FontWeight: String, MenuChoice {
         }
     }
 
-    var systemWeight: NSFont.Weight {
+    /// How much thicker than usual the arrows in front of the numbers are.
+    var arrowScale: CGFloat {
         switch self {
-        case .light: .light
-        case .regular: .regular
-        case .standard: .medium
-        case .semibold: .semibold
-        case .bold: .bold
+        case .light: 0.65
+        case .regular: 0.8
+        case .standard: 1
+        case .semibold: 1.3
+        case .bold: 1.6
         }
     }
 }

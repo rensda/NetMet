@@ -24,6 +24,9 @@ enum IconSet: String, MenuChoice {
 enum Icon: CaseIterable {
     case disk, cpu, gpu, memory, board, net, bolt, plug, up, down, both
 
+    /// Arrows stand for text, so they follow its weight.
+    var isArrow: Bool { [.up, .down, .both].contains(self) }
+
     /// How a layer is painted.
     enum Ink {
         /// Lines of this thickness on the grid, with round caps and joins.
@@ -37,9 +40,9 @@ enum Icon: CaseIterable {
     private static let grid: CGFloat = 24
     private static let shadeOpacity: CGFloat = 0.28
 
-    func draw(in rect: NSRect, color: NSColor, set: IconSet) {
+    func draw(in rect: NSRect, color: NSColor, set: IconSet, lineScale: CGFloat = 1) {
         color.set()
-        for (ink, path) in allLayers(in: rect, set: set) {
+        for (ink, path) in allLayers(in: rect, set: set, lineScale: lineScale) {
             switch ink {
             case .line: path.stroke()
             case .fill: path.fill()
@@ -53,11 +56,11 @@ enum Icon: CaseIterable {
     }
 
     /// The layers from back to front, scaled to the rectangle and ready to stroke or fill.
-    func allLayers(in rect: NSRect, set: IconSet) -> [(Ink, NSBezierPath)] {
+    func allLayers(in rect: NSRect, set: IconSet, lineScale: CGFloat = 1) -> [(Ink, NSBezierPath)] {
         layers(set).map { ink, outline in
             let path = Self.path(outline, in: rect)
             if case .line(let width) = ink {
-                path.lineWidth = width * rect.width / Self.grid
+                path.lineWidth = lineScale * width * rect.width / Self.grid
             }
             return (ink, path)
         }

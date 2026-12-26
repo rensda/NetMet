@@ -112,10 +112,10 @@
         <mxCell id="login-text" value="SMAppService" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="login">
           <mxGeometry x="0" y="32" width="180" height="15" as="geometry"/>
         </mxCell>
-        <mxCell id="bar" value="Menüleiste" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="out">
+        <mxCell id="bar" value="Menüleiste und Overlay" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="out">
           <mxGeometry x="240" y="36" width="400" height="58" as="geometry"/>
         </mxCell>
-        <mxCell id="bar-text" value="NSStatusItem: Anzeige und Menü" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="bar">
+        <mxCell id="bar-text" value="NSStatusItem und NSPanel: Anzeige und Menü" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="bar">
           <mxGeometry x="0" y="32" width="400" height="15" as="geometry"/>
         </mxCell>
         <mxCell id="repo" value="GitHub-Repo" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=115;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
@@ -289,7 +289,7 @@
         <mxCell id="wbar" value="Fenster" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
           <mxGeometry x="480" y="212" width="160" height="54" as="geometry"/>
         </mxCell>
-        <mxCell id="wbar-text" value="sucht freien Platz,&#xa;Kind von Shell_TrayWnd" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wbar">
+        <mxCell id="wbar-text" value="Kind von Shell_TrayWnd,&#xa;Overlay als Topmost-Fenster" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wbar">
           <mxGeometry x="0" y="22" width="160" height="28" as="geometry"/>
         </mxCell>
         <mxCell id="wspark" value="WinSparkle" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=11;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
@@ -313,10 +313,10 @@
         <mxCell id="wrun-text" value="Registry: Run-Schlüssel" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wrun">
           <mxGeometry x="0" y="31" width="180" height="15" as="geometry"/>
         </mxCell>
-        <mxCell id="wtask" value="Taskleiste" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wout">
+        <mxCell id="wtask" value="Taskleiste und Overlay" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wout">
           <mxGeometry x="240" y="36" width="400" height="58" as="geometry"/>
         </mxCell>
-        <mxCell id="wtask-text" value="links neben Infobereich und Uhr: Anzeige und Menü" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wtask">
+        <mxCell id="wtask-text" value="Anzeige und Menü, Overlay vor allen Fenstern" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wtask">
           <mxGeometry x="0" y="31" width="400" height="15" as="geometry"/>
         </mxCell>
         <mxCell id="wserv" value="NetMet Sensoren (optional, nicht auf Arm)" style="rounded=1;absoluteArcSize=1;arcSize=16;container=1;collapsible=0;pointerEvents=0;fillColor=#EFF5FF;strokeColor=#2563EB;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#2563EB;" vertex="1" parent="1">
