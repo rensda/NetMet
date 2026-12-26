@@ -38,6 +38,15 @@ jobs:
           screencapture -x screen.png || true
           screencapture -x -R 400,0,624,30 menubar.png && base64 -i menubar.png
           pkill -x NetMet
+      - name: Check that the overlay stays in front of a full-screen app
+        run: |
+          defaults write io.github.rensda.netmet overlay -bool true
+          open dist/NetMet.app
+          sleep 3
+          swift scripts/check-overlay.swift overlay.png
+          base64 -i overlay.png
+          pkill -x NetMet
+          defaults delete io.github.rensda.netmet overlay
       - name: Show the app icon as macOS draws it
         run: |
           swift scripts/show-icon.swift dist/NetMet.app icon.png
@@ -72,4 +81,5 @@ jobs:
             NetMet.zip
             screen.png
             looks.png
+            overlay.png
             icon.png

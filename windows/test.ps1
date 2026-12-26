@@ -91,6 +91,17 @@ public static void Click(Rect place) {
     mouse_event(2, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTDOWN
     mouse_event(4, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTUP
 }
+/// Drags with the mouse in several steps, as a hand would.
+public static void Drag(int x, int y, int dx, int dy) {
+    SetCursorPos(x, y);
+    mouse_event(2, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTDOWN
+    for (var i = 1; i <= 10; i++) {
+        System.Threading.Thread.Sleep(50);
+        SetCursorPos(x + dx * i / 10, y + dy * i / 10);
+    }
+    System.Threading.Thread.Sleep(200);
+    mouse_event(4, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTUP
+}
 [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
 '@
 [void][Test.Native]::SetProcessDpiAwarenessContext([IntPtr]-4)
@@ -244,7 +255,7 @@ function Uninstall($name) {
     Assert (@(Products).Count -eq 0) 'NetMet is no longer listed among the installed apps'
 }
 
-$server = $driver = $null
+$server = $driver = $cover = $null
 try {
     Step 'Taskbar'
     # The runner's screen is small. Without the search box there is room for NetMet.
@@ -394,6 +405,81 @@ try {
     Screenshot menu-all-values
     CloseMenu
 
+    Step 'Overlay'
+    function Overlay { [Test.Native]::FindWindowW('NetMetOverlay', [IntPtr]::Zero) }
+    function Slider { [Test.Native]::FindWindowW('NetMetTransparency', [IntPtr]::Zero) }
+    function OpenOverlayMenu {
+        $place = Bounds (Overlay)
+        [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($place.Left + 20, $place.Top + 10)
+        [void][Test.Native]::PostMessageW((Overlay), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
+        WaitFor 'A click on the overlay opens the menu' 10 { MenuItem Overlay }
+        [Test.Native]::Click((MenuItem Overlay).Place)
+        WaitFor 'The menu offers the transparency' 10 { MenuItem 'Transparenz*' }
+        Start-Sleep 1
+    }
+    # The background of the overlay near its left edge, mixed with what is behind it.
+    function OverlayColor {
+        $place = Bounds (Overlay)
+        $image = Capture ([Drawing.Rectangle]::new($place.Left + 2, $place.Top + [int]($place.Height / 2), 1, 1))
+        $color = $image.GetPixel(0, 0)
+        $image.Dispose()
+        $color
+    }
+    Assert ((Overlay) -eq [IntPtr]::Zero) 'Nobody gets the overlay without asking for it'
+    CloseNetMet
+    Set-ItemProperty $settings overlay 1 -Type DWord
+    Start-Process $exe
+    WaitFor 'The overlay is visible' 30 { (Overlay) -ne [IntPtr]::Zero -and [Test.Native]::IsWindowVisible((Overlay)) }
+    WaitFor 'NetMet is visible in the taskbar as well' 30 { DisplayIsVisible }
+    $id = (Get-Process NetMet).Id
+    # Another program that fills the whole screen and also wants to be in front of everything.
+    $script = "$Output\cover.ps1"
+    Set-Content $script @'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual'; Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; BackColor = 'Fuchsia'; TopMost = $true; ShowInTaskbar = $false }
+[Windows.Forms.Application]::Run($form)
+'@
+    $cover = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-File', "`"$script`""
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    WaitFor 'The other program fills the screen' 60 {
+        $image = Capture ([Drawing.Rectangle]::new($screen.Left + 5, $screen.Top + [int]($screen.Height / 2), 1, 1))
+        $image.GetPixel(0, 0).ToArgb() -eq [Drawing.Color]::Fuchsia.ToArgb()
+    }
+    # The background is 0x18 in all channels, and 30 % of the color behind it shine through.
+    WaitFor 'The overlay is in front of it and lets it shine through' 10 {
+        $color = OverlayColor
+        $color.G -lt 40 -and [Math]::Abs($color.R - 94) -lt 8
+    }
+    $place = Bounds (Overlay)
+    Write-Host "Overlay: $place, background: $(OverlayColor)"
+    Assert ($screen.Contains($place) -and $place.Top -lt 50) 'The overlay is at the top of the screen'
+    Screenshot overlay
+
+    [Test.Native]::Drag($place.Left + 30, $place.Top + 10, 0, 100)
+    WaitFor 'The overlay can be dragged' 5 { (Bounds (Overlay)).Top -eq $place.Top + 100 }
+    Assert ((Value $settings overlayY) -eq $place.Top + 100) 'NetMet remembers where the overlay is'
+
+    OpenOverlayMenu
+    Screenshot overlay-menu
+    [Test.Native]::Click((MenuItem 'Transparenz*').Place)
+    WaitFor 'The slider opens' 10 { [Test.Native]::IsWindowVisible((Slider)) }
+    Start-Sleep 1
+    [Windows.Forms.SendKeys]::SendWait('{RIGHT}{RIGHT}{PGDN}{PGDN}{PGDN}')
+    WaitFor 'The slider changes the transparency' 5 { (Value $settings overlayTransparency) -eq 62 }
+    $color = OverlayColor
+    Assert ([Math]::Abs($color.R - 168) -lt 8) "The overlay is more transparent now ($color)"
+    Screenshot overlay-slider
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    WaitFor 'Escape closes the slider' 5 { (Slider) -eq [IntPtr]::Zero }
+
+    OpenOverlayMenu
+    Assert (MenuItem 'Immer im Vordergrund anzeigen').Checked 'The menu shows that the overlay is on'
+    [Test.Native]::Click((MenuItem 'Immer im Vordergrund anzeigen').Place)
+    WaitFor 'The overlay is gone' 5 { (Overlay) -eq [IntPtr]::Zero }
+    Assert ((Value $settings overlay) -eq 0) 'NetMet remembers that the overlay is off'
+    Assert ((Get-Process NetMet).Id -eq $id) 'NetMet kept running'
+    Stop-Process -Id $cover.Id -Force
+
     Step 'Restart of the taskbar'
     $old = Taskbar
     Get-Process explorer | Stop-Process -Force
@@ -466,5 +552,5 @@ try {
     try { Screenshot failure } catch { Write-Host "No screenshot: $_" }
     exit 1
 } finally {
-    if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction Ignore }
+    foreach ($process in $server, $cover) { if ($process) { Stop-Process -Id $process.Id -Force -ErrorAction Ignore } }
 }

@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private var readings = Readings()
     private var timer: Timer?
     private let menu = NSMenu()
+    private lazy var overlay = Overlay(menu: menu)
     private var detailItems: [NSMenuItem] = []
     private var lastRefresh = 0.0
     private let adapterSelection = Selection(key: "hiddenAdapters")
@@ -139,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
             videoMemoryUnit: .current
         )
         statusItem.button?.image = image.make()
+        overlay.update(image.make)
         updateDetails()
         statusItem.button?.setAccessibilityLabel(image.columns.flatMap(\.lines).map { "\($0.name) \($0.text)" }.joined(separator: ", "))
     }
@@ -194,6 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
             item.isEnabled = font.has(choice)
             item.state = choice == font.available(.current) ? .on : .off
         })
+        menu.addItem(overlayItem())
         menu.addItem(submenu("Temperatur", action: #selector(chooseTemperatureUnit)) { (_: TemperatureUnit, _) in })
         menu.addItem(submenu("VRAM", action: #selector(chooseVideoMemoryUnit)) { (_: VideoMemoryUnit, _) in })
         menu.addItem(submenu("Aktualisierung", action: #selector(chooseRefreshRate)) { (_: RefreshRate, _) in })
@@ -262,6 +265,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         let parent = NSMenuItem(title: "Festplatten", action: nil, keyEquivalent: "")
         parent.submenu = menu
         return parent
+    }
+
+    private func overlayItem() -> NSMenuItem {
+        let menu = NSMenu()
+        let item = menu.addItem(withTitle: "Immer im Vordergrund anzeigen", action: #selector(toggleOverlay), keyEquivalent: "")
+        item.target = self
+        item.state = overlay.isEnabled ? .on : .off
+        let slider = NSMenuItem()
+        slider.view = TransparencySlider(value: overlay.transparency) { [overlay] in overlay.transparency = $0 }
+        menu.addItem(slider)
+        let parent = NSMenuItem(title: "Overlay", action: nil, keyEquivalent: "")
+        parent.submenu = menu
+        return parent
+    }
+
+    @objc private func toggleOverlay() {
+        overlay.isEnabled.toggle()
+        updateImage()
     }
 
     @objc private func toggleSection(_ sender: NSMenuItem) {
