@@ -73,7 +73,8 @@ impl Order {
     /// For tests: these segments first, then the others.
     #[cfg(test)]
     pub fn starting_with(segments: &[Segment]) -> Self {
-        Self(Some(complete(segments.to_vec(), &Segment::ALL.map(|segment| segment.0))))
+        let others = Segment::ALL.iter().map(|segment| segment.0).filter(|segment| !segments.contains(segment));
+        Self(Some(segments.iter().copied().chain(others).collect()))
     }
 
     /// The order after one of the shown groups has moved to the place of another one.
