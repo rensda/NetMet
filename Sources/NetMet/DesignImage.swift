@@ -58,6 +58,7 @@ struct DesignImage {
     }
 
     struct Group {
+        var segment: Segment
         var content: Element
         /// Without a color, the group never has a background.
         var color: NSColor?
@@ -67,7 +68,8 @@ struct DesignImage {
         /// Whether the text uses the height of both lines.
         var isLarge: Bool
 
-        init(_ content: Element, color: NSColor? = nil, curve: [Double] = [], loads: [Load] = []) {
+        init(_ segment: Segment, _ content: Element, color: NSColor? = nil, curve: [Double] = [], loads: [Load] = []) {
+            self.segment = segment
             self.content = content
             self.color = color
             self.curve = curve
@@ -89,7 +91,12 @@ struct DesignImage {
         var bottom: CGFloat = 0
     }
 
-    func make() -> NSImage {
+    /// The groups that `make` draws, from left to right.
+    var slots: [SegmentSlot] {
+        placedGroups.map { SegmentSlot(segments: [$0.group.segment], x: $0.frame.minX, width: $0.frame.width) }
+    }
+
+    private var placedGroups: [Placed] {
         let style = style
         var x: CGFloat = 0
         var placed: [Placed] = []
@@ -100,7 +107,13 @@ struct DesignImage {
             placed.append(Placed(group: group, metrics: metrics, padding: padding, frame: NSRect(x: x, y: 0, width: width, height: Self.height)))
             x += width + style.gap
         }
-        let end = x - style.gap
+        return placed
+    }
+
+    func make() -> NSImage {
+        let style = style
+        let placed = placedGroups
+        let end = placed.last?.frame.maxX ?? 0
         // Not a template, or macOS would remove the colors. All colors adapt to the menu bar when they are drawn.
         return NSImage(size: NSSize(width: end + (look.badge ? 8 : 0), height: Self.height), flipped: false) { _ in
             if look.design == .glass { drawGlass(in: NSRect(x: 0, y: 0, width: end, height: Self.height), around: placed) }

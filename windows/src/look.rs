@@ -2,6 +2,7 @@
 
 use crate::icons::IconSet;
 use crate::measure::{BandwidthUnit, TemperatureUnit};
+use crate::segments::Order;
 use windows_registry::CURRENT_USER;
 
 pub const SETTINGS: &str = r"Software\NetMet";
@@ -369,6 +370,7 @@ pub struct Look {
     pub temperature: TemperatureUnit,
     pub video_memory: VideoMemoryUnit,
     pub sections: Vec<Section>,
+    pub order: Order,
 }
 
 impl Look {
@@ -393,6 +395,7 @@ impl Look {
             temperature: TemperatureUnit::load(),
             video_memory: VideoMemoryUnit::load(),
             sections,
+            order: Order::load(),
         }
     }
 
@@ -419,14 +422,14 @@ impl Look {
 
 /// A stored list. For adapters and disks it holds what the user unchecked, so that a newly connected one counts by default.
 #[derive(Clone, Default)]
-pub struct List(Vec<String>);
+pub struct List(pub Vec<String>);
 
 impl List {
     pub fn load(name: &str) -> Self {
         Self(CURRENT_USER.open(SETTINGS).and_then(|key| key.get_multi_string(name)).unwrap_or_default())
     }
 
-    fn save(&self, name: &str) {
+    pub fn save(&self, name: &str) {
         let _ = CURRENT_USER.create(SETTINGS).and_then(|key| {
             if self.0.is_empty() {
                 // An empty list cannot be stored.
@@ -470,6 +473,7 @@ mod tests {
             temperature: TemperatureUnit::Celsius,
             video_memory: VideoMemoryUnit::Gigabytes,
             sections: vec![Section::Network, Section::Power],
+            order: Order::default(),
         };
         // Without a battery, power is on but not shown.
         look.toggle(Section::Network, &[Section::Network, Section::Cpu, Section::Memory]);

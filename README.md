@@ -47,6 +47,8 @@ Unter „In der Menüleiste“ (Windows: „In der Taskleiste“) lässt sich je
 | Temperatur des Mainboards (nur Windows) | Platinen-Icon, Grad | aus |
 | Strom | Blitz oder Stecker, Watt | an |
 
+**Reihenfolge ändern:** Ein Segment in der Menü- oder Taskleiste mit der linken Maustaste an die gewünschte Stelle ziehen, zum Beispiel CPU ganz nach links, dann RAM, dann die Bandbreite. Während des Ziehens sind die anderen Segmente abgedunkelt. NetMet merkt sich die Reihenfolge, sie gilt in allen Designs und auch im Overlay. „Reihenfolge zurücksetzen“ im selben Untermenü stellt die ursprüngliche wieder her. Was sich ein Segment teilt, bleibt beisammen, etwa CPU und RAM bei „Nur Text“.
+
 Temperaturen werden ab 80 °C orange und ab 90 °C rot.
 
 Neuere Werte sind anfangs aus, damit die Anzeige nach einem Update nicht plötzlich breiter wird. Ganz oben im Menü stehen außer der Bandbreite trotzdem immer alle Werte, die NetMet auf dem Gerät messen kann.
