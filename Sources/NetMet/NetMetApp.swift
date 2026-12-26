@@ -42,6 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private var timer: Timer?
     private let menu = NSMenu()
     private lazy var overlay = Overlay(menu: menu)
+    private lazy var overlayShortcut = OverlayShortcut { [weak self] shortcut in
+        HotKey(shortcut) { self?.toggleOverlay() }
+    }
+    private lazy var shortcutPanel = ShortcutPanel(shortcut: overlayShortcut)
     private var detailItems: [NSMenuItem] = []
     private var lastRefresh = 0.0
     private var segmentOrder = SegmentOrder(defaults: .standard)
@@ -67,6 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         statusItem.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
         segmentDrag.onHighlight = { [weak self] in self?.updateImage() }
 
+        // The first use registers it with macOS.
+        _ = overlayShortcut
         refresh()
         startTimer()
         watchPowerSource()
@@ -336,6 +342,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         let slider = NSMenuItem()
         slider.view = TransparencySlider(value: overlay.transparency) { [overlay] in overlay.transparency = $0 }
         menu.addItem(slider)
+        let keys = overlayShortcut.keys.map { "Tastenkombination: \($0) …" }
+        menu.addItem(withTitle: keys ?? "Tastenkombination festlegen …", action: #selector(chooseOverlayShortcut), keyEquivalent: "").target = self
         let parent = NSMenuItem(title: "Overlay", action: nil, keyEquivalent: "")
         parent.submenu = menu
         return parent
@@ -345,6 +353,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         overlay.isEnabled.toggle()
         updateImage()
     }
+
+    @objc private func chooseOverlayShortcut() { shortcutPanel.show() }
 
     @objc private func toggleSection(_ sender: NSMenuItem) {
         guard let section = (sender.representedObject as? String).flatMap(Section.init) else { return }

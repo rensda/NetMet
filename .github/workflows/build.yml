@@ -64,15 +64,17 @@ jobs:
           pkill -x NetMet
           defaults delete io.github.rensda.netmet segmentOrder || true
           exit $result
-      - name: Check that the overlay stays in front of a full-screen app
+      - name: Check that the overlay stays in front of a full-screen app and obeys its shortcut
         run: |
           defaults write io.github.rensda.netmet overlay -bool true
+          defaults write io.github.rensda.netmet overlayShortcut -dict keyCode -int 40 modifiers -int 1310720 key -string K # Control, Command and K.
           open dist/NetMet.app
           sleep 3
           swift scripts/check-overlay.swift overlay.png
           base64 -i overlay.png
           pkill -x NetMet
           defaults delete io.github.rensda.netmet overlay
+          defaults delete io.github.rensda.netmet overlayShortcut
       - name: Show the app icon as macOS draws it
         run: |
           swift scripts/show-icon.swift dist/NetMet.app icon.png

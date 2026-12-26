@@ -88,11 +88,11 @@
         <mxCell id="look-text" value="Darstellung, Schrift, Einheiten,&#xa;Messintervall, Werte und&#xa;ihre Reihenfolge,&#xa;gespeichert in UserDefaults" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="look">
           <mxGeometry x="0" y="48" width="180" height="60" as="geometry"/>
         </mxCell>
-        <mxCell id="delegate" value="AppDelegate" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
+        <mxCell id="delegate" value="AppDelegate" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
           <mxGeometry x="240" y="210" width="400" height="54" as="geometry"/>
         </mxCell>
-        <mxCell id="delegate-text" value="Timer (0,5 bis 10 s), Menü, Anmeldestart" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="delegate">
-          <mxGeometry x="0" y="30" width="400" height="15" as="geometry"/>
+        <mxCell id="delegate-text" value="Timer (0,5 bis 10 s), Menü, Anmeldestart,&#xa;Tastenkombination fürs Overlay (Carbon-Hotkey)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="delegate">
+          <mxGeometry x="0" y="22" width="400" height="28" as="geometry"/>
         </mxCell>
         <mxCell id="image" value="DesignImage, StatusImage" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
           <mxGeometry x="460" y="292" width="180" height="54" as="geometry"/>
@@ -277,8 +277,8 @@
         <mxCell id="wmain" value="App" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
           <mxGeometry x="240" y="130" width="400" height="54" as="geometry"/>
         </mxCell>
-        <mxCell id="wmain-text" value="Timer (0,5 bis 10 s), Menü, Anmeldestart" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wmain">
-          <mxGeometry x="0" y="29" width="400" height="15" as="geometry"/>
+        <mxCell id="wmain-text" value="Timer (0,5 bis 10 s), Menü, Anmeldestart,&#xa;Tastenkombination fürs Overlay (RegisterHotKey)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wmain">
+          <mxGeometry x="0" y="22" width="400" height="28" as="geometry"/>
         </mxCell>
         <mxCell id="wdraw" value="Zeichnen" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
           <mxGeometry x="290" y="212" width="160" height="54" as="geometry"/>
