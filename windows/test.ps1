@@ -345,6 +345,23 @@ try {
     ToggleSystemDisk $false menu-disks-hidden
     WaitFor 'The disk counts again' 5 { $null -eq (Value $settings hiddenDisks) }
 
+    Step 'Designs'
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($display.Left + 20, $display.Top + 10)
+    [void][Test.Native]::PostMessageW((Display), 0x205, [IntPtr]::Zero, [IntPtr]::Zero) # WM_RBUTTONUP
+    WaitFor 'The menu offers a choice of designs' 10 { MenuItem Design }
+    [Test.Native]::Click((MenuItem Design).Place)
+    WaitFor 'The menu lists the designs' 10 { MenuItem Verlaufskurven }
+    Start-Sleep 1
+    Screenshot menu-designs
+    $plain = MenuItem Design
+    foreach ($name in 'Verlaufskurven', 'Ein Icon pro *', 'Unterlinie', 'Segmentanzeige', 'Icon im Ring', 'Icon oben', 'Glasleiste', 'Farbige Felder', 'Ringe mit Zahl', 'Nur Text') {
+        $item = MenuItem $name
+        $height = $item.Place.Bottom - $item.Place.Top
+        # The lowest preview has 36 pixels, an entry without one is only as high as its text.
+        Assert ($height -ge 36 -and $height -gt $plain.Place.Bottom - $plain.Place.Top) "The menu has a preview of the design '$name' ($height pixels high)"
+    }
+    CloseMenu
+
     Step 'All values'
     function CloseNetMet {
         [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE

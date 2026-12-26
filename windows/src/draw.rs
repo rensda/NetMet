@@ -161,6 +161,16 @@ impl Image {
         }
     }
 
+    /// The same image with transparent space added on the right.
+    pub fn widened(mut self, width: i32) -> Result<Self> {
+        let mut wide = Self::new(width, self.height)?;
+        let old = self.width as usize;
+        for (to, from) in wide.pixels().chunks_exact_mut(width as usize).zip(self.pixels().chunks_exact(old)) {
+            to[..old].copy_from_slice(from);
+        }
+        Ok(wide)
+    }
+
     /// Hands over the bitmap, which the caller then has to delete.
     pub fn into_bitmap(mut self) -> HBITMAP {
         let _ = self.pixels();
