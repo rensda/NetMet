@@ -99,7 +99,9 @@ extension DesignImage {
         guard shows(.network) else { return nil }
         let history = look.readings.history
         func rate(_ icon: Icon, _ value: (Rate) -> Double) -> Element {
-            .value(rateValue(history.text(value, unit: .bits), icon: icon, units: ["kbit/s", "Mbit/s", "Gbit/s"]))
+            var rate = rateValue(history.text(value, unit: look.bandwidthUnit), icon: icon, units: look.bandwidthUnit.symbols)
+            rate.digits = look.bandwidthUnit.digits
+            return .value(rate)
         }
         let rates = look.layout == .combined ? [rate(.both, \.total)] : [rate(.up, \.upload), rate(.down, \.download)]
         let content: Element = switch look.design {
@@ -128,7 +130,7 @@ extension DesignImage {
         guard shows(.disk) else { return nil }
         let history = look.readings.diskHistory
         func rate(_ icon: Icon, _ value: (Rate) -> Double) -> Element {
-            .value(rateValue(history.text(value, unit: .bytes), icon: icon, units: ["kB/s", "MB/s", "GB/s"]))
+            .value(rateValue(history.text(value, unit: .bytes), icon: icon, units: RateUnit.bytes.symbols))
         }
         // Reads count as downloads, but come out of the disk.
         let rates = [rate(.up, \.download), rate(.down, \.upload)]

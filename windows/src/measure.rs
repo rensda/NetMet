@@ -159,6 +159,21 @@ pub enum TemperatureUnit {
     Fahrenheit,
 }
 
+/// How network rates are shown. Disks are always measured in bytes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BandwidthUnit {
+    /// Bits. The prefix fits the traffic.
+    Automatic,
+    /// Bytes. The prefix fits the traffic.
+    AutomaticBytes,
+    Kilobits,
+    Megabits,
+    Gigabits,
+    Kilobytes,
+    Megabytes,
+    Gigabytes,
+}
+
 /// Windows only measures the flow into and out of the battery, not what the device
 /// takes from the cable. On battery, though, the outflow is the use of the whole device.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -194,13 +209,25 @@ impl Formatter {
         format!("{value:.decimals$}").replace('.', &self.decimal)
     }
 
-    /// Formats a rate given in bytes per second as bits, for example "12.3 Mbit/s".
-    /// The unit fits `peak`, the highest recent rate, rather than the momentary value.
-    pub fn rate(&self, bytes_per_second: f64, peak: f64) -> String {
-        self.scaled(bytes_per_second * 8.0, peak * 8.0, ["kbit/s", "Mbit/s", "Gbit/s"])
+    /// Formats a rate given in bytes per second, for example "12.3 Mbit/s".
+    /// Automatic units fit `peak`, the highest recent rate, rather than the momentary value.
+    pub fn rate(&self, bytes_per_second: f64, peak: f64, unit: BandwidthUnit) -> String {
+        let (value, unit) = match unit {
+            BandwidthUnit::Automatic => return self.scaled(bytes_per_second * 8.0, peak * 8.0, ["kbit/s", "Mbit/s", "Gbit/s"]),
+            BandwidthUnit::AutomaticBytes => return self.disk_rate(bytes_per_second, peak),
+            BandwidthUnit::Kilobits => return format!("{} kbit/s", self.number(bytes_per_second * 8.0 / 1e3, 0)),
+            BandwidthUnit::Kilobytes => return format!("{} kB/s", self.number(bytes_per_second / 1e3, 0)),
+            BandwidthUnit::Megabits => (bytes_per_second * 8.0 / 1e6, "Mbit/s"),
+            BandwidthUnit::Gigabits => (bytes_per_second * 8.0 / 1e9, "Gbit/s"),
+            BandwidthUnit::Megabytes => (bytes_per_second / 1e6, "MB/s"),
+            BandwidthUnit::Gigabytes => (bytes_per_second / 1e9, "GB/s"),
+        };
+        // Little traffic in a large unit needs more decimals, or it would look like none.
+        let decimals = if value < 9.995 { 2 } else { usize::from(value < 99.95) };
+        format!("{} {unit}", self.number(value, decimals))
     }
 
-    /// The same for disks, which are measured in bytes, for example "12.3 MB/s".
+    /// For disks, which are always measured in bytes, for example "12.3 MB/s".
     pub fn disk_rate(&self, bytes_per_second: f64, peak: f64) -> String {
         self.scaled(bytes_per_second, peak, ["kB/s", "MB/s", "GB/s"])
     }
@@ -296,9 +323,35 @@ mod tests {
             (99_960_000.0, "100 Mbit/s"),
             (999_500_000.0, "1.0 Gbit/s"),
         ] {
-            assert_eq!(english().rate(bits / 8.0, 0.0), expected);
+            assert_eq!(english().rate(bits / 8.0, 0.0, BandwidthUnit::Automatic), expected);
         }
-        assert_eq!(Formatter { decimal: ",".into() }.rate(1_500_000.0 / 8.0, 0.0), "1,5 Mbit/s");
+        assert_eq!(Formatter { decimal: ",".into() }.rate(1_500_000.0 / 8.0, 0.0, BandwidthUnit::Automatic), "1,5 Mbit/s");
+    }
+
+    #[test]
+    fn fixed_units_ignore_the_peak() {
+        use BandwidthUnit::*;
+        for (rate, unit, expected) in [
+            (0.0, Kilobits, "0 kbit/s"),
+            (31_250_000.0, Kilobits, "250000 kbit/s"),
+            (0.0, Megabits, "0.00 Mbit/s"),
+            (4_250.0, Megabits, "0.03 Mbit/s"),
+            (1_249_250.0, Megabits, "9.99 Mbit/s"),
+            (1_249_500.0, Megabits, "10.0 Mbit/s"),
+            (12_492_500.0, Megabits, "99.9 Mbit/s"),
+            (12_495_000.0, Megabits, "100 Mbit/s"),
+            (156_250_000.0, Megabits, "1250 Mbit/s"),
+            (31_250_000.0, Gigabits, "0.25 Gbit/s"),
+            (12_340_000.0, Kilobytes, "12340 kB/s"),
+            (340_000.0, Megabytes, "0.34 MB/s"),
+            (12_340_000.0, Megabytes, "12.3 MB/s"),
+            (1_250_000_000.0, Gigabytes, "1.25 GB/s"),
+        ] {
+            assert_eq!(english().rate(rate, 0.0, unit), expected);
+            assert_eq!(english().rate(rate, 1e10, unit), expected);
+        }
+        assert_eq!(english().rate(340_000.0, 0.0, AutomaticBytes), "340 kB/s");
+        assert_eq!(english().rate(340_000.0, 5e6, AutomaticBytes), "0.3 MB/s");
     }
 
     #[test]
@@ -348,7 +401,7 @@ mod tests {
         let mut history = RateHistory::new(1.0);
         let mut shown = |download: f64| {
             history.push(Rate { download, upload: 0.0 });
-            english().rate(download, history.recent_peak(|rate| rate.download))
+            english().rate(download, history.recent_peak(|rate| rate.download), BandwidthUnit::Automatic)
         };
         assert_eq!(shown(10_000.0), "80 kbit/s");
         assert_eq!(shown(5_000_000.0), "40.0 Mbit/s");

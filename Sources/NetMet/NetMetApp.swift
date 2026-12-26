@@ -143,8 +143,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private var look: StatusImage {
         StatusImage(
             readings: readings, sections: Section.visible(), badge: pendingUpdate != nil,
-            design: .current, icons: .current, layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current, temperatureUnit: .current,
-            videoMemoryUnit: .current
+            design: .current, icons: .current, layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current,
+            bandwidthUnit: .current, temperatureUnit: .current, videoMemoryUnit: .current
         )
     }
 
@@ -181,7 +181,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         if Design.current != .text {
             menu.addItem(submenu("Icons", action: #selector(chooseIcons)) { (_: IconSet, _) in })
         }
-        menu.addItem(submenu("Upload und Download", action: #selector(chooseLayout)) { (_: Layout, _) in })
+        let traffic = submenu("Upload und Download", action: #selector(chooseLayout)) { (_: Layout, _) in }
+        if let menu = traffic.submenu {
+            menu.addItem(.separator())
+            addChoices(to: menu, action: #selector(chooseBandwidthUnit)) { (_: BandwidthUnit, _) in }
+        }
+        menu.addItem(traffic)
         // This design has a curve behind every device instead.
         if Design.current != .tiles {
             menu.addItem(submenu("Graph", action: #selector(chooseGraph)) { (_: GraphStyle, _) in })
@@ -335,6 +340,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         let menu = NSMenu()
         // Otherwise macOS enables every item that has an action.
         menu.autoenablesItems = false
+        addChoices(to: menu, action: action, decorate: decorate)
+        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        parent.submenu = menu
+        return parent
+    }
+
+    private func addChoices<Choice: MenuChoice>(to menu: NSMenu, action: Selector, decorate: (Choice, NSMenuItem) -> Void) {
         for choice in Choice.allCases {
             let item = menu.addItem(withTitle: choice.title, action: action, keyEquivalent: "")
             item.target = self
@@ -342,14 +354,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
             item.state = choice == Choice.current ? .on : .off
             decorate(choice, item)
         }
-        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        parent.submenu = menu
-        return parent
     }
 
     @objc private func chooseDesign(_ sender: NSMenuItem) { choose(Design.self, from: sender) }
     @objc private func chooseIcons(_ sender: NSMenuItem) { choose(IconSet.self, from: sender) }
     @objc private func chooseLayout(_ sender: NSMenuItem) { choose(Layout.self, from: sender) }
+    @objc private func chooseBandwidthUnit(_ sender: NSMenuItem) { choose(BandwidthUnit.self, from: sender) }
     @objc private func chooseGraph(_ sender: NSMenuItem) { choose(GraphStyle.self, from: sender) }
     @objc private func chooseColors(_ sender: NSMenuItem) { choose(ColorScheme.self, from: sender) }
     @objc private func chooseFont(_ sender: NSMenuItem) { choose(FontStyle.self, from: sender) }

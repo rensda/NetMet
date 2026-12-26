@@ -49,8 +49,30 @@ final class RateFormatterTests: XCTestCase {
         XCTAssertEqual(RateFormatter.string(340_000, peak: 340_000, unit: .bits, locale: locale), "2.7 Mbit/s")
     }
 
+    func testFixedUnitsIgnoreTheTraffic() {
+        // Input in bytes per second.
+        let cases: [(BandwidthUnit, Double, String)] = [
+            (.kilobits, 0, "0 kbit/s"), (.kilobits, 125_000_000, "1000000 kbit/s"), (.kilobytes, 12_340_000, "12340 kB/s"),
+            (.megabits, 4_250, "0.03 Mbit/s"), (.megabits, 1_249_000, "9.99 Mbit/s"), (.megabits, 1_249_500, "10.0 Mbit/s"),
+            (.megabits, 12_495_000, "100 Mbit/s"), (.megabits, 312_500_000, "2500 Mbit/s"),
+            (.megabytes, 0, "0.00 MB/s"), (.megabytes, 1_540_000, "1.54 MB/s"), (.megabytes, 12_340_000, "12.3 MB/s"),
+            (.gigabits, 12_500_000, "0.10 Gbit/s"), (.gigabytes, 1_240_000_000, "1.24 GB/s"),
+        ]
+        for (unit, bytes, expected) in cases {
+            for peak in [0, 5e9] {
+                XCTAssertEqual(RateFormatter.string(bytes, peak: peak, unit: unit.unit, step: unit.step, locale: locale), expected)
+            }
+            XCTAssertEqual(unit.symbols.count, 1)
+        }
+        XCTAssertEqual(BandwidthUnit.automatic.symbols, ["kbit/s", "Mbit/s", "Gbit/s"])
+        XCTAssertEqual(BandwidthUnit.automaticBytes.symbols, ["kB/s", "MB/s", "GB/s"])
+    }
+
     func testUsesLocaleDecimalSeparator() {
         XCTAssertEqual(RateFormatter.string(1_500_000 / 8, peak: 0, locale: Locale(identifier: "de_DE")), "1,5 Mbit/s")
+        for identifier in ["de_DE", "de_CH", "en_US"] {
+            XCTAssertEqual(RateFormatter.string(31_250_000, peak: 0, step: 0, locale: Locale(identifier: identifier)), "250000 kbit/s")
+        }
     }
 
     func testUnitFollowsRecentPeakAndDropsBackOnceTrafficCalmsDown() {

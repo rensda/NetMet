@@ -280,6 +280,24 @@ enum RefreshRate: String, MenuChoice {
     }
 }
 
+extension BandwidthUnit: MenuChoice {
+    static let defaultsKey = "bandwidthUnit"
+    static let standard = BandwidthUnit.automatic
+
+    var title: String {
+        switch self {
+        case .automatic: "Automatisch in Bit (kbit/s bis Gbit/s)"
+        case .automaticBytes: "Automatisch in Byte (kB/s bis GB/s)"
+        case .kilobits: "Kilobit pro Sekunde (kbit/s)"
+        case .megabits: "Megabit pro Sekunde (Mbit/s)"
+        case .gigabits: "Gigabit pro Sekunde (Gbit/s)"
+        case .kilobytes: "Kilobyte pro Sekunde (kB/s)"
+        case .megabytes: "Megabyte pro Sekunde (MB/s)"
+        case .gigabytes: "Gigabyte pro Sekunde (GB/s)"
+        }
+    }
+}
+
 extension TemperatureUnit: MenuChoice {
     static let defaultsKey = "temperatureUnit"
     static let standard = TemperatureUnit.celsius
