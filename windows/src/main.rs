@@ -22,7 +22,7 @@ use draw::{Artist, Loads, Readings};
 use gpu::{Gpu, GpuReader};
 use icons::IconSet;
 use look::{Choice, Colors, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, VideoMemoryUnit, Weight};
-use measure::{CpuMeter, Formatter, Memory, Power, RateHistory, RateMeter, TemperatureUnit, percent};
+use measure::{BandwidthUnit, CpuMeter, Formatter, Memory, Power, RateHistory, RateMeter, TemperatureUnit, percent};
 use overlay::Overlay;
 use segments::{Drag, Order, Slot};
 use sensors::Service;
@@ -94,6 +94,7 @@ enum Action {
     Design(Design),
     IconSet(IconSet),
     Layout(Layout),
+    BandwidthUnit(BandwidthUnit),
     Graph(Graph),
     Colors(Colors),
     Font(Font),
@@ -551,7 +552,9 @@ impl App {
         if self.look.design != Design::Text {
             menu.choices(root, "Icons", self.look.icon_set, Action::IconSet)?;
         }
-        menu.choices(root, "Upload und Download", self.look.layout, Action::Layout)?;
+        let network = menu.choices(root, "Upload und Download", self.look.layout, Action::Layout)?;
+        menu.separator(network)?;
+        menu.add_choices(network, self.look.bandwidth, Action::BandwidthUnit)?;
         // This one has curves of its own.
         if self.look.design != Design::Tiles {
             menu.choices(root, "Graph", self.look.graph, Action::Graph)?;
@@ -629,6 +632,7 @@ impl App {
             Action::Design(choice) => choose(&mut self.look.design, choice),
             Action::IconSet(choice) => choose(&mut self.look.icon_set, choice),
             Action::Layout(choice) => choose(&mut self.look.layout, choice),
+            Action::BandwidthUnit(choice) => choose(&mut self.look.bandwidth, choice),
             Action::Graph(choice) => choose(&mut self.look.graph, choice),
             Action::Colors(choice) => choose(&mut self.look.colors, choice),
             Action::Font(choice) => choose(&mut self.look.font, choice),
@@ -727,10 +731,15 @@ impl Menu {
 
     fn choices<C: Choice>(&mut self, menu: HMENU, title: &str, current: C, action: fn(C) -> Action) -> Result<HMENU> {
         let submenu = self.submenu(menu, title)?;
-        for (choice, _, title) in C::ALL {
-            self.item(submenu, title, *choice == current, action(*choice))?;
-        }
+        self.add_choices(submenu, current, action)?;
         Ok(submenu)
+    }
+
+    fn add_choices<C: Choice>(&mut self, menu: HMENU, current: C, action: fn(C) -> Action) -> Result<()> {
+        for (choice, _, title) in C::ALL {
+            self.item(menu, title, *choice == current, action(*choice))?;
+        }
+        Ok(())
     }
 
     fn disable(&self, menu: HMENU, position: usize) {

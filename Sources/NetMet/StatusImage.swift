@@ -16,6 +16,7 @@ struct StatusImage {
     var font = FontStyle.standard
     var size = FontSize.standard
     var weight = FontWeight.standard
+    var bandwidthUnit = BandwidthUnit.standard
     var temperatureUnit = TemperatureUnit.standard
     var videoMemoryUnit = VideoMemoryUnit.standard
 
@@ -116,7 +117,7 @@ struct StatusImage {
     var columns: [Column] {
         var columns: [Column] = []
         if sections.contains(.network) {
-            columns.append(Column(lines: networkLines, samples: ["99,9 Mbit/s", "99,9 Gbit/s", "999 kbit/s"], isLarge: layout == .combined, segments: [.network]))
+            columns.append(Column(lines: networkLines, samples: networkSamples, isLarge: layout == .combined, segments: [.network]))
         }
         if sections.contains(.disk) {
             columns.append(Column(lines: diskLines, samples: ["99,9 MB/s", "99,9 GB/s", "999 kB/s"], segments: [.disk]))
@@ -161,9 +162,14 @@ struct StatusImage {
         return (0...9).map { "\(first)\($0)\($0) \(temperatureUnit.symbol)" }
     }
 
+    private var networkSamples: [String] {
+        let whole = String(repeating: "9", count: bandwidthUnit.digits)
+        return bandwidthUnit.symbols.flatMap { ["\(whole) \($0)", "99,9 \($0)"] }
+    }
+
     private var networkLines: [Line] {
         func line(_ arrow: String, _ name: String, _ value: (Rate) -> Double, _ color: NSColor) -> Line {
-            Line(label: .text(arrow), text: readings.history.text(value, unit: .bits), name: name, color: color)
+            Line(label: .text(arrow), text: readings.history.text(value, unit: bandwidthUnit), name: name, color: color)
         }
         switch layout {
         case .separate:

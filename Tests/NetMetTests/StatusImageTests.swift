@@ -125,6 +125,39 @@ final class StatusImageTests: XCTestCase {
         XCTAssertEqual(texts(StatusImage(readings: readings, sections: [.network], layout: .combined)), [["300 kbit/s"]])
     }
 
+    func testBandwidthUnitAppliesToTheNetworkOnly() {
+        var readings = Readings()
+        readings.history.append(Rate(download: 25_000_000, upload: 12_500_000))
+        readings.diskHistory.append(Rate(download: 250_000, upload: 250_000))
+        let disk = ["250 kB/s", "250 kB/s"]
+        func shown(_ unit: BandwidthUnit) -> [[String]] {
+            texts(StatusImage(readings: readings, sections: [.network, .disk], bandwidthUnit: unit))
+        }
+        XCTAssertEqual(shown(.automatic), [["100 Mbit/s", "200 Mbit/s"], disk])
+        XCTAssertEqual(shown(.kilobits), [["100000 kbit/s", "200000 kbit/s"], disk])
+        XCTAssertEqual(shown(.kilobytes), [["12500 kB/s", "25000 kB/s"], disk])
+        let bytes = [12_500_000.0, 25_000_000].map { RateFormatter.string($0, peak: 0, unit: .bytes) }
+        XCTAssertEqual(shown(.megabytes), [bytes, disk])
+        XCTAssertEqual(shown(.automaticBytes), [bytes, disk])
+    }
+
+    /// The menu bar must not move while the traffic changes.
+    func testWidthStaysTheSameInEveryBandwidthUnit() {
+        let peaks: [BandwidthUnit: Double] = [.kilobits: 124e6, .kilobytes: 99e6, .megabits: 1.2e9, .megabytes: 9e9]
+        for unit in BandwidthUnit.allCases {
+            for design in Design.allCases {
+                func width(_ bytes: Double) -> CGFloat {
+                    var readings = Readings()
+                    readings.history.append(Rate(download: bytes, upload: bytes / 7))
+                    return StatusImage(readings: readings, sections: [.network], design: design, bandwidthUnit: unit).make().size.width
+                }
+                for bytes in [4_250, 1_540_000, 12_340_000, peaks[unit] ?? 1.2e9] {
+                    XCTAssertEqual(width(bytes), width(0), "\(unit), \(design), \(bytes) bytes")
+                }
+            }
+        }
+    }
+
     func testChargingLineOnlyAppearsWithTheCableConnected() {
         let locale = Locale.current
         let used = WattFormatter.string(8.4, locale: locale), input = WattFormatter.string(45.2, locale: locale)
@@ -499,6 +532,11 @@ final class StatusImageTests: XCTestCase {
             images.append(image(Set(Section.allCases), layout: .combined, colors: .blueOrange, unit: unit))
             images.append(image(added, graph: .off, unit: unit, videoMemoryUnit: unit == .celsius ? .gigabytes : .percent))
             images.append(image([.disk, .gpu, .cpuTemperature], graph: .off, colors: .greenPurple, unit: unit))
+        }
+        for unit in BandwidthUnit.allCases {
+            for design in [Design.tiles, .iconsAbove, .text] {
+                images.append(StatusImage(readings: readings(), sections: [.network, .disk], design: design, bandwidthUnit: unit).make())
+            }
         }
         let everything = Set(Section.allCases)
         images += [image(everything, design: .tiles), image(everything, design: .tiles, connected: false, layout: .combined, unit: .fahrenheit, videoMemoryUnit: .percent)]

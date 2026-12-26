@@ -80,7 +80,7 @@ Unter „Icons“ gibt es sechs Sätze: Linien mit SSD, Gefüllt, Zweifarbig, Lu
 
 Weitere Einstellungen im Menü:
 
-- **Upload und Download:** getrennt oder zusammen als Summe.
+- **Upload und Download:** getrennt oder zusammen als Summe, und die Einheit der Bandbreite: automatisch nach Auslastung in Bit oder Byte, oder fest kbit/s, Mbit/s, Gbit/s, kB/s, MB/s oder GB/s. Mbit/s, Gbit/s, MB/s und GB/s zeigen unter 10 zwei Nachkommastellen, wenn sie fest gewählt sind. Für die Festplatte gilt die Auswahl nicht.
 - **Graph:** vier Arten für den Verlauf der Bandbreite, oder keiner. Verlaufskurven hat seine eigenen Kurven, dort fehlt der Menüpunkt.
 - **Farbe:** Bei „Automatisch“ hat jedes Gerät seine eigene Farbe, die Glasleiste ist blau. Ein anderes Farbschema färbt auch die Icons, außer bei Verlaufskurven. Bei „Nur Text“ färbt es Zahlen und Graph.
 - **Schrift, Schriftgröße und Schriftdicke:** Größere Schrift macht die Anzeige breiter. Dicken, die eine Schrift nicht hat, sind im Menü ausgegraut.
@@ -127,13 +127,13 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 
 ## Was gemessen wird
 
-**Bandbreite:** Der Verkehr der angehakten Adapter: WLAN, Ethernet und USB-Tethering, auch im lokalen Netz. Die Einheit (kbit/s, Mbit/s oder Gbit/s) richtet sich nach dem höchsten Wert der letzten 10 Sekunden, bei getrennter Anzeige für Upload und Download einzeln. VPN-Verkehr wird nicht doppelt gezählt.
+**Bandbreite:** Der Verkehr der angehakten Adapter: WLAN, Ethernet und USB-Tethering, auch im lokalen Netz. Die Einheit ist wählbar. Bei „Automatisch“ (kbit/s, Mbit/s oder Gbit/s, auf Wunsch kB/s, MB/s oder GB/s) richtet sie sich nach dem höchsten Wert der letzten 10 Sekunden, bei getrennter Anzeige für Upload und Download einzeln. VPN-Verkehr wird nicht doppelt gezählt.
 
 **CPU:** Die Auslastung aller Kerne zusammen.
 
 **RAM:** Belegter Speicher wie in der Aktivitätsanzeige, also ohne Dateicache.
 
-**Festplatte:** Was die angehakten Laufwerke zusammen gerade lesen und schreiben, auch externe. Im Menü steht jedes mit seinen Volumes, zum Beispiel „Samsung PSSD T7 (Backup)“. NetMet merkt sich die Auswahl anhand der Seriennummer. Meldet ein externes Laufwerk keine eigene, gilt sie nur für denselben Anschluss. Die Einheit (kB/s, MB/s oder GB/s) richtet sich wie bei der Bandbreite nach dem höchsten Wert der letzten 10 Sekunden. Eingebundene Disk-Images zählen nicht doppelt.
+**Festplatte:** Was die angehakten Laufwerke zusammen gerade lesen und schreiben, auch externe. Im Menü steht jedes mit seinen Volumes, zum Beispiel „Samsung PSSD T7 (Backup)“. NetMet merkt sich die Auswahl anhand der Seriennummer. Meldet ein externes Laufwerk keine eigene, gilt sie nur für denselben Anschluss. Die Einheit (kB/s, MB/s oder GB/s) richtet sich wie bei der automatischen Einheit der Bandbreite nach dem höchsten Wert der letzten 10 Sekunden. Eingebundene Disk-Images zählen nicht doppelt.
 
 **GPU:** Die Auslastung, die der Grafiktreiber meldet.
 

@@ -1,7 +1,7 @@
 //! What the display looks like. Every choice is stored in the registry and shown as a submenu.
 
 use crate::icons::IconSet;
-use crate::measure::TemperatureUnit;
+use crate::measure::{BandwidthUnit, TemperatureUnit};
 use crate::segments::Order;
 use windows_registry::CURRENT_USER;
 
@@ -288,6 +288,20 @@ impl Refresh {
     }
 }
 
+impl Choice for BandwidthUnit {
+    const KEY: &'static str = "bandwidthUnit";
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Automatic, "automatic", "Automatisch in Bit (kbit/s bis Gbit/s)"),
+        (Self::AutomaticBytes, "automaticBytes", "Automatisch in Byte (kB/s bis GB/s)"),
+        (Self::Kilobits, "kilobits", "Kilobit pro Sekunde (kbit/s)"),
+        (Self::Megabits, "megabits", "Megabit pro Sekunde (Mbit/s)"),
+        (Self::Gigabits, "gigabits", "Gigabit pro Sekunde (Gbit/s)"),
+        (Self::Kilobytes, "kilobytes", "Kilobyte pro Sekunde (kB/s)"),
+        (Self::Megabytes, "megabytes", "Megabyte pro Sekunde (MB/s)"),
+        (Self::Gigabytes, "gigabytes", "Gigabyte pro Sekunde (GB/s)"),
+    ];
+}
+
 impl Choice for TemperatureUnit {
     const KEY: &'static str = "temperatureUnit";
     const ALL: &'static [(Self, &'static str, &'static str)] =
@@ -346,6 +360,7 @@ pub struct Look {
     pub design: Design,
     pub icon_set: IconSet,
     pub layout: Layout,
+    pub bandwidth: BandwidthUnit,
     pub graph: Graph,
     pub colors: Colors,
     pub font: Font,
@@ -371,6 +386,7 @@ impl Look {
             design: Design::load(),
             icon_set: IconSet::load(),
             layout: Layout::load(),
+            bandwidth: BandwidthUnit::load(),
             graph: Graph::load(),
             colors: Colors::load(),
             font: Font::load(),
@@ -448,6 +464,7 @@ mod tests {
             design: Design::Tiles,
             icon_set: IconSet::Ssd,
             layout: Layout::Separate,
+            bandwidth: BandwidthUnit::Automatic,
             graph: Graph::Off,
             colors: Colors::Automatic,
             font: Font::System,

@@ -74,4 +74,8 @@ extension RateHistory {
     func text(_ value: (Rate) -> Double, unit: RateUnit) -> String {
         RateFormatter.string(value(rates.last ?? .zero), peak: recentPeak(value), unit: unit)
     }
+
+    func text(_ value: (Rate) -> Double, unit: BandwidthUnit) -> String {
+        RateFormatter.string(value(rates.last ?? .zero), peak: recentPeak(value), unit: unit.unit, step: unit.step)
+    }
 }
