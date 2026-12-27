@@ -63,7 +63,7 @@ fi
 echo "== Secrets in the Git history"
 # Gitleaks reports no leaks if it cannot read the repository, so it has to find two throwaway keys and to see commits.
 git init --quiet "$tools/leak"
-openssl rand -base64 32 > "$tools/leak/key"
+echo "seed=$(openssl rand -base64 32)" > "$tools/leak/key"
 echo "token = \"ghp_$(openssl rand -hex 18)\"" > "$tools/leak/token"
 git -C "$tools/leak" add .
 git -C "$tools/leak" -c user.name=test -c user.email=test@localhost commit --quiet --message test

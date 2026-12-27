@@ -45,7 +45,7 @@
     </ItemGroup>
     <Error Condition="'@(EmbeddedSensorLibrary)' == ''" Text="LibreHardwareMonitorLib.dll would be missing in the program." />
   </Target>
-  <!-- The setup contains the program that it installs, built from the same source, so that it need not copy a file that somebody
+  <!-- The setup contains the programs that it installs, the service built from the same source, so that it need not copy a file that somebody
        may have swapped. See Setup.Install. -->
   <Target Name="EmbedService" AfterTargets="ResolveAssemblyReferences" Condition="'$(IsService)' != 'true'">
     <PropertyGroup>
@@ -54,6 +54,7 @@
     <MSBuild Projects="$(MSBuildProjectFullPath)" Properties="IsService=true;IntermediateOutputPath=$(ServiceFolder);OutputPath=$(ServiceFolder)out/" />
     <ItemGroup>
       <EmbeddedResource Include="$(ServiceFolder)out/NetMetSensors.exe" LogicalName="NetMetSensors.exe" />
+      <EmbeddedResource Include="$(Uninstaller)" LogicalName="uninstall.exe" />
     </ItemGroup>
   </Target>
 </Project>

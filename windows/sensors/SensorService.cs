@@ -7,6 +7,7 @@ using System.ServiceProcess;
 using System.Threading;
 using LibreHardwareMonitor.Hardware;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 /// Measures every two seconds and leaves the result in the registry. Everyone may read there, but only administrators may
 /// write, so the service takes no orders and has nothing to protect. The key is volatile: it stays in memory, not on the drive.
@@ -17,7 +18,11 @@ sealed class SensorService : ServiceBase {
     readonly ManualResetEvent stop = new(false);
     Thread? thread;
 
-    public SensorService() => ServiceName = Setup.ServiceName;
+    public SensorService() {
+        ServiceName = Setup.ServiceName;
+        // Starting and stopping need no entry in the event log and must not wait for it.
+        AutoLog = false;
+    }
 
     protected override void OnStart(string[] arguments) {
         var uptime = Stopwatch.StartNew();
@@ -37,6 +42,11 @@ sealed class SensorService : ServiceBase {
     sealed class Source : ISource {
         readonly Computer computer = new();
         readonly RegistryKey key;
+        /// Asked before the library does. Without the driver, it reads nothing but zeros from then on.
+        readonly bool hadDriver = HasDriver;
+
+        /// Another program can set up the driver at any time.
+        public bool IsOutdated => !hadDriver && HasDriver;
 
         public Source() {
             try {
@@ -101,6 +111,17 @@ sealed class SensorService : ServiceBase {
         return key?.GetValue(value) != null;
     }
 
+    static bool HasDriver {
+        get {
+            const uint readAndWrite = 0xC0000000, share = 3, openExisting = 3;
+            using var device = CreateFile(@"\\?\GLOBALROOT\Device\PawnIO", readAndWrite, share, IntPtr.Zero, openExisting, 0, IntPtr.Zero);
+            return !device.IsInvalid;
+        }
+    }
+
     [DllImport("kernel32.dll")]
     static extern ulong GetTickCount64();
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
 }

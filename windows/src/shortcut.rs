@@ -17,6 +17,8 @@ const CLASS: PCWSTR = w!("NetMetShortcut");
 const SHORTCUT: &str = "overlayShortcut";
 /// Tells this hot key from others of the same window. There are none so far.
 const ID: i32 = 1;
+const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0);
+const EXTENDED_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0);
 const HINT: &str = "Tasten drücken und loslassen. Entf entfernt sie, Esc bricht ab.";
 
 thread_local! {
@@ -54,13 +56,17 @@ pub fn register(instance: HINSTANCE) -> Result<()> {
 }
 
 impl Shortcut {
+    /// Any other key is needed for typing.
+    fn is_usable(modifiers: HOT_KEY_MODIFIERS, key: VIRTUAL_KEY) -> bool {
+        (VK_F1.0..=VK_F24.0).contains(&key.0) || modifiers.contains(MOD_CONTROL) || modifiers.contains(MOD_ALT)
+    }
+
     /// Explains in German why other keys are not possible.
     fn new(modifiers: HOT_KEY_MODIFIERS, key: VIRTUAL_KEY, layout: HKL) -> std::result::Result<Self, String> {
         if key == VK_F12 {
             return Err("F12 ist in Windows für die Fehlersuche reserviert.".into());
         }
-        let is_function_key = (VK_F1.0..=VK_F24.0).contains(&key.0);
-        if !is_function_key && !modifiers.contains(MOD_CONTROL) && !modifiers.contains(MOD_ALT) {
+        if !Self::is_usable(modifiers, key) {
             return Err("Bitte Strg oder Alt dazunehmen oder eine Funktionstaste wählen.".into());
         }
         // AltGr is Ctrl and Alt for Windows.
@@ -76,7 +82,7 @@ impl Shortcut {
         let (modifiers, key) = (HOT_KEY_MODIFIERS(number >> 16), VIRTUAL_KEY(number as u16));
         let known = (MOD_CONTROL | MOD_ALT | MOD_SHIFT).contains(modifiers);
         // The layout does not matter for keys that were chosen before.
-        (known && key.0 != 0).then_some(Self { modifiers, key })
+        (known && key.0 != 0 && Self::is_usable(modifiers, key)).then_some(Self { modifiers, key })
     }
 
     fn number(self) -> u32 {
@@ -296,6 +302,10 @@ impl Recorder {
 
 // MARK: Window
 
+pub fn is_open() -> bool {
+    !WINDOW.get().is_invalid()
+}
+
 pub fn open(_: HWND) {
     let open = WINDOW.get();
     if open.is_invalid() {
@@ -312,51 +322,48 @@ fn create() -> Result<()> {
         let instance = Some(GetModuleHandleW(None)?.into());
         let mut mouse = POINT::default();
         let _ = GetCursorPos(&mut mouse);
-        let (style, extended) = (WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
         let title = w!("Tastenkombination für das Overlay");
-        let window = CreateWindowExW(extended, CLASS, title, style, mouse.x, mouse.y, 0, 0, None, None, instance, None)?;
+        let window = CreateWindowExW(EXTENDED_STYLE, CLASS, title, STYLE, mouse.x, mouse.y, 0, 0, None, None, instance, None)?;
         WINDOW.set(window);
 
         let dpi = GetDpiForWindow(window).max(96);
-        let pixels = |units: i32| units * dpi as i32 / 96;
-        let (width, height, margin) = (pixels(440), pixels(80), pixels(14));
         let label_style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(SS_CENTER.0 | SS_NOPREFIX.0);
-        let (inner_width, inner_height) = (width - 2 * margin, height - 2 * margin);
-        let label = CreateWindowExW(
-            Default::default(),
-            w!("STATIC"),
-            None,
-            label_style,
-            margin,
-            margin,
-            inner_width,
-            inner_height,
-            Some(window),
-            None,
-            instance,
-            None,
-        )
-        .inspect_err(|_| {
-            let _ = DestroyWindow(window);
-        })?;
-        let mut metrics = NONCLIENTMETRICSW { cbSize: size_of::<NONCLIENTMETRICSW>() as u32, ..Default::default() };
-        if SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS.0, metrics.cbSize, Some((&raw mut metrics).cast()), 0, dpi).is_ok() {
-            let font = CreateFontIndirectW(&metrics.lfMessageFont);
-            SendMessageW(label, WM_SETFONT, Some(WPARAM(font.0 as usize)), None);
-        }
+        let label = CreateWindowExW(Default::default(), w!("STATIC"), None, label_style, 0, 0, 0, 0, Some(window), None, instance, None)
+            .inspect_err(|_| {
+                let _ = DestroyWindow(window);
+            })?;
+        let size = arrange(label, dpi)?;
         // In case the window does not get the focus.
         start();
         cancel();
 
-        let mut area = RECT { left: 0, top: 0, right: width, bottom: height };
-        AdjustWindowRectExForDpi(&mut area, style, false, extended, dpi)?;
-        let size = (area.right - area.left, area.bottom - area.top);
         let screen = crate::overlay::screen((mouse.x, mouse.y), (1, 1));
-        let (x, y) = crate::overlay::clamp((mouse.x - size.0 / 2, mouse.y + pixels(16)), size, screen);
+        let (x, y) = crate::overlay::clamp((mouse.x - size.0 / 2, mouse.y + dpi as i32 / 6), size, screen);
         SetWindowPos(window, Some(HWND_TOPMOST), x, y, size.0, size.1, SWP_SHOWWINDOW)?;
         let _ = SetForegroundWindow(window);
     }
     Ok(())
+}
+
+/// Fits the label and its font to the scale of the screen. Returns how large the window has to be.
+fn arrange(label: HWND, dpi: u32) -> Result<(i32, i32)> {
+    let pixels = |units: i32| units * dpi as i32 / 96;
+    let (width, height, margin) = (pixels(440), pixels(80), pixels(14));
+    // SAFETY: Plain calls with valid arguments. The label belongs to this thread.
+    unsafe {
+        MoveWindow(label, margin, margin, width - 2 * margin, height - 2 * margin, true)?;
+        let mut metrics = NONCLIENTMETRICSW { cbSize: size_of::<NONCLIENTMETRICSW>() as u32, ..Default::default() };
+        if SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS.0, metrics.cbSize, Some((&raw mut metrics).cast()), 0, dpi).is_ok() {
+            let old = SendMessageW(label, WM_GETFONT, None, None);
+            let font = CreateFontIndirectW(&metrics.lfMessageFont);
+            SendMessageW(label, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            // Windows ignores a missing one.
+            let _ = DeleteObject(HGDIOBJ(old.0 as *mut _));
+        }
+        let mut area = RECT { left: 0, top: 0, right: width, bottom: height };
+        AdjustWindowRectExForDpi(&mut area, STYLE, false, EXTENDED_STYLE, dpi)?;
+        Ok((area.right - area.left, area.bottom - area.top))
+    }
 }
 
 fn label() -> Option<HWND> {
@@ -404,6 +411,15 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
         },
         WM_SETFOCUS => start(),
         WM_KILLFOCUS => cancel(),
+        WM_DPICHANGED => {
+            if let Some(Ok((width, height))) = label().map(|label| arrange(label, wparam.0 as u32 & 0xFFFF)) {
+                // SAFETY: The rectangle is valid while the message is handled. The window belongs to this thread.
+                unsafe {
+                    let RECT { left, top, .. } = *(lparam.0 as *const RECT);
+                    let _ = SetWindowPos(window, None, left, top, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+        }
         WM_DESTROY => {
             if let Some(label) = label() {
                 // SAFETY: The font was made for this window, which is about to go. Windows ignores a missing one.
@@ -455,6 +471,9 @@ mod tests {
         assert_eq!(Shortcut::from_number(0x60078), Some(shortcut));
         assert_eq!(Shortcut::from_number(0x60000), None, "no key");
         assert_eq!(Shortcut::from_number(0x100078), None, "unknown modifier");
+        assert_eq!(Shortcut::from_number(0x4F), None, "O could no longer be typed");
+        assert_eq!(Shortcut::from_number(0x4004F), None, "nor could a capital O");
+        assert!(Shortcut::from_number(0x78).is_some(), "F9");
     }
 
     #[test]

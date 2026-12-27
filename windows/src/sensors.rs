@@ -93,10 +93,10 @@ pub fn set_up(window: HWND) {
     }
 }
 
-/// Runs the installed copy, which only an administrator can have changed. It asks before it removes anything.
+/// Runs what the service names for its removal, which only an administrator can have changed. It asks before it removes anything.
 pub fn remove(window: HWND) {
-    if let Ok(folder) = LOCAL_MACHINE.open(INSTALLED).and_then(|key| key.get_string("InstallLocation")) {
-        run(window, &PathBuf::from(folder).join(PROGRAM), w!("uninstall"));
+    if let Ok(program) = LOCAL_MACHINE.open(INSTALLED).and_then(|key| key.get_string("DisplayIcon")) {
+        run(window, Path::new(&program), w!("uninstall"));
     }
 }
 
