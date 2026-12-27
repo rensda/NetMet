@@ -243,14 +243,15 @@ function SensorsAreGone {
     Assert (-not (Test-Path $sensorEntry)) 'The sensor service is no longer listed among the installed apps'
     Assert (-not (Test-Path 'HKLM:\SOFTWARE\NetMet')) 'The measured values are gone'
     Assert (-not (Test-Path "$env:ProgramFiles\NetMet Sensoren")) "The folder of the sensor service is gone $(Get-ChildItem "$env:ProgramFiles\NetMet Sensoren" -ErrorAction Ignore)"
+    Assert (-not (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\NetMetSensors')) 'The event log no longer knows the sensor service'
 }
-function Sensors($program, [string[]]$arguments) {
+function Sensors($program, [string[]]$arguments, $expected = 0) {
     $log = "$Output\sensors.log"
     $process = Start-Process $program -ArgumentList $arguments -PassThru -RedirectStandardError $log -RedirectStandardOutput "$Output\sensors.txt"
     [void]$process.Handle
     if (-not $process.WaitForExit(120000)) { throw "Failed: NetMetSensors $arguments does not finish" }
     Get-Content $log, "$Output\sensors.txt" | Write-Host
-    Assert ($process.ExitCode -eq 0) "NetMetSensors $arguments reports success (exit code $($process.ExitCode))"
+    Assert ($process.ExitCode -eq $expected) "NetMetSensors $arguments ends with exit code $expected (got $($process.ExitCode))"
 }
 function Uninstall($name) {
     $products = @(Products)
@@ -452,6 +453,13 @@ try {
         SensorsAreGone
         Assert (-not (Test-Path $driverEntry)) 'The driver is gone'
         Sensors "$folder\NetMetSensors.exe" install, silent
+        # A folder in its place keeps the new program from being written, like a full drive.
+        [void](New-Item "$installed.new" -ItemType Directory)
+        $hash = (Get-FileHash $installed).Hash
+        Sensors "$folder\NetMetSensors.exe" install, silent 1
+        Assert ((Get-FileHash $installed).Hash -eq $hash) 'The old sensor service is still there after a failed update'
+        WaitFor 'The old sensor service runs again' 10 { (Get-Service NetMetSensors).Status -eq 'Running' }
+        Remove-Item "$installed.new"
         # As if an older version was there that someone had switched off. It gets replaced while it runs.
         Set-ItemProperty $sensorEntry DisplayVersion 0.9.0
         Set-Service NetMetSensors -StartupType Disabled
@@ -564,6 +572,9 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     [Test.Native]::Press((0x11, 0x10, 0x78))
     WaitFor 'The keys show the overlay again' 5 { (Overlay) -ne [IntPtr]::Zero -and [Test.Native]::IsWindowVisible((Overlay)) }
     WaitFor 'It is in front of the other program' 5 { [Math]::Abs((OverlayColor).R - 168) -lt 8 }
+    [void][Test.Native]::PostMessageW((Overlay), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
+    Start-Sleep 1
+    Assert ((Overlay) -ne [IntPtr]::Zero) 'Another program cannot close the overlay'
 
     function ShortcutWindow { [Test.Native]::FindWindowW('NetMetShortcut', [IntPtr]::Zero) }
     OpenOverlayMenu

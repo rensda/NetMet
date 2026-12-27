@@ -3,6 +3,8 @@ using System.Threading;
 
 interface ISource : IDisposable {
     void Measure();
+    /// The hardware has to be opened again to be read completely.
+    bool IsOutdated { get; }
 }
 
 /// Keeps measuring in spite of errors, because a sensor may fail for a moment, for example when the PC wakes up.
@@ -33,6 +35,10 @@ sealed class Endurance(Func<ISource> open, Func<TimeSpan, bool> isStopped, Func<
         try {
             do {
                 try {
+                    if (source is { IsOutdated: true } outdated) {
+                        source = null;
+                        outdated.Dispose();
+                    }
                     source ??= open();
                     source.Measure();
                     failures = 0;

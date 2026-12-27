@@ -69,8 +69,16 @@ static class Setup {
         // A service that crashed leaves its last values behind.
         SensorService.RemoveValues();
         Directory.CreateDirectory(Folder);
-        Discard(Exe);
-        using (var file = new FileStream(Exe, FileMode.CreateNew)) program.CopyTo(file);
+        // The old program only goes once the new one is complete, because the drive may be full.
+        var written = Exe + ".new";
+        try {
+            using (var file = new FileStream(written, FileMode.Create)) program.CopyTo(file);
+            Discard(Exe);
+            File.Move(written, Exe);
+        } catch {
+            Try(() => File.Delete(written));
+            throw;
+        }
         var restart = InstallDriver(entry, Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), DriverSetup));
 
         // It starts with Windows, even if someone had switched it off. The driver only answers to the system and to
@@ -102,6 +110,12 @@ static class Setup {
         if (ServiceExists) Run("sc.exe", $"delete {ServiceName}");
         SensorService.RemoveValues();
         Registry.LocalMachine.DeleteSubKeyTree(Entry, throwOnMissingSubKey: false);
+        try {
+            // The service writes to the event log under its name.
+            if (EventLog.SourceExists(ServiceName)) EventLog.DeleteEventSource(ServiceName);
+        } catch (Exception) {
+            // Only a name would stay behind.
+        }
         Discard(Exe);
         Wait(10, () => !Directory.Exists(Folder) || Try(() => Directory.Delete(Folder, recursive: true)));
         // Last, because the driver has its own entry among the installed apps, where it can be removed too.

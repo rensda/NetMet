@@ -186,7 +186,7 @@ open /Applications/NetMet.app
 Gebaut wird unter Ubuntu, auch in WSL. Benötigt [Rust](https://rustup.rs) und das [.NET SDK](https://dotnet.microsoft.com/download) ab Version 8.
 
 ```sh
-sudo apt install gcc-mingw-w64-x86-64 wixl msitools
+sudo apt install build-essential unzip gcc-mingw-w64-x86-64 wixl msitools
 rustup target add x86_64-pc-windows-gnu
 NETMET_UPDATE_KEY='' windows/package.sh 0.0.0
 ```
