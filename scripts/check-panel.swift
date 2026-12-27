@@ -80,4 +80,16 @@ click(CGPoint(x: frame.minX + 290, y: frame.minY + 50))
 CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: frame.minX + 560, y: frame.minY + 300), mouseButton: .left)?.post(tap: .cghidEventTap)
 usleep(500_000)
 capture("cpu", frame)
+// The list with the time ranges next to the refresh rate, which is still "Jede Sekunde".
+func chooseRange(_ row: Int, _ minutes: String) {
+    click(CGPoint(x: frame.minX + 460, y: frame.minY + 128))
+    if row > 0 { capture("ranges", frame) }
+    click(CGPoint(x: frame.minX + 400, y: frame.minY + 163 + 24 * CGFloat(row)))
+    let domain = "io.github.rensda.netmet" as CFString
+    CFPreferencesAppSynchronize(domain)
+    guard CFPreferencesCopyAppValue("timeRange" as CFString, domain) as? String == minutes else { fail("the panel did not change its time range") }
+}
+chooseRange(1, "5")
+capture("cpu-5-minutes", frame)
+chooseRange(0, "1")
 print("The panel shows all pages and records a shortcut.")

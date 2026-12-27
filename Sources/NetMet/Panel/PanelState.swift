@@ -64,21 +64,33 @@ enum PanelPage: String, CaseIterable {
 
 /// A list that drops down from the text in front of it.
 enum PanelList: String {
-    case refreshRate, bandwidthUnit
+    case timeRange, refreshRate, bandwidthUnit
 
     var choices: [PanelChoice] {
         switch self {
+        case .timeRange: TimeRange.allCases.map { .timeRange($0) }
         case .refreshRate: RefreshRate.allCases.map { .refreshRate($0) }
         case .bandwidthUnit: BandwidthUnit.allCases.map { .bandwidthUnit($0) }
         }
     }
+
+    /// For VoiceOver.
+    var name: String {
+        switch self {
+        case .timeRange: "Zeitraum"
+        case .refreshRate: "Aktualisierung"
+        case .bandwidthUnit: "Einheit"
+        }
+    }
+
+    var width: CGFloat { self == .timeRange ? 160 : 304 }
 }
 
 /// One setting with its new value.
 enum PanelChoice: Equatable {
     case design(Design), icons(IconSet), layout(Layout), graph(GraphStyle), colors(ColorScheme)
     case font(FontStyle), size(FontSize), weight(FontWeight)
-    case bandwidthUnit(BandwidthUnit), temperatureUnit(TemperatureUnit), videoMemoryUnit(VideoMemoryUnit), refreshRate(RefreshRate)
+    case bandwidthUnit(BandwidthUnit), temperatureUnit(TemperatureUnit), videoMemoryUnit(VideoMemoryUnit), refreshRate(RefreshRate), timeRange(TimeRange)
 
     private var value: any MenuChoice {
         switch self {
@@ -94,6 +106,7 @@ enum PanelChoice: Equatable {
         case .temperatureUnit(let value): value
         case .videoMemoryUnit(let value): value
         case .refreshRate(let value): value
+        case .timeRange(let value): value
         }
     }
 
@@ -144,6 +157,7 @@ struct PanelSettings: Equatable {
     var temperatureUnit = TemperatureUnit.current
     var videoMemoryUnit = VideoMemoryUnit.current
     var refreshRate = RefreshRate.current
+    var timeRange = TimeRange.current
     var sections = Section.visible()
 
     func contains(_ choice: PanelChoice) -> Bool {
@@ -161,6 +175,7 @@ struct PanelSettings: Equatable {
         case .temperatureUnit(let value): value == temperatureUnit
         case .videoMemoryUnit(let value): value == videoMemoryUnit
         case .refreshRate(let value): value == refreshRate
+        case .timeRange(let value): value == timeRange
         }
     }
 }
@@ -231,6 +246,7 @@ struct PanelState {
 
     var locale = Locale.current
     var readings = Readings()
+    /// What the charts show, see `PanelHistory.shown`.
     var history = PanelHistory()
     var settings = PanelSettings()
     var order = SegmentOrder()

@@ -22,11 +22,31 @@ struct PanelSample: Equatable {
     var power: Double?
 }
 
-/// The last 60 seconds. Apart from the histories of the menu bar, because those hold a fixed number of values.
+extension PanelSample {
+    /// `samples` must not be empty. Missing values do not count. `interval` is the time from one mean to the next.
+    init(meanOf samples: [PanelSample], interval: Double) {
+        func mean(_ value: (PanelSample) -> Double?) -> Double? {
+            let values = samples.compactMap(value)
+            return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+        }
+        func meanRate(_ rate: (PanelSample) -> Rate?) -> Rate? {
+            guard let download = mean({ rate($0)?.download }), let upload = mean({ rate($0)?.upload }) else { return nil }
+            return Rate(download: download, upload: upload)
+        }
+        self.init(time: samples.reduce(0) { $0 + $1.time } / Double(samples.count), interval: max(interval, samples.map(\.interval).max() ?? 0),
+                  network: meanRate { $0.network }, disk: meanRate { $0.disk }, cpu: mean { $0.cpu }, memory: mean { $0.memory }, gpu: mean { $0.gpu },
+                  videoMemory: mean { $0.videoMemory }, cpuTemperature: mean { $0.cpuTemperature }, gpuTemperature: mean { $0.gpuTemperature }, power: mean { $0.power })
+    }
+}
+
+/// The last minutes. Apart from the histories of the menu bar, because those hold a fixed number of values.
 struct PanelHistory: Equatable {
-    static let seconds = 60.0
+    /// How far it goes back.
+    var range = TimeRange.one
+    /// Two more points of the curve, so that the ones at the left edge are complete.
+    private var seconds: Double { range.seconds + 2 * range.bucket }
     /// Enough for the fastest refresh rate.
-    static let capacity = 125
+    var capacity: Int { 2 * Int(seconds) + 5 }
 
     /// Values that not every Mac reports.
     enum Extra { case cpuTemperature, gpu, gpuTemperature, videoMemory, power }
@@ -41,8 +61,8 @@ struct PanelHistory: Equatable {
         if let last = samples.last, sample.time <= last.time { return }
         samples.append(sample)
         // One older sample stays, so that the curve reaches the left edge.
-        while samples.count > 1, sample.time - samples[1].time >= Self.seconds { samples.removeFirst() }
-        if samples.count > Self.capacity { samples.removeFirst(samples.count - Self.capacity) }
+        while samples.count > 1, sample.time - samples[1].time >= seconds { samples.removeFirst() }
+        if samples.count > capacity { samples.removeFirst(samples.count - capacity) }
 
         if sample.cpuTemperature != nil { reported.insert(.cpuTemperature) }
         if sample.gpu != nil { reported.insert(.gpu) }
@@ -58,6 +78,37 @@ struct PanelHistory: Equatable {
 
     mutating func forgetDisks() {
         for index in samples.indices { samples[index].disk = nil }
+    }
+
+    /// What the charts show for a range that is not longer than this one. In longer ranges a point is the mean of several samples,
+    /// because an hour has far more of them than the chart has pixels.
+    func shown(in range: TimeRange) -> PanelHistory {
+        var shown = self
+        shown.range = range
+        guard let newest = samples.last else { return shown }
+        let start = newest.time - range.seconds
+        // One older sample stays here as well.
+        let older = max(0, (samples.firstIndex { $0.time > start } ?? 0) - 1)
+        guard range.bucket > 0 else {
+            shown.samples = Array(samples[older...])
+            return shown
+        }
+        // The limits do not move with the time. Otherwise the whole curve would change with every sample.
+        func bucket(_ time: Double) -> Double { (time / range.bucket).rounded(.down) }
+        let first = min(bucket(samples[older].time), bucket(start) - 1)
+        shown.samples = []
+        var group: [PanelSample] = []
+        for sample in samples.dropLast() where bucket(sample.time) >= first {
+            if let last = group.last, bucket(last.time) != bucket(sample.time) {
+                shown.samples.append(PanelSample(meanOf: group, interval: range.bucket))
+                group = []
+            }
+            group.append(sample)
+        }
+        if !group.isEmpty { shown.samples.append(PanelSample(meanOf: group, interval: range.bucket)) }
+        // The curve ends at the current value.
+        shown.samples.append(newest)
+        return shown
     }
 
     /// How many seconds before the newest sample each one was taken.

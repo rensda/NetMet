@@ -198,7 +198,7 @@ struct PanelScene {
                     case .upper: height / 2 - share * (height / 2 - 1)
                     case .lower: height / 2 + share * (height / 2 - 1)
                     }
-                    return NSPoint(x: width * (1 - CGFloat(ages[index] / PanelHistory.seconds)), y: y)
+                    return NSPoint(x: width * (1 - CGFloat(ages[index] / state.history.range.seconds)), y: y)
                 }
             }
         }
@@ -234,8 +234,13 @@ struct PanelScene {
         canvas.fill(NSRect(x: 0, y: 0, width: Self.width, height: Self.chartHeight - 1), PanelColor.chart)
         canvas.fill(NSRect(x: 0, y: Self.chartHeight - 1, width: Self.width, height: 1), PanelColor.border)
         let rate = PanelChoice.refreshRate(state.settings.refreshRate)
-        let start = Self.width - Self.margin - 17 - PanelCanvas.width(rate.name, PanelFont.text) - 22
-        head(state.device.title, state.subtitle(of: state.device), limit: start - 16)
+        let range = PanelChoice.timeRange(state.settings.timeRange)
+        /// Where a text with an icon and an arrow starts.
+        func start(_ title: String, right: CGFloat) -> CGFloat { right - 17 - PanelCanvas.width(title, PanelFont.text) - 22 }
+        // Both light up 8 points beyond their ends, with 12 points in between.
+        let rangeRight = start(rate.name, right: Self.width - Self.margin) - 28
+        head(state.device.title, state.subtitle(of: state.device), limit: start(range.name, right: rangeRight) - 16)
+        dropDown(.timeRange, range.name, right: rangeRight, y: 13, icon: .history)
         dropDown(.refreshRate, rate.name, right: Self.width - Self.margin, y: 13, icon: .timer)
         canvas.shifted(y: Self.headHeight) { plot() }
     }
@@ -255,7 +260,7 @@ struct PanelScene {
         if let icon { canvas.icon(icon, NSRect(x: left, y: y + 6, width: 16, height: 16), PanelColor.dim) }
         canvas.text(title, x: text, baseline: PanelFont.baseline(PanelFont.text, top: y, height: Self.rowHeight), PanelFont.text, PanelColor.text, limit: limit)
         canvas.icon(.chevronDown, NSRect(x: right - 11, y: y + 7, width: 14, height: 14), PanelColor.dim)
-        canvas.add(PanelItem(id: id, role: .popUp, frame: frame, label: list == .refreshRate ? "Aktualisierung" : "Einheit", value: title, action: .open(list), focusRadius: 6))
+        canvas.add(PanelItem(id: id, role: .popUp, frame: frame, label: list.name, value: title, action: .open(list), focusRadius: 6))
     }
 
     /// Where the grid of the chart is, in the coordinates of the panel.
@@ -268,12 +273,13 @@ struct PanelScene {
     static func labels(_ state: PanelState) -> [CGFloat] {
         let chart = PanelChart(state.device, state)
         let widths = chart.series.map { PanelCanvas.width($0.label, PanelFont.small) }
-        return PanelPlot(hasRightAxis: chart.right != nil).labels(for: chart, ages: state.history.ages, widths: widths, previous: state.labels[state.device])
+        return PanelPlot(hasRightAxis: chart.right != nil, range: state.history.range).labels(for: chart, ages: state.history.ages, widths: widths, previous: state.labels[state.device])
     }
 
     private func plot() {
         let chart = PanelChart(state.device, state)
-        let plot = PanelPlot(hasRightAxis: chart.right != nil)
+        let range = state.history.range
+        let plot = PanelPlot(hasRightAxis: chart.right != nil, range: range)
         let color = PanelColor.device(state.device)
         let ages = state.history.ages
         let (left, top, right, bottom) = (PanelPlot.left, PanelPlot.top, plot.right, PanelPlot.bottom)
@@ -286,12 +292,13 @@ struct PanelScene {
             axisText(chart.left.labels[row], x: left - 10, y: y + 4.5, align: .right)
             if let axis = chart.right { axisText(axis.labels[row], x: right + 10, y: y + 4.5, align: .left) }
         }
-        for column in 0..<7 {
-            let x = plot.x(age: Double(60 - column * 10)).rounded()
+        let marks = range.marks
+        for (column, mark) in marks.enumerated() {
+            let isLast = column == marks.count - 1
+            let x = plot.x(age: range.seconds * (1 - Double(column) / Double(marks.count - 1))).rounded()
             canvas.fill(NSRect(x: x, y: top, width: 1, height: bottom - top), PanelColor.grid)
             canvas.fill(NSRect(x: x, y: bottom, width: 1, height: 4), PanelColor.axis)
-            let isLast = column == 6
-            canvas.text(isLast ? "jetzt" : "vor \(60 - column * 10) s", x: isLast ? right : x + 0.5, baseline: bottom + 20, font, PanelColor.dim, align: isLast ? .right : .center)
+            canvas.text(mark, x: isLast ? right : x + 0.5, baseline: bottom + 20, font, PanelColor.dim, align: isLast ? .right : .center)
         }
         // Short units stand above the numbers, long ones start at the margin.
         let isLong = chart.left.unit.count > 3
@@ -333,7 +340,7 @@ struct PanelScene {
         if let marked { readout(chart, marked, plot: plot, color: color) }
 
         let summary = state.lines(of: state.device).map { "\($0.name) \($0.value?.text ?? "")" }.joined(separator: ", ")
-        canvas.add(PanelItem(id: "chart", role: .image, frame: plot.frame, label: "Verlauf der letzten 60 Sekunden", value: summary))
+        canvas.add(PanelItem(id: "chart", role: .image, frame: plot.frame, label: "Verlauf der letzten \(range == .one ? "60 Sekunden" : range.title)", value: summary))
     }
 
     /// In a fixed unit the numbers on the axis can be very long. Then they get smaller.
@@ -356,9 +363,10 @@ struct PanelScene {
         canvas.fill(frame, PanelColor.readout, radius: 6)
         canvas.border(frame, PanelColor.readoutBorder, radius: 6)
         let (left, right) = (frame.minX + 13, frame.maxX - 13)
-        let isHalf = state.settings.refreshRate == .half
+        let isHalf = state.settings.refreshRate == .half && state.history.range == .one
         let seconds = PanelAxis.text(isHalf ? (age * 2).rounded() / 2 : age.rounded(), locale: state.locale)
-        canvas.text(seconds == "0" ? "jetzt" : "vor \(seconds) s", x: left, baseline: PanelFont.baseline(PanelFont.small, top: frame.minY + 9, height: 16), PanelFont.small, PanelColor.dim)
+        let time = state.history.range != .one ? TimeRange.text(age: Int(age.rounded())) : seconds == "0" ? "jetzt" : "vor \(seconds) s"
+        canvas.text(time, x: left, baseline: PanelFont.baseline(PanelFont.small, top: frame.minY + 9, height: 16), PanelFont.small, PanelColor.dim)
         for (row, series) in series.enumerated() {
             let top = frame.minY + 27 + 20 * CGFloat(row)
             var name = left
@@ -420,12 +428,13 @@ struct PanelScene {
     private func list() {
         guard let list = state.list, let anchor = canvas.items.first(where: { $0.id == "list.\(list.rawValue)" })?.frame.offsetBy(dx: -1, dy: -1) else { return }
         let choices = list.choices
-        let size = NSSize(width: 304, height: 10 + 24 * CGFloat(choices.count))
+        let size = NSSize(width: list.width, height: 10 + 24 * CGFloat(choices.count))
         let panelHeight = state.height - 2
         // Below the text if there is enough space, otherwise above it.
         let below = anchor.maxY + 4
         let y = below + size.height + 4 <= panelHeight ? below : max(4, anchor.minY - 4 - size.height)
-        let frame = NSRect(x: Self.width - 16 - size.width, y: y, width: size.width, height: size.height)
+        let right = list == .timeRange ? anchor.maxX : Self.width - 16
+        let frame = NSRect(x: right - size.width, y: y, width: size.width, height: size.height)
         canvas.shadow(y: 8, blur: 20, opacity: 0.45) {
             canvas.fill(frame, PanelColor.list, radius: 8)
             canvas.border(frame, PanelColor.listBorder, radius: 8)

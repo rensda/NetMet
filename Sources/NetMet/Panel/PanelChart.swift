@@ -43,7 +43,7 @@ enum PanelAxis {
     }
 }
 
-/// The curves of one device over the last 60 seconds.
+/// The curves of one device over the last minutes.
 struct PanelChart {
     struct Axis: Equatable {
         var unit: String
@@ -169,12 +169,18 @@ struct PanelPlot {
 
     let right: CGFloat
 
-    init(hasRightAxis: Bool) { right = hasRightAxis ? 584 : 618 }
+    /// From the left edge of the grid to the right one.
+    let seconds: Double
+
+    init(hasRightAxis: Bool, range: TimeRange = .one) {
+        right = hasRightAxis ? 584 : 618
+        seconds = range.seconds
+    }
 
     var frame: NSRect { NSRect(x: Self.left, y: Self.top, width: right - Self.left, height: Self.bottom - Self.top) }
 
     func x(age: Double) -> CGFloat {
-        right - CGFloat(age / PanelHistory.seconds) * (right - Self.left)
+        right - CGFloat(age / seconds) * (right - Self.left)
     }
 
     func y(_ share: Double, _ side: PanelChart.Side) -> CGFloat {
@@ -189,7 +195,7 @@ struct PanelPlot {
 
     /// The sample that is closest to the mouse. Samples to the left of the grid do not count.
     func sample(at x: CGFloat, ages: [Double]) -> Int? {
-        ages.indices.filter { ages[$0] <= PanelHistory.seconds + 1e-6 }.min { abs(self.x(age: ages[$0]) - x) < abs(self.x(age: ages[$1]) - x) }
+        ages.indices.filter { ages[$0] <= seconds + 1e-6 }.min { abs(self.x(age: ages[$0]) - x) < abs(self.x(age: ages[$1]) - x) }
     }
 
     /// The baselines of the names of the curves: close to the curve, but not on a grid line, another curve or another name.
@@ -200,7 +206,7 @@ struct PanelPlot {
 
         /// The height that a curve takes up behind a name.
         func span(_ series: PanelChart.Series, width: CGFloat) -> (top: CGFloat, bottom: CGFloat)? {
-            let step = CGFloat((ages.dropLast().last ?? 1) / PanelHistory.seconds) * (right - Self.left)
+            let step = CGFloat((ages.dropLast().last ?? 1) / seconds) * (right - Self.left)
             let range = (Self.labelX - 4 - step)...(Self.labelX + width + 4 + step)
             let heights = ages.indices.compactMap { index in range.contains(x(age: ages[index])) ? series.shares[index].map { y($0, series.side) } : nil }
             guard let top = heights.min(), let bottom = heights.max() else { return nil }

@@ -67,6 +67,7 @@ final class PanelSceneTests: XCTestCase {
         state.settings.temperatureUnit = .celsius
         state.settings.videoMemoryUnit = .gigabytes
         state.settings.refreshRate = .one
+        state.settings.timeRange = .one
         state.settings.sections = Set(Section.allCases).subtracting([.power])
         state.adapters = [PanelSource(id: "en0", name: "WLAN", detail: "en0"), PanelSource(id: "en5", name: "Thunderbolt Ethernet", detail: "en5")]
         state.disks = [PanelSource(id: "1", name: "APPLE SSD AP0512Z", detail: "Macintosh HD"), PanelSource(id: "2", name: "Samsung PSSD T7", detail: "Backup")]
@@ -109,6 +110,22 @@ final class PanelSceneTests: XCTestCase {
             $0.hovered = PanelScene.id(entry: 3)
         }
         add("network-rate-list") { $0.list = .refreshRate }
+        for range in TimeRange.allCases where range != .one {
+            add("cpu-\(range.rawValue)-minutes") { state in
+                state.device = .cpu
+                state.settings.timeRange = range
+                var history = PanelHistory(range: .sixty)
+                for second in 0...3700 {
+                    let place = Double(second)
+                    let load = 0.12 + 0.05 * sin(place / 40) + (second % 700 > 560 ? 0.45 : 0) + 0.06 * sin(place * 1.7)
+                    history.append(PanelSample(time: place, network: Rate(download: load * 250_000, upload: load * 90_000), disk: Rate(download: 0, upload: load * 1_000_000),
+                                               cpu: load, memory: 0.43, gpu: load / 3, videoMemory: 0.16, cpuTemperature: 45 + 30 * load, gpuTemperature: 45, power: 6 + 14 * load))
+                }
+                state.history = history.shown(in: range)
+                if range == .fifteen { state.list = .timeRange }
+                if range == .sixty { state.mouse = NSPoint(x: 300, y: 300) }
+            }
+        }
         add("network-drag") {
             $0.order = $0.order(moving: .cpu, to: 0)
             $0.drag = PanelDrag(device: .cpu, left: 12)
@@ -286,6 +303,7 @@ final class PanelSceneTests: XCTestCase {
         expected.formUnion(BandwidthUnit.allCases.map { PanelChoice.bandwidthUnit($0).id })
         expected.formUnion(TemperatureUnit.allCases.map { PanelChoice.temperatureUnit($0).id })
         expected.formUnion(VideoMemoryUnit.allCases.map { PanelChoice.videoMemoryUnit($0).id })
+        expected.formUnion(TimeRange.allCases.map { PanelChoice.timeRange($0).id })
         expected.formUnion(RefreshRate.allCases.map { PanelChoice.refreshRate($0).id })
         XCTAssertEqual(choices, expected)
         XCTAssertEqual(sections, Set(Section.allCases.map(\.rawValue)))
@@ -435,7 +453,7 @@ final class PanelViewTests: XCTestCase {
             if focused == "tab.cpu" { break }
             stops.append(focused)
         }
-        XCTAssertEqual(stops, ["list.refreshRate", "section.cpu", "section.cpuTemperature", "temperatureUnit.celsius", "page.look", "page.units", "page.overlay", "page.system", "quit"])
+        XCTAssertEqual(stops, ["list.timeRange", "list.refreshRate", "section.cpu", "section.cpuTemperature", "temperatureUnit.celsius", "page.look", "page.units", "page.overlay", "page.system", "quit"])
         view.keyDown(with: try key(kVK_Tab, .shift))
         XCTAssertEqual(view.state.focused, "quit")
         try press(kVK_Space)
@@ -444,6 +462,10 @@ final class PanelViewTests: XCTestCase {
 
     func testTheKeyboardUsesLists() throws {
         try press(kVK_Tab, kVK_Tab, kVK_Space)
+        XCTAssertEqual(view.state.list, .timeRange)
+        try press(kVK_DownArrow, kVK_Return)
+        XCTAssertEqual(actions.last, .choose(.timeRange(.five)))
+        try press(kVK_Tab, kVK_Space)
         XCTAssertEqual(view.state.list, .refreshRate)
         XCTAssertEqual(view.state.hovered, PanelScene.id(entry: 1))
         try press(kVK_DownArrow, kVK_Return)
