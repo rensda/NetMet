@@ -24,7 +24,7 @@ use draw::{Artist, Loads, Readings};
 use gpu::GpuReader;
 use history::{GpuSample, History, Sample};
 use icons::IconSet;
-use look::{Choice, Colors, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, VideoMemoryUnit, Weight};
+use look::{Choice, Colors, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
 use measure::{BandwidthUnit, CpuMeter, Formatter, Power, RateHistory, RateMeter, TemperatureUnit};
 use overlay::Overlay;
 use panel::Panel;
@@ -72,6 +72,8 @@ struct App {
     /// Switches the overlay.
     hotkey: Hotkey,
     refresh: Refresh,
+    /// How far the curves of the panel look back.
+    time_range: TimeRange,
     hidden_adapters: List,
     hidden_disks: List,
     dark: bool,
@@ -83,7 +85,7 @@ struct App {
     cpu_meter: CpuMeter,
     gpu_reader: GpuReader,
     readings: Readings,
-    /// The last minute of every device, also of those that the taskbar does not show.
+    /// The last hour of every device, also of those that the taskbar does not show.
     past: History,
     /// As of the last refresh.
     adapters: Vec<sources::Adapter>,
@@ -113,6 +115,7 @@ enum Action {
     Size(Size),
     Weight(Weight),
     Refresh(Refresh),
+    TimeRange(TimeRange),
     Overlay,
     TemperatureUnit(TemperatureUnit),
     VideoMemoryUnit(VideoMemoryUnit),
@@ -176,6 +179,7 @@ fn main() -> Result<()> {
             overlay: Overlay::load(),
             hotkey: Hotkey::load(window),
             refresh,
+            time_range: TimeRange::load(),
             hidden_adapters: List::load(HIDDEN_ADAPTERS),
             hidden_disks: List::load(HIDDEN_DISKS),
             dark: taskbar_is_dark(),
@@ -413,7 +417,7 @@ impl App {
             || time - self.last_gpu_temperature >= GPU_TEMPERATURE_INTERVAL && !matches!(self.readings.power, Some(Power::OnBattery(_)))
     }
 
-    /// Adds the newest values to the last minute that the panel shows.
+    /// Adds the newest values to the last hour that the panel shows.
     fn remember(&mut self, time: f64) {
         let Readings { history, disk, cpu, memory, gpus, sensors, power, .. } = &self.readings;
         let gpus = gpus.iter().map(|gpu| GpuSample {
@@ -423,7 +427,7 @@ impl App {
             temperature: gpu.temperature,
         });
         // The first reading only starts the meters.
-        let is_first = self.past.samples.is_empty();
+        let is_first = self.past.is_empty();
         let is_connected = self.adapters.iter().any(|adapter| !self.hidden_adapters.contains(&adapter.id));
         let has_disk = self.disks.iter().any(|disk| !self.hidden_disks.contains(&disk.id));
         self.past.push(Sample {
@@ -581,6 +585,7 @@ impl App {
                 choose(&mut self.refresh, choice);
                 self.start_timer();
             }
+            Action::TimeRange(choice) => choose(&mut self.time_range, choice),
             Action::Overlay => self.overlay.toggle(),
             Action::TemperatureUnit(choice) => choose(&mut self.look.temperature, choice),
             Action::VideoMemoryUnit(choice) => choose(&mut self.look.video_memory, choice),

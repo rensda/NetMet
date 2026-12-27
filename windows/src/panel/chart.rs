@@ -1,10 +1,11 @@
-//! The curves of the last minute: scales, points, labels and the mark that reads a value.
+//! The curves of the chosen time: scales, points, labels and the mark that reads a value.
 
 use super::scene::Area;
 use crate::canvas::Dash;
 use crate::designs::MINIMUM_DISK_SCALE;
 use crate::draw::MINIMUM_SCALE;
-use crate::history::{GAP, History, SPAN, Sample};
+use crate::history::{Excerpt, Sample};
+use crate::look::TimeRange;
 use crate::measure::{BandwidthUnit, Formatter};
 
 /// The smallest scale for power, in watts.
@@ -84,21 +85,24 @@ pub struct Series {
     pub fill: Option<f32>,
     /// Hangs down from the middle.
     pub is_downwards: bool,
+    /// Points further apart than this are not connected.
+    pub gap: f64,
 }
 
 impl Series {
-    pub fn new(name: &'static str, history: &History, value: impl Fn(&Sample) -> Option<f64>, top: f64) -> Self {
+    pub fn new(name: &'static str, history: &Excerpt, value: impl Fn(&Sample) -> Option<f64>, top: f64) -> Self {
         let now = history.now();
         let points = history.samples.iter().map(|sample| (now - sample.time, value(sample).map(|value| value / top))).collect();
-        Self { name, arrow: "", points, width: 1.75, dash: Dash::None, fill: Some(0.28), is_downwards: false }
+        Self { name, arrow: "", points, width: 1.75, dash: Dash::None, fill: Some(0.28), is_downwards: false, gap: history.gap }
     }
 
     pub fn has_values(&self) -> bool {
         self.points.iter().any(|point| point.1.is_some())
     }
 
-    /// The parts without missing values, as points in the area. Older ones than a minute end at its left edge.
+    /// The parts without missing values, as points in the area. Older ones than the chosen time end at its left edge.
     pub fn runs(&self, plot: &Plot) -> Vec<Vec<(f32, f32)>> {
+        let span = plot.span;
         let mut runs: Vec<Vec<(f64, f64)>> = Vec::new();
         let mut previous: Option<f64> = None;
         for (age, share) in &self.points {
@@ -106,7 +110,7 @@ impl Series {
                 previous = None;
                 continue;
             };
-            match runs.last_mut().filter(|_| previous.is_some_and(|previous| previous - age <= GAP)) {
+            match runs.last_mut().filter(|_| previous.is_some_and(|previous| previous - age <= self.gap)) {
                 Some(run) => run.push((*age, *share)),
                 None => runs.push(vec![(*age, *share)]),
             }
@@ -114,16 +118,16 @@ impl Series {
         }
         for run in &mut runs {
             while let [(old, before), (young, after), ..] = run[..]
-                && old > SPAN
+                && old > span
             {
-                if young >= SPAN {
+                if young >= span {
                     run.remove(0);
                 } else {
-                    run[0] = (SPAN, before + (after - before) * (old - SPAN) / (old - young));
+                    run[0] = (span, before + (after - before) * (old - span) / (old - young));
                 }
             }
         }
-        runs.retain(|run| run[0].0 <= SPAN);
+        runs.retain(|run| run[0].0 <= span);
         let place = |(age, share): (f64, f64)| (plot.x(age), plot.y(share, self.is_downwards));
         runs.into_iter().map(|run| run.into_iter().map(place).collect()).collect()
     }
@@ -135,11 +139,13 @@ pub struct Plot {
     pub area: Area,
     /// Zero is in the middle, and both halves have the same scale.
     pub is_mirrored: bool,
+    /// How long the whole width is, in seconds.
+    pub span: f64,
 }
 
 impl Plot {
     pub fn x(&self, age: f64) -> f32 {
-        self.area.right - (age / SPAN) as f32 * self.area.width()
+        self.area.right - (age / self.span) as f32 * self.area.width()
     }
 
     /// The height of zero.
@@ -165,10 +171,36 @@ pub fn labels(shown: f64, is_mirrored: bool, formatter: &Formatter) -> [String; 
     shares.map(|share| number(shown * share, formatter))
 }
 
+/// The texts below the chart, at equal distances from left to right.
+pub fn times(range: TimeRange) -> Vec<String> {
+    let (count, step, unit) = match range {
+        TimeRange::One => (6, 10, "s"),
+        TimeRange::Five => (5, 1, "min"),
+        TimeRange::Fifteen => (5, 3, "min"),
+        TimeRange::Thirty => (6, 5, "min"),
+        TimeRange::Sixty => (6, 10, "min"),
+    };
+    (0..=count).rev().map(|index| if index == 0 { "jetzt".into() } else { format!("vor {} {unit}", index * step) }).collect()
+}
+
+/// How long ago a point of the curves was.
+pub fn age_text(age: f64, range: TimeRange, formatter: &Formatter) -> String {
+    if range == TimeRange::One {
+        return if age < 0.25 { "jetzt".into() } else { format!("vor {} s", number((age * 2.0).round() / 2.0, formatter)) };
+    }
+    let seconds = age.round() as u32;
+    match (seconds / 60, seconds % 60) {
+        (0, 0) => "jetzt".into(),
+        (0, seconds) => format!("vor {seconds} s"),
+        (minutes, 0) => format!("vor {minutes} min"),
+        (minutes, seconds) => format!("vor {minutes} min {seconds} s"),
+    }
+}
+
 /// The sample that is closest to the mouse, by its number.
-pub fn nearest(history: &History, plot: &Plot, x: f32) -> Option<usize> {
+pub fn nearest(history: &Excerpt, plot: &Plot, x: f32) -> Option<usize> {
     let distance = |index: &usize| (plot.x(history.now() - history.samples[*index].time) - x).abs();
-    let ages = |index: &usize| history.now() - history.samples[*index].time <= SPAN + 0.5;
+    let ages = |index: &usize| history.now() - history.samples[*index].time <= plot.span + 0.5;
     (0..history.samples.len()).filter(ages).min_by(|a, b| distance(a).total_cmp(&distance(b)))
 }
 
@@ -219,22 +251,23 @@ pub fn name_places(plot: &Plot, series: &[Series], widths: &[f32], left: f32) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history::History;
 
     fn german() -> Formatter {
         Formatter { decimal: ",".into() }
     }
 
     fn plot(is_mirrored: bool) -> Plot {
-        Plot { area: Area { left: 52.0, top: 26.0, right: 652.0, bottom: 274.0 }, is_mirrored }
+        Plot { area: Area { left: 52.0, top: 26.0, right: 652.0, bottom: 274.0 }, is_mirrored, span: 60.0 }
     }
 
-    fn history(values: &[(f64, Option<f64>)]) -> History {
+    fn history(values: &[(f64, Option<f64>)]) -> Excerpt {
         let mut history = History::default();
         values.iter().for_each(|(time, cpu)| history.push(Sample { time: *time, cpu: *cpu, ..Default::default() }));
-        history
+        history.excerpt(TimeRange::One)
     }
 
-    fn cpu(history: &History) -> Series {
+    fn cpu(history: &Excerpt) -> Series {
         Series::new("CPU", history, |sample| sample.cpu, 1.0)
     }
 
@@ -306,7 +339,7 @@ mod tests {
         let past = history(&(0..=60).map(|index| (f64::from(index), Some(0.5))).collect::<Vec<_>>());
         let plot = plot(false);
         assert_eq!([0.0, 52.0, 56.9, 57.1, 652.0, 900.0].map(|x| nearest(&past, &plot, x).unwrap()), [0, 0, 0, 1, 60, 60]);
-        assert_eq!(nearest(&History::default(), &plot, 100.0), None);
+        assert_eq!(nearest(&history(&[]), &plot, 100.0), None);
     }
 
     #[test]
@@ -324,5 +357,33 @@ mod tests {
                 assert!((baseline - plot.y(levels[index], false)).abs() < 70.0, "{levels:?}: {places:?}");
             }
         }
+    }
+
+    #[test]
+    fn long_ranges_have_curves_from_edge_to_edge() {
+        let mut past = History::default();
+        // At the slowest rate, and with twenty minutes of sleep.
+        for index in (0..=720).filter(|index| !(400..520).contains(index)) {
+            past.push(Sample { time: f64::from(index) * 10.0, cpu: Some(0.5), ..Default::default() });
+        }
+        for (range, count) in [(TimeRange::Five, 1), (TimeRange::Thirty, 1), (TimeRange::Sixty, 2)] {
+            let plot = Plot { span: range.seconds(), ..plot(false) };
+            let runs = cpu(&past.excerpt(range)).runs(&plot);
+            assert_eq!(runs.len(), count, "{range:?}");
+            assert_eq!((runs[0][0].0, runs[count - 1].last().unwrap().0), (52.0, 652.0), "{range:?}");
+        }
+    }
+
+    #[test]
+    fn times_fit_the_range() {
+        let of = |range| times(range).join(", ");
+        assert_eq!(of(TimeRange::One), "vor 60 s, vor 50 s, vor 40 s, vor 30 s, vor 20 s, vor 10 s, jetzt");
+        assert_eq!(of(TimeRange::Five), "vor 5 min, vor 4 min, vor 3 min, vor 2 min, vor 1 min, jetzt");
+        assert_eq!(of(TimeRange::Fifteen), "vor 15 min, vor 12 min, vor 9 min, vor 6 min, vor 3 min, jetzt");
+        assert_eq!(of(TimeRange::Thirty), "vor 30 min, vor 25 min, vor 20 min, vor 15 min, vor 10 min, vor 5 min, jetzt");
+        assert_eq!(of(TimeRange::Sixty), "vor 60 min, vor 50 min, vor 40 min, vor 30 min, vor 20 min, vor 10 min, jetzt");
+        let ages = |range| [0.0, 0.4, 41.6, 60.0, 720.3, 750.0].map(|age| age_text(age, range, &german()));
+        assert_eq!(ages(TimeRange::Sixty), ["jetzt", "jetzt", "vor 42 s", "vor 1 min", "vor 12 min", "vor 12 min 30 s"]);
+        assert_eq!(ages(TimeRange::One)[..3], ["jetzt", "vor 0,5 s", "vor 41,5 s"]);
     }
 }

@@ -6,12 +6,14 @@ use super::scene::{DARK, LIGHT, Scene, id};
 use super::{Effect, Key, Page, State, automation};
 use crate::designs::Device;
 use crate::draw::{Artist, Image};
-use crate::look::{Choice, Design, Look, Weight};
+use crate::history::{Excerpt, History};
+use crate::look::{Choice, Design, Look, TimeRange, Weight};
 use crate::overlay;
 use crate::sensors::{self, Service};
 use crate::shortcut::{Reaction, Recorder};
 use crate::{Action, App, apps_are_dark, sources, startup, with_app};
 use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Instant;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -63,6 +65,8 @@ pub struct Panel {
     /// The miniatures of the designs and what they depend on.
     miniatures: Vec<(Design, Image)>,
     miniatures_of: String,
+    /// What the curves show, as of the last refresh.
+    history: Rc<Excerpt>,
     /// What is slow to find out, from the last refresh.
     letters: Vec<(u32, char)>,
     service: Service,
@@ -203,6 +207,7 @@ impl Panel {
                 ruler: Ruler::default(),
                 miniatures: Vec::new(),
                 miniatures_of: String::new(),
+                history: Rc::new(History::default().excerpt(TimeRange::One)),
                 letters: sources::drive_letters(),
                 service: Service::Unavailable,
                 starts_at_login: false,
@@ -302,6 +307,7 @@ impl App {
     /// Reads what only the panel shows.
     pub fn look_for_panel(&mut self) {
         let Some(panel) = &mut self.panel else { return };
+        panel.history = Rc::new(self.past.excerpt(self.time_range));
         panel.service = sensors::service();
         panel.starts_at_login = startup::status() == startup::Status::On;
         let dark = apps_are_dark();
@@ -322,7 +328,7 @@ impl App {
         let Some(mut panel) = self.panel.take() else { return };
         let facts = Facts {
             readings: &self.readings,
-            history: &self.past,
+            history: &panel.history.clone(),
             look: &self.look,
             formatter: &self.formatter,
             refresh: self.refresh,

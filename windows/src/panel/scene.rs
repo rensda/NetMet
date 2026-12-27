@@ -280,6 +280,7 @@ pub enum Role {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum List {
     Unit,
+    Range,
     Refresh,
     Gpu,
 }

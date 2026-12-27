@@ -4,8 +4,8 @@ use super::scene::{Element, Mark, Picture};
 use super::*;
 use crate::draw::{Artist, Image, Readings, tests::look};
 use crate::gpu::Gpu;
-use crate::history::{GpuSample, History, Sample};
-use crate::look::{self, Choice, Colors, Design, Graph, Layout, Look, Refresh, Section, VideoMemoryUnit};
+use crate::history::{Excerpt, GpuSample, History, Sample};
+use crate::look::{self, Choice, Colors, Design, Graph, Layout, Look, Refresh, Section, TimeRange, VideoMemoryUnit};
 use crate::measure::{BandwidthUnit, ByteCounters, Formatter, Memory, Power, Rate, TemperatureUnit};
 use crate::sensors::{Sensors, Service};
 use crate::sources::{Adapter, Disk};
@@ -14,7 +14,7 @@ use std::cell::RefCell;
 /// A PC with everything there is, except for a battery.
 struct Fixture {
     readings: Readings,
-    history: History,
+    history: Excerpt,
     look: Look,
     refresh: Refresh,
     adapters: Vec<Adapter>,
@@ -82,7 +82,7 @@ impl Fixture {
         let disk = |number: u32, name: &str| Disk { id: number.to_string(), name: name.into(), number, counters: ByteCounters::default() };
         Self {
             readings,
-            history,
+            history: history.excerpt(TimeRange::One),
             look: Look { design: Design::Tiles, ..look(Section::ALL.iter().map(|section| section.0).collect()) },
             refresh: Refresh::One,
             adapters: vec![
@@ -100,6 +100,34 @@ impl Fixture {
             can_update: true,
             dark: true,
         }
+    }
+
+    /// An hour with a busy phase every now and then, seen in this range.
+    fn with_range(mut self, range: TimeRange) -> Self {
+        let mut history = History::default();
+        for second in 0..=3700 {
+            let x = f64::from(second);
+            let noise = 0.5 + 0.5 * (x * 1.9).sin() * (x * 0.7).cos();
+            let busy = [400.0, 1900.0, 2700.0, 3300.0, 3600.0].map(|at: f64| (-((x - at) / 45.0).powi(2)).exp()).iter().sum::<f64>();
+            let rate = Rate { upload: 60_000.0 * (0.2 * noise + busy), download: 110_000.0 * (0.3 * noise + busy) };
+            history.push(Sample {
+                time: x,
+                network: Some(rate),
+                disk: Some(rate),
+                cpu: Some(0.06 + 0.06 * noise + 0.5 * busy),
+                cpu_temperature: Some(60.0 + 3.0 * (x / 300.0).sin() + 15.0 * busy),
+                memory: Some(0.43 + 0.05 * (x / 500.0).sin()),
+                gpus: vec![GpuSample {
+                    id: GPU,
+                    load: Some(0.05 * noise + 0.3 * busy),
+                    memory: Some(0.24),
+                    temperature: Some(45.0 + 9.0 * busy),
+                }],
+                power: Some(12.0 + 5.0 * busy + noise),
+            });
+        }
+        self.history = history.excerpt(range);
+        self
     }
 
     fn facts(&self) -> Facts<'_> {
@@ -216,7 +244,7 @@ fn every_setting_can_be_reached() {
     let fixture = Fixture::new();
     let mut found: Vec<String> = Vec::new();
     for page in PAGES {
-        for list in [None, Some(List::Unit), Some(List::Refresh)] {
+        for list in [None, Some(List::Unit), Some(List::Range), Some(List::Refresh)] {
             let state = State { list, ..on(page) };
             found.extend(keys(&fixture.scene(&state)).into_iter().map(String::from));
         }
@@ -229,7 +257,16 @@ fn every_setting_can_be_reached() {
     }
     let mut choices = all::<Design>("design");
     choices.extend([all::<Colors>("color"), all::<Graph>("graph"), all::<Layout>("layout"), all::<BandwidthUnit>("unit")].concat());
-    choices.extend([all::<look::Font>("font"), all::<look::Size>("size"), all::<Weight>("weight"), all::<Refresh>("refresh")].concat());
+    choices.extend(
+        [
+            all::<look::Font>("font"),
+            all::<look::Size>("size"),
+            all::<Weight>("weight"),
+            all::<Refresh>("refresh"),
+            all::<TimeRange>("range"),
+        ]
+        .concat(),
+    );
     choices.extend([all::<crate::icons::IconSet>("icons"), all::<TemperatureUnit>("temperature"), all::<VideoMemoryUnit>("vram")].concat());
     choices.extend(Section::ALL.iter().filter(|section| section.0 != Section::Power).map(|section| format!("section:{}", section.1)));
     for key in choices {
@@ -435,6 +472,37 @@ fn a_list_chooses_and_closes() {
 }
 
 #[test]
+fn the_time_range_can_be_chosen() {
+    for (range, title, count) in [(TimeRange::One, "1 Minute", 6.0), (TimeRange::Fifteen, "15 Minuten", 5.0)] {
+        let fixture = Fixture::new().with_range(range);
+        let mut state = on(Page::Device(Device::Cpu));
+        let scene = fixture.scene(&state);
+        let (opener, refresh) = (scene.find("range").unwrap(), scene.find("refresh").unwrap());
+        assert_eq!(opener.name, format!("Zeitraum: {title}"));
+        assert_eq!(refresh.area.left - opener.area.right, 12.0);
+        // One line for every time below the chart, on top of the lines at the heights.
+        let plot = scene.plot.unwrap();
+        let is_line = |mark: &&Mark| matches!(mark, Mark::Block { area, .. } if area.width() == 1.0 && area.top == plot.top && area.bottom == plot.bottom);
+        assert_eq!(scene.marks.iter().filter(is_line).count() as f32, count + 1.0);
+
+        let right = opener.area.right;
+        click(&fixture, &mut state, "range");
+        let scene = fixture.scene(&state);
+        let list = scene.list.unwrap();
+        assert_eq!((list.right, list.width()), (right, 160.0));
+        let items: Vec<_> = scene.elements.iter().filter(|element| element.role == Role::Item).collect();
+        assert_eq!(
+            items.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(),
+            TimeRange::ALL.iter().map(|range| range.2).collect::<Vec<_>>()
+        );
+        assert_eq!(items.iter().filter(|item| item.on).map(|item| item.name.as_str()).collect::<Vec<_>>(), [title]);
+        let effect = click(&fixture, &mut state, "range:30");
+        assert!(matches!(effect, Effect::Perform(Action::TimeRange(TimeRange::Thirty))), "{effect:?}");
+        assert_eq!(state.list, None);
+    }
+}
+
+#[test]
 fn a_release_elsewhere_does_nothing() {
     let fixture = Fixture::new();
     let mut state = on(Page::Overlay);
@@ -560,7 +628,9 @@ fn the_keyboard_opens_and_chooses() {
     key(&mut state, Key::Arrow(1.0, 0.0));
     key(&mut state, Key::Press);
     assert_eq!(state.page, Page::Device(Device::Disk));
-    state.focus = Some("refresh".into());
+    state.focus = Some("range".into());
+    key(&mut state, Key::Tab { backwards: false });
+    assert_eq!(state.focus.as_deref(), Some("refresh"));
     key(&mut state, Key::Press);
     key(&mut state, Key::Tab { backwards: false });
     state.focus = Some("refresh:1".into());
@@ -602,6 +672,23 @@ fn the_reading_mark_tells_the_values_of_a_moment() {
         !texts(&fixture.scene(&state)).contains(&"vor 60 s".to_string())
             || texts(&fixture.scene(&state)).iter().filter(|text| *text == "vor 60 s").count() == 1
     );
+}
+
+#[test]
+fn the_reading_mark_tells_minutes_in_long_ranges() {
+    let fixture = Fixture::new().with_range(TimeRange::Sixty);
+    let mut state = on(Page::Device(Device::Cpu));
+    let plot = fixture.scene(&state).plot.unwrap();
+    let mut has = |x: f32, wanted: &str| {
+        state.mouse = Some((x, plot.middle().1));
+        fixture
+            .scene(&state)
+            .marks
+            .iter()
+            .any(|mark| matches!(mark, Mark::Text { text, .. } if text.starts_with(wanted) && text != "vor 30 min"))
+    };
+    assert!(has(plot.middle().0, "vor 30 min ") || has(plot.middle().0, "vor 29 min "));
+    assert!(has(plot.right, "jetzt"));
 }
 
 #[test]
@@ -706,6 +793,12 @@ fn every_page_can_be_drawn() {
         }
     };
     scenes.push((Box::new(crowded), on(Page::Device(Device::Network))));
+
+    let hour = |fixture: &mut Fixture| *fixture = Fixture { dark: fixture.dark, ..Fixture::new().with_range(TimeRange::Sixty) };
+    let list = State { list: Some(List::Range), hover: Some("range:30".into()), ..on(Page::Device(Device::Network)) };
+    scenes.push((Box::new(hour), list));
+    let quarter = |fixture: &mut Fixture| *fixture = Fixture { dark: fixture.dark, ..Fixture::new().with_range(TimeRange::Fifteen) };
+    scenes.push((Box::new(quarter), State { mouse: Some((300.0, 300.0)), ..on(Page::Device(Device::Cpu)) }));
 
     let scale = std::env::var("NETMET_PANEL_SCALE").map_or(1.0, |scale| scale.parse().unwrap());
     let (width, height) = ((WIDTH * scale) as usize, (HEIGHT * scale) as usize);

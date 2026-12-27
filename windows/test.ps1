@@ -534,6 +534,21 @@ try {
     Assert (IsOn (Item unit:automatic)) 'The page with the units says the same'
     ClosePanel
 
+    Step 'Time range of the charts'
+    OpenPanel tab:cpu
+    ClickItem range
+    WaitFor 'The list has the time ranges' 5 { Item range:60 }
+    Assert (IsOn (Item range:1)) 'At first the charts show one minute'
+    ClickItem range:15
+    WaitFor 'NetMet remembers the time range' 5 { (Value $settings timeRange) -eq '15' }
+    WaitFor 'The panel names the time range' 5 { (Item range).Current.Name -eq 'Zeitraum: 15 Minuten' }
+    ClickItem range
+    WaitFor 'The list shows the chosen time range' 5 { (Item range:15) -and (IsOn (Item range:15)) -and -not (IsOn (Item range:1)) }
+    PanelScreenshot panel-range
+    ClickItem range:1
+    WaitFor 'The charts show one minute again' 5 { (Value $settings timeRange) -eq '1' }
+    ClosePanel
+
     Step 'Order of the segments'
     Assert ($null -eq (Value $settings segmentOrder)) 'The order is the standard one'
     $place = Bounds (Display)
