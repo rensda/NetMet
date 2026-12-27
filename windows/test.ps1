@@ -444,12 +444,26 @@ try {
     # The driver has to match the processor, and the app offers it only there.
     if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'X64') {
         $installed = "$env:ProgramFiles\NetMet Sensoren\NetMetSensors.exe"
+        $uninstaller = "$env:ProgramFiles\NetMet Sensoren\uninstall.exe"
         Sensors "$folder\NetMetSensors.exe" install, silent
         Assert (Test-Path $driverEntry) 'The driver is there'
         $driver = & sc.exe query PawnIO | Out-String
         Write-Host $driver
         Assert ($driver -match 'RUNNING') 'The driver is running'
-        Sensors $installed uninstall, silent, driver
+        Assert ((Value $sensorEntry UninstallString) -eq "`"$uninstaller`" uninstall") 'Windows starts the small program to remove the service'
+        # The .NET runtime loads a library that these variables name. If it is missing, the event log says so.
+        function ForeignLibraries { @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '.NET Runtime'; StartTime = $start } -ErrorAction Ignore | Where-Object Message -match 'profiler').Count }
+        $start = Get-Date
+        $env:COR_ENABLE_PROFILING = 1
+        $env:COR_PROFILER = '{5B8E3E7F-0D5C-4D0B-9C64-2C7D9A3B1E11}'
+        $env:COR_PROFILER_PATH = "$Output\missing.dll"
+        Sensors $installed nothing 2
+        WaitFor 'The user can name a library for a .NET program' 10 { (ForeignLibraries) -gt 0 }
+        $before = ForeignLibraries
+        Sensors $uninstaller uninstall, silent, driver
+        Start-Sleep 2
+        Assert ((ForeignLibraries) -eq $before) 'but not for the removal of the service'
+        Remove-Item Env:COR_ENABLE_PROFILING, Env:COR_PROFILER, Env:COR_PROFILER_PATH
         SensorsAreGone
         Assert (-not (Test-Path $driverEntry)) 'The driver is gone'
         Sensors "$folder\NetMetSensors.exe" install, silent
@@ -658,7 +672,17 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     Step 'Update with a wrong signature'
     Copy-Item "$UpdateFiles\wrong.xml" "$UpdateFiles\site\appcast-windows.xml"
     $log = "$Output\server.log"
-    $server = Start-Process python -PassThru -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput "$Output\server.txt" -ArgumentList '-u', '-m', 'http.server', '8123', '--bind', '127.0.0.1', '--directory', "`"$UpdateFiles\site`""
+    # Sends a name for the installer that leads out of the folder for downloads.
+    Set-Content "$Output\server.py" @'
+import http.server, sys
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        if self.path == '/NetMet.msi':
+            self.send_header('Content-Disposition', 'attachment; filename=..\\planted.msi')
+        super().end_headers()
+http.server.ThreadingHTTPServer(('127.0.0.1', 8123), lambda *a: Handler(*a, directory=sys.argv[1])).serve_forever()
+'@
+    $server = Start-Process python -PassThru -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput "$Output\server.txt" -ArgumentList '-u', "`"$Output\server.py`"", "`"$((Resolve-Path "$UpdateFiles\site").Path)`""
     WaitFor 'The update server answers' 30 {
         try { (Invoke-WebRequest http://127.0.0.1:8123/appcast-windows.xml -UseBasicParsing).StatusCode -eq 200 } catch { $false }
     }
@@ -669,6 +693,8 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     Screenshot wrong-signature
     Assert ((InstalledVersion) -eq '1.0.0') 'NetMet refused the update with the wrong signature'
     Assert (Running) 'NetMet still runs'
+    function NothingPlanted { Assert (-not (Get-ChildItem $env:TEMP, ([IO.Path]::GetTempPath()) -Filter planted.msi)) 'The server cannot choose where the download goes' }
+    NothingPlanted
 
     Step 'Update'
     CloseNetMet
@@ -680,6 +706,8 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     Assert ((Value $settings TestSetting) -eq 'kept') 'The settings survived the update'
     Assert ((Value $settings Installed) -eq 1) 'NetMet is still marked as installed'
     WaitFor 'The installer is done' 60 { @(Get-Process msiexec -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 }).Count -eq 0 }
+
+    NothingPlanted
 
     Step 'Uninstall the updated version'
     Uninstall uninstall-1.0.1

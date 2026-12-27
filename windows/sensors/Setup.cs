@@ -23,6 +23,11 @@ static class Setup {
     // Only administrators can write here, so nobody else can swap the program that runs with all rights.
     static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetMet Sensoren");
     static readonly string Exe = Path.Combine(Folder, "NetMetSensors.exe");
+    /// What the user starts to remove the service, see uninstall.c.
+    static readonly string Uninstaller = Path.Combine(Folder, "uninstall.exe");
+    /// Known to the event log from the start. Otherwise the service would have to register itself there, for which .NET
+    /// waits without an end if another program holds its mutex.
+    const string EventSource = @"SYSTEM\CurrentControlSet\Services\EventLog\Application\" + ServiceName;
     static readonly string System32 = Environment.SystemDirectory;
 
     /// Whether the driver came with NetMet. Another version means that someone else has replaced it since.
@@ -37,7 +42,9 @@ static class Setup {
     public static string? Install() {
         // Taken from this very program, whose resources come from the image in memory. Its folder belongs to
         // the user, so another program could have put a different file under its name by now.
-        using var program = Program.Resource("NetMetSensors.exe") ?? throw new InvalidOperationException("Einrichten lässt sich der Dienst nur mit der Datei, die bei NetMet liegt.");
+        using var program = Program.Resource("NetMetSensors.exe");
+        using var uninstaller = Program.Resource("uninstall.exe");
+        if (program == null || uninstaller == null) throw new InvalidOperationException("Einrichten lässt sich der Dienst nur mit der Datei, die bei NetMet liegt.");
         using var entry = Registry.LocalMachine.CreateSubKey(Entry);
         var own = Assembly.GetExecutingAssembly().GetName().Version;
         // Every user of this PC has their own NetMet, perhaps an older one.
@@ -46,10 +53,10 @@ static class Setup {
         // Written first, so that whatever comes next can be removed again.
         entry.SetValue("DisplayName", "NetMet Sensoren");
         entry.SetValue("Publisher", "Rene Leitner");
-        entry.SetValue("DisplayIcon", Exe);
+        entry.SetValue("DisplayIcon", Uninstaller);
         entry.SetValue("InstallLocation", Folder);
-        entry.SetValue("UninstallString", $"\"{Exe}\" uninstall");
-        entry.SetValue("QuietUninstallString", $"\"{Exe}\" uninstall silent");
+        entry.SetValue("UninstallString", $"\"{Uninstaller}\" uninstall");
+        entry.SetValue("QuietUninstallString", $"\"{Uninstaller}\" uninstall silent");
         entry.SetValue("NoModify", 1);
         entry.SetValue("NoRepair", 1);
         // Set again at the end, so that NetMet offers the setup again after a failure.
@@ -57,7 +64,7 @@ static class Setup {
 
         Stop();
         try {
-            return SetUp(entry, own, program);
+            return SetUp(entry, own, program, uninstaller);
         } catch {
             // Better an older service than none.
             StartAgain();
@@ -65,19 +72,14 @@ static class Setup {
         }
     }
 
-    static string? SetUp(RegistryKey entry, Version own, Stream program) {
+    static string? SetUp(RegistryKey entry, Version own, Stream program, Stream uninstaller) {
         // A service that crashed leaves its last values behind.
         SensorService.RemoveValues();
         Directory.CreateDirectory(Folder);
-        // The old program only goes once the new one is complete, because the drive may be full.
-        var written = Exe + ".new";
-        try {
-            using (var file = new FileStream(written, FileMode.Create)) program.CopyTo(file);
-            Discard(Exe);
-            File.Move(written, Exe);
-        } catch {
-            Try(() => File.Delete(written));
-            throw;
+        Replace(Uninstaller, uninstaller);
+        Replace(Exe, program);
+        using (var source = Registry.LocalMachine.CreateSubKey(EventSource)) {
+            source.SetValue("EventMessageFile", Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "EventLogMessages.dll"), RegistryValueKind.ExpandString);
         }
         var restart = InstallDriver(entry, Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), DriverSetup));
 
@@ -110,13 +112,9 @@ static class Setup {
         if (ServiceExists) Run("sc.exe", $"delete {ServiceName}");
         SensorService.RemoveValues();
         Registry.LocalMachine.DeleteSubKeyTree(Entry, throwOnMissingSubKey: false);
-        try {
-            // The service writes to the event log under its name.
-            if (EventLog.SourceExists(ServiceName)) EventLog.DeleteEventSource(ServiceName);
-        } catch (Exception) {
-            // Only a name would stay behind.
-        }
+        Registry.LocalMachine.DeleteSubKeyTree(EventSource, throwOnMissingSubKey: false);
         Discard(Exe);
+        Discard(Uninstaller);
         Wait(10, () => !Directory.Exists(Folder) || Try(() => Directory.Delete(Folder, recursive: true)));
         // Last, because the driver has its own entry among the installed apps, where it can be removed too.
         if (!withDriver || VersionOf(DriverEntry) == null) return null;
@@ -125,6 +123,19 @@ static class Setup {
             return null;
         } catch (Exception error) {
             return $"Der Dienst ist entfernt, der Treiber PawnIO aber nicht: {error.Message}\n\nEr steht in den Windows-Einstellungen unter den installierten Apps.";
+        }
+    }
+
+    /// The old program only goes once the new one is complete, because the drive may be full.
+    static void Replace(string program, Stream content) {
+        var written = program + ".new";
+        try {
+            using (var file = new FileStream(written, FileMode.Create)) content.CopyTo(file);
+            Discard(program);
+            File.Move(written, program);
+        } catch {
+            Try(() => File.Delete(written));
+            throw;
         }
     }
 

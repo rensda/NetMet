@@ -24,7 +24,7 @@ fetch namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe "$driver" Pa
 unzip -q "$work/winsparkle.zip" 'WinSparkle-0.9.4/*' -d "$work"
 
 # An installed sensor service is only replaced by one with a higher version, so a change must not go unnoticed.
-contents=$(cd sensors && cat ./*.cs ./*.csproj ./*.manifest packages.lock.json version.txt - <<< "$driver" | sha256sum | cut -d ' ' -f 1)
+contents=$(cd sensors && cat ./*.cs ./*.csproj ./*.c ./*.rc ./*.manifest packages.lock.json version.txt - <<< "$driver" | sha256sum | cut -d ' ' -f 1)
 if [ "$contents" != "$(cat sensors/contents.sha256)" ]; then
     echo "The sensor service has changed. If a release contains its present version, raise sensors/version.txt. Then put this into sensors/contents.sha256: $contents" >&2
     exit 1
@@ -38,8 +38,10 @@ cargo build --release --locked --target "$target" --target-dir ../dist/windows-b
 
 build=$work/files
 mkdir "$build"
+x86_64-w64-mingw32-windres -I sensors sensors/uninstall.rc "$work/uninstall.o"
+x86_64-w64-mingw32-gcc -municode -mwindows -static -Os -s -Wall -Wextra -Werror -o "$work/uninstall.exe" sensors/uninstall.c "$work/uninstall.o" -lshlwapi -luserenv
 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet build sensors/NetMetSensors.csproj -c Release --verbosity quiet \
-    -p:RestoreLockedMode=true -p:PawnIO="$driver" -o "$work/sensors"
+    -p:RestoreLockedMode=true -p:PawnIO="$driver" -p:Uninstaller="$work/uninstall.exe" -o "$work/sensors"
 cp "$work/sensors/NetMetSensors.exe" "$work/PawnIO_setup.exe" "$build/"
 cp "../dist/windows-build/$target/release/NetMet.exe" "$work/WinSparkle-0.9.4/x64/Release/WinSparkle.dll" "$build/"
 # Notepad shows them, so give them Windows line endings.

@@ -18,7 +18,11 @@ sealed class SensorService : ServiceBase {
     readonly ManualResetEvent stop = new(false);
     Thread? thread;
 
-    public SensorService() => ServiceName = Setup.ServiceName;
+    public SensorService() {
+        ServiceName = Setup.ServiceName;
+        // Starting and stopping need no entry in the event log and must not wait for it.
+        AutoLog = false;
+    }
 
     protected override void OnStart(string[] arguments) {
         var uptime = Stopwatch.StartNew();

@@ -126,7 +126,7 @@ Die Anzeige sitzt in der Taskleiste, normalerweise links neben dem Infobereich m
 
 Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Installation an ([Sparkle](https://sparkle-project.org)). Ein Punkt neben den Zahlen zeigt ein gefundenes Update an, installiert wird es über das Menü. Jedes Update und die Liste der Updates sind signiert; die App prüft beide Signaturen, die des Updates vor dem Entpacken, und lehnt andere ab. Selbst gebaute Versionen haben keine Update-Funktion.
 
-Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls täglich und mit demselben Schlüssel signiert. Signiert ist dort nur die MSI, nicht die Liste der Updates. NetMet startet den Installer deshalb mit festen Optionen und übernimmt keine aus der Liste. Ein gefundenes Update meldet es in einem eigenen Fenster statt mit einem Punkt.
+Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls täglich und mit demselben Schlüssel signiert. Signiert ist dort nur die MSI, nicht die Liste der Updates. NetMet startet den Installer deshalb mit festen Optionen, übernimmt keine aus der Liste und gibt dem Download selbst einen Namen, damit ein Server ihn nicht in einen anderen Ordner lenken kann. Ein gefundenes Update meldet es in einem eigenen Fenster statt mit einem Punkt.
 
 ## Was gemessen wird
 
