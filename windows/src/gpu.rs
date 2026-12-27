@@ -17,7 +17,7 @@ pub struct Gpu {
 }
 
 /// Windows gives each adapter a number until the next restart.
-type Id = (i32, u32);
+pub type Id = (i32, u32);
 
 #[derive(Default)]
 pub struct GpuReader {

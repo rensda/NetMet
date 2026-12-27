@@ -473,13 +473,17 @@ final class StatusImageTests: XCTestCase {
     }
 
     @MainActor
-    func testEveryDesignHasAPreviewOfTheSameSize() throws {
+    func testEveryDesignHasAPreview() throws {
         for (font, size) in [(FontStyle.system, FontSize.standard), (.typewriter, .largest)] {
             // Hidden sections and missing values must not leave a preview empty.
             let previews = DesignPreview.images(look: StatusImage(readings: Readings(), sections: [.power], font: font, size: size))
             XCTAssertEqual(Set(previews.keys), Set(Design.allCases))
-            XCTAssertEqual(Set(previews.values.map(\.size.width)).count, 1)
-            XCTAssertEqual(Set(previews.values.map(\.size.height)), [StatusImage.height + 2 * DesignPreview.padding.height])
+            XCTAssertEqual(Set(previews.values.map(\.size.height)), [StatusImage.height])
+            // Wide enough to show something. The panel has 98 points of space and must not make it tiny.
+            for (design, preview) in previews {
+                XCTAssertGreaterThan(preview.size.width, 40, "\(design)")
+                XCTAssertGreaterThan(98 / preview.size.width, size == .standard ? 0.75 : 0.5, "\(design)")
+            }
             // Every design looks different.
             XCTAssertEqual(Set(try previews.values.map { try XCTUnwrap($0.tiffRepresentation) }).count, Design.allCases.count)
         }

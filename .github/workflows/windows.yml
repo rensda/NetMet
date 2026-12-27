@@ -96,17 +96,20 @@ jobs:
           NETMET_SPACE: S
           NETMET_LIVE_TEST: https://codeload.github.com/swiftlang/swift-syntax/tar.gz/refs/tags/600.0.0
           NETMET_LOOKS_FILE: ${{ github.workspace }}\looks.bmp
-      - name: Show all designs
+          NETMET_PANEL_FILE: ${{ github.workspace }}\pages.bmp
+      - name: Show all designs and the panel
         if: matrix.os == 'windows-11-arm'
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing
-          $image = [Drawing.Image]::FromFile("$PWD\looks.bmp")
-          $image.Save("$PWD\looks.png", [Drawing.Imaging.ImageFormat]::Png)
-          $image.Dispose()
-          '-----BEGIN looks.png-----'
-          [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\looks.png"), 'InsertLineBreaks')
-          '-----END looks.png-----'
+          foreach ($name in 'looks', 'pages') {
+            $image = [Drawing.Image]::FromFile("$PWD\$name.bmp")
+            $image.Save("$PWD\$name.png", [Drawing.Imaging.ImageFormat]::Png)
+            $image.Dispose()
+            "-----BEGIN $name.png-----"
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\$name.png"), 'InsertLineBreaks')
+            "-----END $name.png-----"
+          }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: NetMet-Windows
@@ -116,7 +119,8 @@ jobs:
           name: NetMet-Windows-update-test
           path: update-test
       # On the Arm image, a terminal asks at some point to install the subsystem for Linux and goes away after a while.
-      # It takes the focus and the keys of the test, and its installation keeps NetMet from being uninstalled.
+      # It takes the focus from the panel, which then closes, and its button moves the display away from the mouse.
+      # It also takes the keys of the test, and its installation keeps NetMet from being uninstalled.
       - name: Keep the prompt of the subsystem for Linux away
         shell: pwsh
         run: |
@@ -139,3 +143,4 @@ jobs:
           path: |
             test-output
             looks.png
+            pages.png

@@ -20,7 +20,15 @@ jobs:
         env:
           NETMET_LIVE_TEST: https://codeload.github.com/swiftlang/swift-syntax/tar.gz/refs/tags/600.0.0
           NETMET_LOOKS_FILE: ${{ github.workspace }}/looks.png
+          NETMET_PANEL_FOLDER: ${{ github.workspace }}/panel
       - run: base64 -i looks.png
+      - name: Show every page of the panel in light and dark mode
+        if: always()
+        run: |
+          for file in panel/*.png; do
+            echo "Picture $file"
+            base64 -i "$file"
+          done
       - run: ./build.sh
       - name: Check that the app is arm64 only and keeps running
         run: |
@@ -38,21 +46,28 @@ jobs:
           screencapture -x screen.png || true
           screencapture -x -R 400,0,624,30 menubar.png && base64 -i menubar.png
           pkill -x NetMet
-      - name: Show the previews in the design menu
-        # Only a picture to look at. macOS may refuse the key presses.
-        continue-on-error: true
-        timeout-minutes: 2
+      - name: Check that opening the app again opens its panel
+        timeout-minutes: 5
         run: |
-          open dist/NetMet.app
-          sleep 4
-          # Opening the app again opens its menu at the mouse.
-          open dist/NetMet.app &
-          sleep 3
-          osascript -e 'tell application "System Events"' -e 'keystroke "Design"' -e 'delay 1' -e 'key code 124' -e 'end tell' &
-          sleep 5
-          screencapture -x menu.png
-          pkill -x NetMet
-          base64 -i menu.png
+          mkdir menu menu/light menu/dark
+          result=0
+          for mode in light dark; do
+            osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ $mode = dark ] && echo true || echo false)"
+            open dist/NetMet.app
+            # Long enough for a curve.
+            sleep 20
+            open dist/NetMet.app
+            sleep 3
+            screencapture -x menu/$mode.png
+            swift scripts/check-panel.swift menu/$mode || result=$?
+            pkill -x NetMet
+          done
+          osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
+          for file in menu/*.png menu/*/*.png; do
+            echo "Picture $file"
+            base64 -i "$file"
+          done
+          exit $result
       - name: Check that segments can be dragged in the menu bar
         timeout-minutes: 3
         run: |
@@ -109,7 +124,8 @@ jobs:
             NetMet.zip
             screen.png
             looks.png
-            menu.png
+            panel
+            menu
             drag.png
             overlay.png
             icon.png

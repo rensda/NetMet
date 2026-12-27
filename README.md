@@ -31,9 +31,16 @@ Zu jeder neuen Version gibt es eine DMG und eine MSI. Alle Versionen stehen unte
 
 ## Bedienung
 
-Ein Klick auf die Anzeige öffnet das Menü. Ganz oben stehen dort die genauen Werte. Darunter lässt sich anhaken, welche Netzwerkadapter zählen, und unter „Festplatten“, welche Laufwerke. Neue Adapter und Laufwerke zählen automatisch mit.
+Ein Klick auf die Anzeige öffnet den Leistungsmonitor. Ein Klick daneben oder Esc schließt ihn wieder.
 
-Unter „In der Menüleiste“ (Windows: „In der Taskleiste“) lässt sich jeder Wert einzeln ein- und ausschalten:
+![Der Leistungsmonitor von NetMet auf dem Mac mit Beispieldaten, links hell mit dem Verlauf der Bandbreite, rechts dunkel mit GPU, VRAM und Temperatur](docs/panel.png)
+
+- **Oben** steht je Gerät ein Reiter mit aktuellem Wert und kleinem Verlauf.
+- **In der Mitte** zeigt ein Diagramm die letzten 60 Sekunden des gewählten Geräts. Steht die Maus im Diagramm, erscheinen die Werte zu diesem Zeitpunkt.
+- **Darunter** stehen die genauen Werte und die Einstellungen des Geräts, zum Beispiel welche Netzwerkadapter und welche Laufwerke zählen. Neue Adapter und Laufwerke zählen automatisch mit.
+- **Unten** führen „Aussehen“, „Einheiten“, „Overlay“ und „System“ zu den übrigen Einstellungen. Ein zweiter Klick führt zurück zum Diagramm.
+
+Unter „System“ lässt sich jeder Wert der Anzeige einzeln ein- und ausschalten, ebenso beim jeweiligen Gerät:
 
 | Wert | In der Anzeige | Anfangs |
 | --- | --- | --- |
@@ -47,19 +54,19 @@ Unter „In der Menüleiste“ (Windows: „In der Taskleiste“) lässt sich je
 | Temperatur des Mainboards (nur Windows) | Platinen-Icon, Grad | aus |
 | Strom | Blitz oder Stecker, Watt | an |
 
-**Reihenfolge ändern:** Ein Segment in der Menü- oder Taskleiste mit der linken Maustaste an die gewünschte Stelle ziehen, zum Beispiel CPU ganz nach links, dann RAM, dann die Bandbreite. Während des Ziehens sind die anderen Segmente abgedunkelt. NetMet merkt sich die Reihenfolge, sie gilt in allen Designs und auch im Overlay. „Reihenfolge zurücksetzen“ im selben Untermenü stellt die ursprüngliche wieder her. Was sich ein Segment teilt, bleibt beisammen, etwa CPU und RAM bei „Nur Text“.
+**Reihenfolge ändern:** Ein Segment in der Menü- oder Taskleiste mit der linken Maustaste an die gewünschte Stelle ziehen, zum Beispiel CPU ganz nach links, dann RAM, dann die Bandbreite. Während des Ziehens sind die anderen Segmente abgedunkelt. NetMet merkt sich die Reihenfolge, sie gilt in allen Designs und auch im Overlay. Die Reiter im Leistungsmonitor lassen sich genauso ziehen und ordnen auch die Anzeige um. „Reihenfolge zurücksetzen“ unter „System“ stellt die ursprüngliche wieder her. Was sich ein Segment teilt, bleibt beisammen, etwa CPU und RAM bei „Nur Text“.
 
 Temperaturen werden ab 80 °C orange und ab 90 °C rot.
 
-Neuere Werte sind anfangs aus, damit die Anzeige nach einem Update nicht plötzlich breiter wird. Ganz oben im Menü stehen außer der Bandbreite trotzdem immer alle Werte, die NetMet auf dem Gerät messen kann.
+Neuere Werte sind anfangs aus, damit die Anzeige nach einem Update nicht plötzlich breiter wird. Der Leistungsmonitor zeigt trotzdem immer alle Werte, die NetMet auf dem Gerät messen kann.
 
-Unter „Temperatur“ lassen sich alle Temperaturen zwischen Celsius und Fahrenheit umschalten, unter „VRAM“ die Anzeige des Grafikspeichers zwischen GB und Prozent. Unter „Aktualisierung“ lässt sich einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
+Unter „Einheiten“ lassen sich alle Temperaturen zwischen Celsius und Fahrenheit umschalten und die Anzeige des Grafikspeichers zwischen GB und Prozent. Dort und über dem Diagramm lässt sich auch einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
 
-Reicht auf dem Mac der Platz in der Menüleiste nicht, blendet macOS die Anzeige aus. Dann NetMet im Programme-Ordner noch einmal öffnen: Das Menü erscheint an der Maus, und einzelne Werte lassen sich ausschalten.
+Reicht auf dem Mac der Platz in der Menüleiste nicht, blendet macOS die Anzeige aus. Dann NetMet im Programme-Ordner noch einmal öffnen: Der Leistungsmonitor erscheint, und einzelne Werte lassen sich ausschalten.
 
 ### Aussehen
 
-Unter „Design“ stehen zehn Gestaltungen zur Wahl, umschalten lässt sich jederzeit. Neben jedem Namen zeigt eine kleine Vorschau mit Beispielwerten für Bandbreite und CPU, wie das Design mit den eigenen Einstellungen für Icons, Graph, Farbe und Schrift aussieht:
+Unter „Aussehen“ stehen zehn Designs mit einer kleinen Vorschau zur Wahl, umschalten lässt sich jederzeit:
 
 | Design | So sieht es aus |
 | --- | --- |
@@ -76,25 +83,25 @@ Unter „Design“ stehen zehn Gestaltungen zur Wahl, umschalten lässt sich jed
 
 „Icon im Ring“ und „Glasleiste“ kürzen die Einheiten der Raten ab (Mbit statt Mbit/s), „Icon oben“ zeigt nur k, M oder G.
 
-Unter „Icons“ gibt es sechs Sätze: Linien mit SSD, Gefüllt, Zweifarbig, Lucide, Phosphor fein und Phosphor gefüllt.
+Dort gibt es auch sechs Sätze Icons: Linien mit SSD, Gefüllt, Zweifarbig, Lucide, Phosphor fein und Phosphor gefüllt.
 
-Weitere Einstellungen im Menü:
+Weitere Einstellungen unter „Aussehen“ und „Einheiten“:
 
 - **Upload und Download:** getrennt oder zusammen als Summe, und die Einheit der Bandbreite: automatisch nach Auslastung in Bit oder Byte, oder fest kbit/s, Mbit/s, Gbit/s, kB/s, MB/s oder GB/s. Mbit/s, Gbit/s, MB/s und GB/s zeigen unter 10 zwei Nachkommastellen, wenn sie fest gewählt sind. Für die Festplatte gilt die Auswahl nicht.
-- **Graph:** vier Arten für den Verlauf der Bandbreite, oder keiner. Verlaufskurven hat seine eigenen Kurven, dort fehlt der Menüpunkt.
+- **Graph:** vier Arten für den Verlauf der Bandbreite, oder keiner. Verlaufskurven hat seine eigenen Kurven, dort ist die Auswahl ausgegraut.
 - **Farbe:** Bei „Automatisch“ hat jedes Gerät seine eigene Farbe, die Glasleiste ist blau. Ein anderes Farbschema färbt auch die Icons, außer bei Verlaufskurven. Bei „Nur Text“ färbt es Zahlen und Graph.
-- **Schrift, Schriftgröße und Schriftdicke:** Größere Schrift macht die Anzeige breiter. Dicken, die eine Schrift nicht hat, sind im Menü ausgegraut.
+- **Schrift, Schriftgröße und Schriftdicke:** Größere Schrift macht die Anzeige breiter. Dicken, die eine Schrift nicht hat, sind ausgegraut.
 
-Auf dem Mac startet NetMet künftig bei der Anmeldung automatisch mit, sobald es aus dem Programme-Ordner geöffnet wurde, unter Windows nach der Installation mit der MSI. Abschalten lässt sich das im Menü unter „Bei Anmeldung starten“.
+Auf dem Mac startet NetMet künftig bei der Anmeldung automatisch mit, sobald es aus dem Programme-Ordner geöffnet wurde, unter Windows nach der Installation mit der MSI. Abschalten lässt sich das unter „System“ mit „Bei Anmeldung starten“.
 
 ### Overlay
 
 Unter „Overlay“ blendet „Immer im Vordergrund anzeigen“ die Anzeige ein zweites Mal ein: auf einer dunklen Fläche vor allen Fenstern, auch vor Videos und Programmen im Vollbild. Sie zeigt dieselben Werte im selben Design wie die Menü- oder Taskleiste. Anfangs ist das Overlay aus.
 
-- **Transparenz:** Ein Schieberegler stellt sie von 0 bis 90 % ein, voreingestellt sind 30 %. Sie gilt für Fläche und Werte gemeinsam. Auf dem Mac sitzt der Regler direkt im Menü, unter Windows öffnet der Menüpunkt „Transparenz“ ein kleines Fenster damit.
+- **Transparenz:** Ein Schieberegler stellt sie von 0 bis 90 % ein, voreingestellt sind 30 %. Sie gilt für Fläche und Werte gemeinsam.
 - **Position:** Anfangs oben in der Mitte des Hauptbildschirms. Mit der linken Maustaste lässt es sich verschieben, auch auf einen anderen Bildschirm; NetMet merkt sich die Stelle.
-- **Menü:** Ein Rechtsklick auf das Overlay öffnet es, auch im Vollbild.
-- **Tastenkombination:** Sie schaltet das Overlay ein und aus, in allen Programmen und auch im Vollbild. Anfangs ist keine festgelegt. Unter „Overlay“ öffnet „Tastenkombination festlegen …“ ein kleines Fenster: die gewünschten Tasten drücken und loslassen. Die Entf- oder die Löschtaste entfernt die Kombination, Esc schließt das Fenster.
+- **Leistungsmonitor:** Ein Rechtsklick auf das Overlay öffnet ihn, auch im Vollbild.
+- **Tastenkombination:** Sie schaltet das Overlay ein und aus, in allen Programmen und auch im Vollbild. Anfangs ist keine festgelegt. Unter „Overlay“ auf „Tastenkombination festlegen …“ klicken, dann die gewünschten Tasten drücken und loslassen. Die Entf- oder die Löschtaste entfernt die Kombination, Esc bricht ab.
 
 Funktionstasten gelten auch allein, alle anderen Tasten nur zusammen mit ⌘ oder ⌃ auf dem Mac und mit Strg oder Alt unter Windows. Unter Windows nicht möglich sind F12 und Kombinationen mit Strg+Alt, die wie AltGr ein Zeichen schreiben, zum Beispiel @. Eine festgelegte Kombination kommt bei anderen Programmen nicht mehr an.
 
@@ -102,13 +109,13 @@ Spiele im exklusiven Vollbild geben den Bildschirm unter Windows nicht frei, dor
 
 ### CPU- und Mainboard-Temperatur unter Windows
 
-Diese beiden Temperaturen gibt Windows nur an einen Treiber heraus. NetMet bringt dafür einen eigenen Dienst mit, der erst auf Wunsch eingerichtet wird: im Menü unter „Temperatur“ auf „CPU und Mainboard messen …“ klicken. Windows fragt einmal nach Administratorrechten.
+Diese beiden Temperaturen gibt Windows nur an einen Treiber heraus. NetMet bringt dafür einen eigenen Dienst mit, der erst auf Wunsch eingerichtet wird: im Leistungsmonitor beim Reiter „CPU“ auf „CPU und Mainboard messen …“ klicken. Windows fragt einmal nach Administratorrechten.
 
 Die Dateien von NetMet tragen keine von Windows anerkannte Signatur, und ihr Ordner gehört dem angemeldeten Benutzer. Wer Administratorrechte erteilt, sollte dem Benutzerkonto also trauen, denn Schadsoftware dort könnte die Datei vorher austauschen.
 
-Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt die Temperaturen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Bringt ein Update einen neueren Dienst mit, bietet das Menü ganz oben an, ihn zu aktualisieren; auch das braucht Administratorrechte. Das Netzwerk nutzt er nicht, und Eingaben von anderen Programmen nimmt er nicht an.
+Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt die Temperaturen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Bringt ein Update einen neueren Dienst mit, bietet der Leistungsmonitor dort an, ihn zu aktualisieren; auch das braucht Administratorrechte. Das Netzwerk nutzt er nicht, und Eingaben von anderen Programmen nimmt er nicht an.
 
-Entfernen lässt sich beides mit einem weiteren Klick auf denselben Menüpunkt oder in den Windows-Einstellungen unter „NetMet Sensoren“. Hat NetMet den Treiber dabei selbst installiert, fragt es, ob auch er weg soll, denn andere Messprogramme können ihn ebenfalls nutzen. Sonst lässt er sich in den Windows-Einstellungen unter „PawnIO“ entfernen.
+Entfernen lässt sich beides mit einem weiteren Klick auf dieselbe Stelle oder in den Windows-Einstellungen unter „NetMet Sensoren“. Hat NetMet den Treiber dabei selbst installiert, fragt es, ob auch er weg soll, denn andere Messprogramme können ihn ebenfalls nutzen. Sonst lässt er sich in den Windows-Einstellungen unter „PawnIO“ entfernen.
 
 Dieselben Fragen kommen, wenn NetMet deinstalliert wird. Bei `msiexec /quiet` fragt nur noch Windows nach Administratorrechten, und der Treiber bleibt. Ohne Administratorrechte bleibt auch der Dienst.
 
@@ -116,7 +123,7 @@ Auf Geräten mit Arm-Prozessor gibt es den Dienst nicht. Alle anderen Werte brau
 
 ### Unterschiede unter Windows
 
-Die Anzeige sitzt in der Taskleiste, normalerweise links neben dem Infobereich mit der Uhr. Ein Klick mit der linken oder rechten Maustaste öffnet das Menü. Es erscheint auch, wenn NetMet noch einmal geöffnet wird.
+Die Anzeige sitzt in der Taskleiste, normalerweise links neben dem Infobereich mit der Uhr. Ein Klick mit der linken oder rechten Maustaste öffnet den Leistungsmonitor. Er erscheint auch, wenn NetMet noch einmal geöffnet wird.
 
 - NetMet erscheint nur in der Taskleiste des Hauptbildschirms.
 - Windows 11 kann in der Taskleiste keinen Platz reservieren. Reicht er neben dem Infobereich nicht, weicht die Anzeige in eine freie Lücke weiter links aus. Ist die Taskleiste ganz voll, verdeckt sie Symbole.
@@ -124,7 +131,7 @@ Die Anzeige sitzt in der Taskleiste, normalerweise links neben dem Infobereich m
 
 ## Updates
 
-Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Installation an ([Sparkle](https://sparkle-project.org)). Ein Punkt neben den Zahlen zeigt ein gefundenes Update an, installiert wird es über das Menü. Jedes Update und die Liste der Updates sind signiert; die App prüft beide Signaturen, die des Updates vor dem Entpacken, und lehnt andere ab. Selbst gebaute Versionen haben keine Update-Funktion.
+Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Installation an ([Sparkle](https://sparkle-project.org)). Ein Punkt neben den Zahlen zeigt ein gefundenes Update an, installiert wird es im Leistungsmonitor unter „System“. Jedes Update und die Liste der Updates sind signiert; die App prüft beide Signaturen, die des Updates vor dem Entpacken, und lehnt andere ab. Selbst gebaute Versionen haben keine Update-Funktion.
 
 Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls täglich und mit demselben Schlüssel signiert. Signiert ist dort nur die MSI, nicht die Liste der Updates. NetMet startet den Installer deshalb mit festen Optionen, übernimmt keine aus der Liste und gibt dem Download selbst einen Namen, damit ein Server ihn nicht in einen anderen Ordner lenken kann. Ein gefundenes Update meldet es in einem eigenen Fenster statt mit einem Punkt.
 
@@ -136,7 +143,7 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 
 **RAM:** Belegter Speicher wie in der Aktivitätsanzeige, also ohne Dateicache.
 
-**Festplatte:** Was die angehakten Laufwerke zusammen gerade lesen und schreiben, auch externe. Im Menü steht jedes mit seinen Volumes, zum Beispiel „Samsung PSSD T7 (Backup)“. NetMet merkt sich die Auswahl anhand der Seriennummer. Meldet ein externes Laufwerk keine eigene, gilt sie nur für denselben Anschluss. Die Einheit (kB/s, MB/s oder GB/s) richtet sich wie bei der automatischen Einheit der Bandbreite nach dem höchsten Wert der letzten 10 Sekunden. Eingebundene Disk-Images zählen nicht doppelt.
+**Festplatte:** Was die angehakten Laufwerke zusammen gerade lesen und schreiben, auch externe. Beim Reiter „Festplatte“ steht jedes mit seinen Volumes, zum Beispiel „Samsung PSSD T7 (Backup)“. NetMet merkt sich die Auswahl anhand der Seriennummer. Meldet ein externes Laufwerk keine eigene, gilt sie nur für denselben Anschluss. Die Einheit (kB/s, MB/s oder GB/s) richtet sich wie bei der automatischen Einheit der Bandbreite nach dem höchsten Wert der letzten 10 Sekunden. Eingebundene Disk-Images zählen nicht doppelt.
 
 **GPU:** Die Auslastung, die der Grafiktreiber meldet.
 
@@ -144,7 +151,7 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 
 **Temperatur:** Der Durchschnitt der Sensoren in den CPU-Kernen und in der GPU. Einen Wert für das Mainboard gibt es auf dem Mac nicht: Dafür ist kein Sensor bekannt, der sich sicher zuordnen lässt.
 
-**Strom:** Der Blitz zeigt, was der ganze Mac gerade verbraucht. Der Stecker erscheint, sobald ein Netzteil angeschlossen ist, und zeigt, wie viel Watt über das Kabel ankommen. Davon versorgt ein Teil den Mac, der Rest lädt den Akku; diese Ladeleistung steht im Menü.
+**Strom:** Der Blitz zeigt, was der ganze Mac gerade verbraucht. Der Stecker erscheint, sobald ein Netzteil angeschlossen ist, und zeigt, wie viel Watt über das Kabel ankommen. Davon versorgt ein Teil den Mac, der Rest lädt den Akku; diese Ladeleistung steht beim Reiter „Strom“.
 
 Temperaturen, GPU-Werte und Watt kommen aus Schnittstellen, die Apple nicht dokumentiert. Meldet ein Mac einen Wert nicht, steht in der Anzeige ein Strich.
 
@@ -152,12 +159,12 @@ Unter Windows gilt abweichend:
 
 - **CPU:** Die Auslastung aller Kerne nach `GetSystemTimes`, bei mehreren Prozessorgruppen (mehr als 64 logische Prozessoren) über alle Gruppen summiert. Der Task-Manager kann andere Werte zeigen.
 - **RAM:** „In Verwendung“ wie im Task-Manager.
-- **Festplatte:** Alle eingebauten und angeschlossenen Laufwerke, im Menü mit ihren Laufwerksbuchstaben. Ein Speicherplatz steht dort als ein Laufwerk. Eingebundene Images stehen dort nicht, denn sie liegen auf anderen Laufwerken. Die Auswahl gilt, solange Windows das Laufwerk als dasselbe Gerät erkennt; an einem anderen Anschluss kann es als neues zählen. Zählt Windows nicht mit, ist der Wert ausgeblendet.
+- **Festplatte:** Alle eingebauten und angeschlossenen Laufwerke, im Leistungsmonitor mit ihren Laufwerksbuchstaben. Ein Speicherplatz steht dort als ein Laufwerk. Eingebundene Images stehen dort nicht, denn sie liegen auf anderen Laufwerken. Die Auswahl gilt, solange Windows das Laufwerk als dasselbe Gerät erkennt; an einem anderen Anschluss kann es als neues zählen. Zählt Windows nicht mit, ist der Wert ausgeblendet.
 - **GPU:** Die Auslastung des am stärksten beschäftigten Teils der Grafikkarte.
 - **VRAM:** Der belegte Speicher der Grafikkarte. Hat sie weniger als 1 GB eigenen, wie bei Grafik im Prozessor, zählt der gemeinsam genutzte Speicher mit.
 - **GPU-Temperatur:** Kommt vom Grafiktreiber. Meldet er keine, ist der Wert ausgeblendet.
-- **CPU- und Mainboard-Temperatur:** Kommen vom Dienst „NetMet Sensoren“ und sind ohne ihn ausgeblendet. Nicht jedes Mainboard verrät, welcher Sensor der richtige ist. NetMet nimmt dann den ersten mit einem glaubwürdigen Wert und nennt im Menü seinen Namen.
-- **Mehrere Grafikkarten:** In der Taskleiste steht die mit dem meisten eigenen Speicher, im Menü stehen alle.
+- **CPU- und Mainboard-Temperatur:** Kommen vom Dienst „NetMet Sensoren“ und sind ohne ihn ausgeblendet. Nicht jedes Mainboard verrät, welcher Sensor der richtige ist. NetMet nimmt dann den ersten mit einem glaubwürdigen Wert und nennt im Leistungsmonitor seinen Namen.
+- **Mehrere Grafikkarten:** In der Taskleiste steht die mit dem meisten eigenen Speicher, im Leistungsmonitor lassen sich alle auswählen.
 - **Strom:** Nur auf Geräten mit Akku. Im Akkubetrieb steht dort der Verbrauch des ganzen Geräts, am Netzteil die Ladeleistung. Den Verbrauch am Netzteil misst NetMet unter Windows nicht. Ohne Akku ist der Wert ausgeblendet.
 
 ## Architektur

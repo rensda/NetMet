@@ -24,7 +24,7 @@ enum LoginItemStep {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let clock = ContinuousClock()
     private lazy var start = clock.now
@@ -40,13 +40,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private let powerReader = PowerReader()
     private var readings = Readings()
     private var timer: Timer?
-    private let menu = NSMenu()
-    private lazy var overlay = Overlay(menu: menu)
+    /// The same values as in `readings`, but always for the last 60 seconds.
+    private var panelHistory = PanelHistory()
+    private let panel = PanelWindow()
+    private let overlay = Overlay()
     private lazy var overlayShortcut = OverlayShortcut { [weak self] shortcut in
         HotKey(shortcut) { self?.toggleOverlay() }
     }
-    private lazy var shortcutPanel = ShortcutPanel(shortcut: overlayShortcut)
-    private var detailItems: [NSMenuItem] = []
+    private var adapterNames: [String: String] = [:]
+    private var diskNames: [String: DiskName] = [:]
+    /// What was connected when the names were read.
+    private var connectedAdapters: Set<String> = []
+    private var connectedDisks: Set<String> = []
+    private lazy var chip = Self.readChip()
     private var lastRefresh = 0.0
     private var segmentOrder = SegmentOrder(defaults: .standard)
     private let segmentDrag = SegmentDrag()
@@ -64,12 +70,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
 
         registerLoginItemIfWanted()
 
-        menu.delegate = self
-        // With a menu of its own, the status item would never pass on the mouse.
         statusItem.button?.target = self
         statusItem.button?.action = #selector(pressDisplay)
         statusItem.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
         segmentDrag.onHighlight = { [weak self] in self?.updateImage() }
+        panel.view.onAction = { [weak self] in self?.perform($0) }
+        panel.onOpen = { [weak self] in
+            self?.readNames()
+            self?.updatePanel()
+        }
+        panel.onClose = { [weak self] in self?.statusItem.button?.highlight(false) }
+        overlay.onClick = { [weak self] isSecondary in
+            guard let self else { return }
+            if panel.isOpen || !isSecondary { return panel.close() }
+            panel.open(at: overlay.panel.frame, on: overlay.panel.screen)
+        }
 
         // The first use registers it with macOS.
         _ = overlayShortcut
@@ -79,29 +94,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     }
 
     /// With little space next to the notch, macOS hides the menu bar item. Opening
-    /// NetMet again shows the menu anyway, so that parts of it can be switched off.
+    /// NetMet again shows the panel anyway, so that parts of it can be switched off.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        let isVisible = statusItem.button?.window?.occlusionState.contains(.visible) == true
+        if let frame = statusItemFrame, isVisible {
+            panel.open(at: frame, on: screen(at: NSPoint(x: frame.midX, y: frame.midY)))
+        } else {
+            panel.open(at: nil, on: screen(at: NSEvent.mouseLocation))
+        }
         return false
     }
 
-    /// The left mouse button drags a segment or, if the mouse stays where it is, opens the menu.
+    /// The left mouse button drags a segment or, if the mouse stays where it is, opens or closes the panel.
     @objc private func pressDisplay() {
         // Without a mouse, for example from VoiceOver, there is nothing to drag.
-        guard let event = NSApp.currentEvent, event.type == .leftMouseDown, !event.modifierFlags.contains(.control),
-              let button = statusItem.button, let window = button.window, let image = button.image else { return openMenu() }
+        guard let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .rightMouseDown else { return togglePanel() }
+        // This click can have closed the panel already.
+        let wasOpen = panel.isOpen || event.timestamp <= panel.closedAt + 0.05
+        guard event.type == .leftMouseDown, !event.modifierFlags.contains(.control), let frame = statusItemFrame, let image = statusItem.button?.image else {
+            return wasOpen ? panel.close() : openPanel()
+        }
         // With this key, macOS moves the whole item.
         guard !event.modifierFlags.contains(.command) else { return }
-        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
         segmentDrag.start(slots: look.slots, imageLeft: frame.midX - image.size.width / 2) { [weak self] segment, left in
             self?.drag(segment, to: left)
         } onEnd: { [weak self] wasDragged in
             guard let self else { return }
             if wasDragged {
                 segmentOrder.save()
+            } else if wasOpen {
+                panel.close()
             } else {
                 // Waits until the button is done with the mouse.
-                perform(#selector(openMenu), with: nil, afterDelay: 0)
+                perform(#selector(openPanel), with: nil, afterDelay: 0)
             }
         }
     }
@@ -115,12 +140,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         updateImage()
     }
 
-    @objc private func openMenu() {
-        // The click below must not get here again.
-        guard statusItem.menu == nil else { return }
-        statusItem.menu = menu
-        statusItem.button?.performClick(nil)
-        statusItem.menu = nil
+    /// On the screen, in the coordinates of AppKit.
+    private var statusItemFrame: NSRect? {
+        guard let button = statusItem.button, let window = button.window else { return nil }
+        return window.convertToScreen(button.convert(button.bounds, to: nil))
+    }
+
+    private func screen(at point: NSPoint) -> NSScreen? {
+        NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) }
+    }
+
+    @objc private func openPanel() {
+        guard !panel.isOpen else { return }
+        let frame = statusItemFrame
+        panel.open(at: frame, on: frame.flatMap { screen(at: NSPoint(x: $0.midX, y: $0.midY)) })
+        statusItem.button?.highlight(true)
+    }
+
+    private func togglePanel() {
+        if panel.isOpen { panel.close() } else { openPanel() }
     }
 
     /// Shows a plugged in cable at once, even at a slow refresh rate.
@@ -149,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         let timer = Timer(fireAt: Date() + min(1, interval), interval: interval, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
         timer.tolerance = interval / 10
         self.timer = timer
-        // .common keeps the display live while the menu is open.
+        // .common keeps the display live while the mouse is held down.
         RunLoop.main.add(timer, forMode: .common)
     }
 
@@ -163,15 +201,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     @objc private func refresh() {
         let elapsed = start.duration(to: clock.now).components
         let time = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-        let rate = meter.update(counters: NetworkCounters.read(), time: time, isIncluded: adapterSelection.includes)
+        let adapters = NetworkCounters.read()
+        let rate = meter.update(counters: adapters, time: time, isIncluded: adapterSelection.includes)
         // After sleep the old values no longer lead up to the new ones.
         if time - lastRefresh > max(5, 3 * RefreshRate.current.seconds) { resetHistories() }
         lastRefresh = time
         readings.history.append(rate)
+        var sample = PanelSample(time: time, interval: RefreshRate.current.seconds)
+        // The first reading has nothing to compare with.
+        if !panelHistory.samples.isEmpty, adapters.keys.contains(where: adapterSelection.includes) { sample.network = rate }
         let disks = DiskCounters.read()
         if !disks.isEmpty {
             let hidden = diskSelection.hidden(among: Set(disks.keys))
-            readings.diskHistory.append(diskMeter.update(counters: disks, time: time, isIncluded: { !hidden.contains($0) }))
+            let rate = diskMeter.update(counters: disks, time: time, isIncluded: { !hidden.contains($0) })
+            readings.diskHistory.append(rate)
+            if !panelHistory.samples.isEmpty, hidden.count < disks.count { sample.disk = rate }
         }
 
         readings.cpu = cpuMeter.update()
@@ -180,7 +224,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         readings.temperatures = temperatureReader.read()
         readings.power = powerReader.read()
         readings.recordLoads()
+        sample.cpu = readings.cpu
+        sample.memory = readings.memory?.share
+        sample.gpu = readings.gpu?.load
+        sample.videoMemory = readings.gpu?.memory?.share
+        sample.cpuTemperature = readings.temperatures.cpu
+        sample.gpuTemperature = readings.temperatures.gpu
+        sample.power = readings.power?.system
+        panelHistory.append(sample)
+        // Something was connected or taken away.
+        if panel.isOpen, Set(adapters.keys) != connectedAdapters || Set(disks.keys) != connectedDisks { readNames() }
         updateImage()
+        if panel.isOpen { panel.view.updateLabels() }
     }
 
     /// The display as it is set up right now.
@@ -197,236 +252,122 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         let dragged = segmentDrag.dragged.flatMap { segment in image.slots.first { $0.segments.contains(segment) } }
         statusItem.button?.image = dragged.map { image.make().highlighting($0) } ?? image.make()
         overlay.update(image.make)
-        updateDetails()
+        updatePanel()
         statusItem.button?.setAccessibilityLabel(image.columns.flatMap(\.lines).map { "\($0.name) \($0.text)" }.joined(separator: ", "))
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
+    // MARK: Panel
 
-        detailItems = details.map { disabledItem($0) }
-        detailItems.forEach { menu.addItem($0) }
-        menu.addItem(.separator())
+    /// Names change much less often than the values, and reading them takes longer.
+    private func readNames() {
+        adapterNames = AdapterNames.read()
+        diskNames = DiskNames.read()
+        connectedAdapters = Set(NetworkCounters.read().keys)
+        connectedDisks = Set(DiskCounters.read().keys)
+    }
 
-        menu.addItem(disabledItem("Netzwerkadapter"))
-        let names = AdapterNames.read()
-        let adapters = NetworkCounters.read().keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        for id in adapters {
-            let item = menu.addItem(withTitle: adapterTitle(id, name: names[id]), action: #selector(toggleAdapter), keyEquivalent: "")
-            item.target = self
-            item.representedObject = id
-            item.state = adapterSelection.includes(id) ? .on : .off
-        }
-        menu.addItem(.separator())
+    private static func readChip() -> String {
+        var size = 0
+        guard sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 0 else { return "" }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname("machdep.cpu.brand_string", &bytes, &size, nil, 0) == 0 else { return "" }
+        return String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+    }
 
-        menu.addItem(sectionsItem())
-        if let disks = disksItem() { menu.addItem(disks) }
-        let previews = DesignPreview.images(look: look)
-        menu.addItem(submenu("Design", action: #selector(chooseDesign)) { (choice: Design, item) in item.image = previews[choice] })
-        if Design.current != .text {
-            menu.addItem(submenu("Icons", action: #selector(chooseIcons)) { (_: IconSet, _) in })
+    /// Tells the panel everything that it shows. Without an open panel there is nothing to do.
+    private func updatePanel() {
+        guard panel.isOpen || panel.isOpening else { return }
+        let running = ConnectedAdapters.read()
+        let adapters = connectedAdapters.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { id in
+            PanelSource.adapter(id, name: adapterNames[id], isOn: adapterSelection.includes(id), isConnected: running.contains(id))
         }
-        let traffic = submenu("Upload und Download", action: #selector(chooseLayout)) { (_: Layout, _) in }
-        if let menu = traffic.submenu {
-            menu.addItem(.separator())
-            addChoices(to: menu, action: #selector(chooseBandwidthUnit)) { (_: BandwidthUnit, _) in }
-        }
-        menu.addItem(traffic)
-        // This design has a curve behind every device instead.
-        if Design.current != .tiles {
-            menu.addItem(submenu("Graph", action: #selector(chooseGraph)) { (_: GraphStyle, _) in })
-        }
-        menu.addItem(submenu("Farbe", action: #selector(chooseColors)) { (choice: ColorScheme, item) in
-            guard choice != .automatic else { return }
-            item.image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
-                NSBezierPath(ovalIn: rect).addClip()
-                choice.primary.setFill()
-                rect.fill()
-                choice.secondary.setFill()
-                NSRect(x: rect.midX, y: rect.minY, width: rect.width / 2, height: rect.height).fill()
-                return true
+        let hiddenDisks = diskSelection.hidden(among: Set(diskNames.keys))
+        let disks = diskNames.sorted { $0.value.title.localizedStandardCompare($1.value.title) == .orderedAscending }
+            .map { PanelSource.disk($0.key, name: $0.value, isOn: !hiddenDisks.contains($0.key)) }
+        // Asking takes a moment, and only one page shows it.
+        let loginItem = panel.view.state.page == .system ? SMAppService.mainApp.status : .notRegistered
+        let look = look
+        panel.view.update { state in
+            state.readings = readings
+            state.history = panelHistory
+            // The images are only made again if they would look different.
+            let settings = PanelSettings()
+            if state.page != .look {
+                state.previews = [:]
+            } else if state.previews.isEmpty || state.settings != settings {
+                state.previews = DesignPreview.images(look: look)
             }
-        })
-        menu.addItem(submenu("Schrift", action: #selector(chooseFont)) { (choice: FontStyle, item) in
-            item.attributedTitle = NSAttributedString(string: choice.title, attributes: [.font: choice.font(size: NSFont.systemFontSize)])
-        })
-        menu.addItem(submenu("Schriftgröße", action: #selector(chooseFontSize)) { (_: FontSize, _) in })
-        menu.addItem(submenu("Schriftdicke", action: #selector(chooseFontWeight)) { (choice: FontWeight, item) in
-            let font = FontStyle.current
-            item.attributedTitle = NSAttributedString(string: choice.title, attributes: [.font: font.font(size: NSFont.systemFontSize, weight: choice)])
-            // Few fonts have every weight. The check mark shows the one in use.
-            item.isEnabled = font.has(choice)
-            item.state = choice == font.available(.current) ? .on : .off
-        })
-        menu.addItem(overlayItem())
-        menu.addItem(submenu("Temperatur", action: #selector(chooseTemperatureUnit)) { (_: TemperatureUnit, _) in })
-        menu.addItem(submenu("VRAM", action: #selector(chooseVideoMemoryUnit)) { (_: VideoMemoryUnit, _) in })
-        menu.addItem(submenu("Aktualisierung", action: #selector(chooseRefreshRate)) { (_: RefreshRate, _) in })
-        menu.addItem(.separator())
-
-        let loginItem = menu.addItem(withTitle: "Bei Anmeldung starten", action: #selector(toggleLoginItem), keyEquivalent: "")
-        loginItem.target = self
-        loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        if let updater {
-            let item = menu.addItem(withTitle: pendingUpdate.map { "Update \($0) installieren …" } ?? "Nach Updates suchen …", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
-            item.target = updater
-        }
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "NetMet beenden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    }
-
-    /// Values that are too long for the menu bar.
-    private var details: [String] {
-        readings.details(temperatureUnit: .current)
-    }
-
-    /// Keeps the values at the top of the menu live while it is open.
-    private func updateDetails() {
-        guard !detailItems.isEmpty else { return }
-        let details = details
-        if details.count == detailItems.count {
-            for (item, text) in zip(detailItems, details) { item.title = text }
-        } else {
-            detailItems.forEach { menu.removeItem($0) }
-            detailItems = details.map { disabledItem($0) }
-            for (index, item) in detailItems.enumerated() { menu.insertItem(item, at: index) }
+            state.settings = settings
+            state.order = segmentOrder
+            state.adapters = adapters
+            state.disks = disks
+            state.chip = chip
+            state.isOverlayOn = overlay.isEnabled
+            state.transparency = overlay.transparency
+            state.shortcut = overlayShortcut.keys
+            state.startsAtLogin = loginItem == .enabled
+            state.needsApproval = loginItem == .requiresApproval
+            state.version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"
+            state.canUpdate = updater != nil
+            state.pendingUpdate = pendingUpdate
+            state.display = state.page == .overlay ? Self.overlayImage(look) : nil
         }
     }
 
-    private func disabledItem(_ title: String) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.isEnabled = false
-        return item
+    /// The overlay colors template images white.
+    private static func overlayImage(_ look: StatusImage) -> NSImage {
+        let image = look.make()
+        return image.isTemplate ? DesignPreview.tinted(image) : image
     }
 
-    private func sectionsItem() -> NSMenuItem {
-        let menu = NSMenu()
-        let visible = Section.visible()
-        for section in Section.allCases {
-            let item = menu.addItem(withTitle: section.title, action: #selector(toggleSection), keyEquivalent: "")
-            item.target = self
-            item.representedObject = section.rawValue
-            item.state = visible.contains(section) ? .on : .off
+    private func perform(_ action: PanelAction) {
+        switch action {
+        case .show, .toggle, .open, .endRecording:
+            updatePanel()
+        case .choose(let choice):
+            choice.save()
+            if case .refreshRate = choice { startTimer() }
+            updateImage()
+        case .toggleSection(let section):
+            Section.toggle(section)
+            updateImage()
+        case .toggleAdapter(let id):
+            adapterSelection.toggle(id)
+            // The old values include or lack this adapter's traffic.
+            panelHistory.forgetNetwork()
+            startTimer()
+            updateImage()
+        case .toggleDisk(let id):
+            diskSelection.toggle(id, among: Set(DiskCounters.read().keys))
+            panelHistory.forgetDisks()
+            startTimer()
+            updateImage()
+        case .toggleOverlay:
+            toggleOverlay()
+        case .setTransparency(let transparency):
+            overlay.transparency = transparency
+        case .chooseShortcut:
+            panel.view.record(ShortcutRecording(shortcut: overlayShortcut))
+        case .setOrder(let order, let isFinal):
+            segmentOrder = order
+            if isFinal { segmentOrder.save() }
+            updateImage()
+        case .resetOrder:
+            segmentOrder = SegmentOrder()
+            segmentOrder.save()
+            updateImage()
+        case .toggleLoginItem:
+            toggleLoginItem()
+            updatePanel()
+        case .update:
+            updater?.checkForUpdates(nil)
+        case .quit:
+            NSApp.terminate(nil)
         }
-        menu.addItem(.separator())
-        menu.addItem(disabledItem("Reihenfolge: Segmente in der Anzeige mit der Maus ziehen"))
-        // Without an action, macOS shows it as disabled.
-        let reset = menu.addItem(withTitle: "Reihenfolge zurücksetzen", action: segmentOrder.segments == nil ? nil : #selector(resetSegmentOrder), keyEquivalent: "")
-        reset.target = self
-        let parent = NSMenuItem(title: "In der Menüleiste", action: nil, keyEquivalent: "")
-        parent.submenu = menu
-        return parent
     }
 
-    private func disksItem() -> NSMenuItem? {
-        let disks = DiskNames.read().sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }
-        guard !disks.isEmpty else { return nil }
-        let hidden = diskSelection.hidden(among: Set(disks.map { $0.key }))
-        let menu = NSMenu()
-        for (id, title) in disks {
-            let item = menu.addItem(withTitle: title, action: #selector(toggleDisk), keyEquivalent: "")
-            item.target = self
-            item.representedObject = id
-            item.state = hidden.contains(id) ? .off : .on
-        }
-        let parent = NSMenuItem(title: "Festplatten", action: nil, keyEquivalent: "")
-        parent.submenu = menu
-        return parent
-    }
-
-    private func overlayItem() -> NSMenuItem {
-        let menu = NSMenu()
-        let item = menu.addItem(withTitle: "Immer im Vordergrund anzeigen", action: #selector(toggleOverlay), keyEquivalent: "")
-        item.target = self
-        item.state = overlay.isEnabled ? .on : .off
-        let slider = NSMenuItem()
-        slider.view = TransparencySlider(value: overlay.transparency) { [overlay] in overlay.transparency = $0 }
-        menu.addItem(slider)
-        let keys = overlayShortcut.keys.map { "Tastenkombination: \($0) …" }
-        menu.addItem(withTitle: keys ?? "Tastenkombination festlegen …", action: #selector(chooseOverlayShortcut), keyEquivalent: "").target = self
-        let parent = NSMenuItem(title: "Overlay", action: nil, keyEquivalent: "")
-        parent.submenu = menu
-        return parent
-    }
-
-    @objc private func toggleOverlay() {
+    private func toggleOverlay() {
         overlay.isEnabled.toggle()
-        updateImage()
-    }
-
-    @objc private func chooseOverlayShortcut() { shortcutPanel.show() }
-
-    @objc private func toggleSection(_ sender: NSMenuItem) {
-        guard let section = (sender.representedObject as? String).flatMap(Section.init) else { return }
-        Section.toggle(section)
-        updateImage()
-    }
-
-    @objc private func resetSegmentOrder() {
-        segmentOrder = SegmentOrder()
-        segmentOrder.save()
-        updateImage()
-    }
-
-    @objc private func chooseRefreshRate(_ sender: NSMenuItem) {
-        choose(RefreshRate.self, from: sender)
-        startTimer()
-    }
-
-    @objc private func toggleAdapter(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        adapterSelection.toggle(id)
-        // The old values include or lack this adapter's traffic.
-        startTimer()
-    }
-
-    @objc private func toggleDisk(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        diskSelection.toggle(id, among: Set(DiskCounters.read().keys))
-        startTimer()
-    }
-
-    /// Some names from macOS already contain the ID, such as "Ethernet Adapter (en3)".
-    private func adapterTitle(_ id: String, name: String?) -> String {
-        guard let name else { return id }
-        return name.contains(id) ? name : "\(name) (\(id))"
-    }
-
-    private func submenu<Choice: MenuChoice>(_ title: String, action: Selector, decorate: (Choice, NSMenuItem) -> Void) -> NSMenuItem {
-        let menu = NSMenu()
-        // Otherwise macOS enables every item that has an action.
-        menu.autoenablesItems = false
-        addChoices(to: menu, action: action, decorate: decorate)
-        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        parent.submenu = menu
-        return parent
-    }
-
-    private func addChoices<Choice: MenuChoice>(to menu: NSMenu, action: Selector, decorate: (Choice, NSMenuItem) -> Void) {
-        for choice in Choice.allCases {
-            let item = menu.addItem(withTitle: choice.title, action: action, keyEquivalent: "")
-            item.target = self
-            item.representedObject = choice.rawValue
-            item.state = choice == Choice.current ? .on : .off
-            decorate(choice, item)
-        }
-    }
-
-    @objc private func chooseDesign(_ sender: NSMenuItem) { choose(Design.self, from: sender) }
-    @objc private func chooseIcons(_ sender: NSMenuItem) { choose(IconSet.self, from: sender) }
-    @objc private func chooseLayout(_ sender: NSMenuItem) { choose(Layout.self, from: sender) }
-    @objc private func chooseBandwidthUnit(_ sender: NSMenuItem) { choose(BandwidthUnit.self, from: sender) }
-    @objc private func chooseGraph(_ sender: NSMenuItem) { choose(GraphStyle.self, from: sender) }
-    @objc private func chooseColors(_ sender: NSMenuItem) { choose(ColorScheme.self, from: sender) }
-    @objc private func chooseFont(_ sender: NSMenuItem) { choose(FontStyle.self, from: sender) }
-    @objc private func chooseFontSize(_ sender: NSMenuItem) { choose(FontSize.self, from: sender) }
-    @objc private func chooseFontWeight(_ sender: NSMenuItem) { choose(FontWeight.self, from: sender) }
-    @objc private func chooseTemperatureUnit(_ sender: NSMenuItem) { choose(TemperatureUnit.self, from: sender) }
-    @objc private func chooseVideoMemoryUnit(_ sender: NSMenuItem) { choose(VideoMemoryUnit.self, from: sender) }
-
-    private func choose<Choice: MenuChoice>(_: Choice.Type, from item: NSMenuItem) {
-        guard let choice = (item.representedObject as? String).flatMap(Choice.init) else { return }
-        Choice.current = choice
         updateImage()
     }
 
@@ -464,7 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         UserDefaults.standard.set(Self.build, forKey: Self.loginItemBuildKey)
     }
 
-    @objc private func toggleLoginItem() {
+    private func toggleLoginItem() {
         let service = SMAppService.mainApp
         do {
             switch service.status {
@@ -480,6 +421,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
                 rememberLoginItem()
             }
         } catch {
+            // The panel would be in front of the message.
+            panel.close()
             NSApp.activate(ignoringOtherApps: true)
             NSAlert(error: error).runModal()
         }

@@ -10,6 +10,7 @@ name = "NetMet"
 path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]
+windows-core = "0.101" # The macro for own COM objects needs it.
 windows-numerics = "0.101"
 windows-registry = "0.101"
 
@@ -23,6 +24,7 @@ features = [
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",

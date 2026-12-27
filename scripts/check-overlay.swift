@@ -1,5 +1,5 @@
 // Opens a full-screen window and checks that NetMet's overlay is in front of it, at the standard transparency,
-// and that the shortcut ⌃⌘K hides it and brings it back.
+// that the shortcut ⌃⌘K hides it and brings it back, and that a right click on it opens the panel.
 // Usage: swift scripts/check-overlay.swift <png>
 import AppKit
 
@@ -25,6 +25,12 @@ func pressShortcut() {
         guard let key = CGEvent(keyboardEventSource: nil, virtualKey: 40, keyDown: isDown) else { fail("cannot create a key press") }
         key.flags = [.maskControl, .maskCommand]
         key.post(tap: .cghidEventTap)
+    }
+}
+
+func panelIsOpen() -> Bool {
+    windowsOnScreen().contains {
+        $0[kCGWindowOwnerName as String] as? String == "NetMet" && $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow))
     }
 }
 
@@ -70,6 +76,19 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
     pressShortcut()
     waitForOverlay(visible: true)
     print("The shortcut hides the overlay and brings it back.")
+    let shown = windowsOnScreen()
+    guard let index = overlayIndex(in: shown), let bounds = shown[index][kCGWindowBounds as String] as? NSDictionary,
+          let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { fail("the overlay has no place") }
+    for type in [CGEventType.rightMouseDown, .rightMouseUp] {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: frame.midX, y: frame.midY), mouseButton: .right)?.post(tap: .cghidEventTap)
+        RunLoop.current.run(until: Date() + 0.1)
+    }
+    let end = Date() + 5
+    while !panelIsOpen() {
+        if Date() > end { fail("a right click on the overlay does not open the panel") }
+        RunLoop.current.run(until: Date() + 0.2)
+    }
+    print("A right click on the overlay opens the panel.")
     exit(0)
 }
 app.run()

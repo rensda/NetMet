@@ -1,31 +1,15 @@
-//! The keys that switch the overlay on and off in every program, and the small window to choose them.
+//! The keys that switch the overlay on and off in every program, and how new ones are chosen.
 
 use crate::look::SETTINGS;
-use crate::with_app;
-use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::SystemServices::{SS_CENTER, SS_NOPREFIX};
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, SystemParametersInfoForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, Result, w};
 use windows_registry::CURRENT_USER;
 
-const CLASS: PCWSTR = w!("NetMetShortcut");
 const SHORTCUT: &str = "overlayShortcut";
 /// Tells this hot key from others of the same window. There are none so far.
 const ID: i32 = 1;
-const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0);
-const EXTENDED_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0);
 const HINT: &str = "Tasten drücken und loslassen. Entf entfernt sie, Esc bricht ab.";
-
-thread_local! {
-    /// The window to choose the keys while it is open.
-    static WINDOW: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
-    static RECORDER: RefCell<Option<Recorder>> = const { RefCell::new(None) };
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shortcut {
@@ -38,21 +22,6 @@ pub struct Hotkey {
     window: HWND,
     shortcut: Option<Shortcut>,
     works: bool,
-}
-
-pub fn register(instance: HINSTANCE) -> Result<()> {
-    // SAFETY: Plain calls with valid arguments.
-    unsafe {
-        RegisterClassW(&WNDCLASSW {
-            hInstance: instance,
-            lpszClassName: CLASS,
-            lpfnWndProc: Some(procedure),
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
-            ..Default::default()
-        });
-    }
-    Ok(())
 }
 
 impl Shortcut {
@@ -183,11 +152,6 @@ impl Hotkey {
         let title = self.shortcut?.title();
         Some(if self.works { title } else { format!("{title} (nicht verfügbar)") })
     }
-
-    /// For the menu.
-    pub fn title(&self) -> String {
-        self.keys().map_or("Tastenkombination festlegen …".into(), |keys| format!("Tastenkombination: {keys} …"))
-    }
 }
 
 // MARK: Recorder
@@ -300,146 +264,10 @@ impl Recorder {
     }
 }
 
-// MARK: Window
-
-pub fn is_open() -> bool {
-    !WINDOW.get().is_invalid()
-}
-
-pub fn open(_: HWND) {
-    let open = WINDOW.get();
-    if open.is_invalid() {
-        let _ = create();
-    } else {
-        // SAFETY: Plain call.
-        let _ = unsafe { SetForegroundWindow(open) };
-    }
-}
-
-fn create() -> Result<()> {
-    // SAFETY: Plain calls with valid arguments. Both windows belong to this thread.
-    unsafe {
-        let instance = Some(GetModuleHandleW(None)?.into());
-        let mut mouse = POINT::default();
-        let _ = GetCursorPos(&mut mouse);
-        let title = w!("Tastenkombination für das Overlay");
-        let window = CreateWindowExW(EXTENDED_STYLE, CLASS, title, STYLE, mouse.x, mouse.y, 0, 0, None, None, instance, None)?;
-        WINDOW.set(window);
-
-        let dpi = GetDpiForWindow(window).max(96);
-        let label_style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(SS_CENTER.0 | SS_NOPREFIX.0);
-        let label = CreateWindowExW(Default::default(), w!("STATIC"), None, label_style, 0, 0, 0, 0, Some(window), None, instance, None)
-            .inspect_err(|_| {
-                let _ = DestroyWindow(window);
-            })?;
-        let size = arrange(label, dpi)?;
-        // In case the window does not get the focus.
-        start();
-        cancel();
-
-        let screen = crate::overlay::screen((mouse.x, mouse.y), (1, 1));
-        let (x, y) = crate::overlay::clamp((mouse.x - size.0 / 2, mouse.y + dpi as i32 / 6), size, screen);
-        SetWindowPos(window, Some(HWND_TOPMOST), x, y, size.0, size.1, SWP_SHOWWINDOW)?;
-        let _ = SetForegroundWindow(window);
-    }
-    Ok(())
-}
-
-/// Fits the label and its font to the scale of the screen. Returns how large the window has to be.
-fn arrange(label: HWND, dpi: u32) -> Result<(i32, i32)> {
-    let pixels = |units: i32| units * dpi as i32 / 96;
-    let (width, height, margin) = (pixels(440), pixels(80), pixels(14));
-    // SAFETY: Plain calls with valid arguments. The label belongs to this thread.
-    unsafe {
-        MoveWindow(label, margin, margin, width - 2 * margin, height - 2 * margin, true)?;
-        let mut metrics = NONCLIENTMETRICSW { cbSize: size_of::<NONCLIENTMETRICSW>() as u32, ..Default::default() };
-        if SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS.0, metrics.cbSize, Some((&raw mut metrics).cast()), 0, dpi).is_ok() {
-            let old = SendMessageW(label, WM_GETFONT, None, None);
-            let font = CreateFontIndirectW(&metrics.lfMessageFont);
-            SendMessageW(label, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-            // Windows ignores a missing one.
-            let _ = DeleteObject(HGDIOBJ(old.0 as *mut _));
-        }
-        let mut area = RECT { left: 0, top: 0, right: width, bottom: height };
-        AdjustWindowRectExForDpi(&mut area, STYLE, false, EXTENDED_STYLE, dpi)?;
-        Ok((area.right - area.left, area.bottom - area.top))
-    }
-}
-
-fn label() -> Option<HWND> {
-    // SAFETY: Plain call.
-    unsafe { FindWindowExW(Some(WINDOW.get()), None, w!("STATIC"), None) }.ok()
-}
-
-fn show() {
-    let text = RECORDER.with_borrow(|recorder| {
-        recorder.as_ref().map(|recorder| format!("{}\n\n{}", recorder.keys.as_deref().unwrap_or("Keine Tastenkombination"), recorder.hint))
-    });
-    if let Some((label, text)) = label().zip(text) {
-        // SAFETY: The window belongs to this thread.
-        let _ = unsafe { SetWindowTextW(label, &HSTRING::from(text)) };
-    }
-}
-
-fn start() {
-    RECORDER.set(with_app(|app| Recorder::new(&app.hotkey)));
-    show();
-}
-
-fn cancel() {
-    RECORDER.with_borrow_mut(|recorder| recorder.as_mut().and_then(|recorder| with_app(|app| recorder.cancel(&mut app.hotkey))));
-    show();
-}
-
-fn record(message: u32, wparam: WPARAM, lparam: LPARAM) -> Reaction {
-    RECORDER
-        .with_borrow_mut(|recorder| {
-            let recorder = recorder.as_mut()?;
-            with_app(|app| recorder.handle(&mut app.hotkey, message, wparam, lparam))
-        })
-        .unwrap_or(Reaction::Ignored)
-}
-
-unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    match message {
-        WM_KEYFIRST..=WM_KEYLAST => match record(message, wparam, lparam) {
-            // SAFETY: Passes on what Windows sent.
-            Reaction::Ignored => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
-            Reaction::Handled | Reaction::Chosen => show(),
-            // SAFETY: The window belongs to this thread.
-            Reaction::Done => drop(unsafe { DestroyWindow(window) }),
-        },
-        WM_SETFOCUS => start(),
-        WM_KILLFOCUS => cancel(),
-        WM_DPICHANGED => {
-            if let Some(Ok((width, height))) = label().map(|label| arrange(label, wparam.0 as u32 & 0xFFFF)) {
-                // SAFETY: The rectangle is valid while the message is handled. The window belongs to this thread.
-                unsafe {
-                    let RECT { left, top, .. } = *(lparam.0 as *const RECT);
-                    let _ = SetWindowPos(window, None, left, top, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
-                }
-            }
-        }
-        WM_DESTROY => {
-            if let Some(label) = label() {
-                // SAFETY: The font was made for this window, which is about to go. Windows ignores a missing one.
-                unsafe {
-                    let font = SendMessageW(label, WM_GETFONT, None, None);
-                    let _ = DeleteObject(HGDIOBJ(font.0 as *mut _));
-                }
-            }
-            RECORDER.set(None);
-            WINDOW.set(HWND::default());
-        }
-        // SAFETY: Passes on what Windows sent.
-        _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
-    }
-    LRESULT(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::core::w;
 
     fn german() -> HKL {
         // SAFETY: Plain call. The layout comes with every Windows.

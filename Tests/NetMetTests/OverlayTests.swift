@@ -12,7 +12,7 @@ final class OverlayTests: XCTestCase {
         let name = "OverlayTests"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defaults.removePersistentDomain(forName: name)
-        return Overlay(menu: NSMenu(), defaults: defaults)
+        return Overlay(defaults: defaults)
     }
 
     func testStartsAtTheTopOfTheMainScreen() {
@@ -54,5 +54,20 @@ final class OverlayTests: XCTestCase {
         XCTAssertEqual(overlay.panel.alphaValue, 0.5, accuracy: 0.001)
         overlay.transparency = 1
         XCTAssertEqual(overlay.panel.alphaValue, 0.1, accuracy: 0.001)
+    }
+
+    func testTellsTheMouseButtonsApart() throws {
+        let overlay = try makeOverlay()
+        var clicks: [Bool] = []
+        overlay.onClick = { clicks.append($0) }
+        func click(_ type: NSEvent.EventType, _ modifiers: NSEvent.ModifierFlags = []) throws {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: overlay.panel.windowNumber,
+                                                         context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            type == .rightMouseDown ? overlay.panel.contentView?.rightMouseDown(with: event) : overlay.panel.contentView?.mouseDown(with: event)
+        }
+        try click(.rightMouseDown)
+        try click(.leftMouseDown, .control)
+        try click(.leftMouseDown)
+        XCTAssertEqual(clicks, [true, true, false])
     }
 }

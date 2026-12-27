@@ -1,5 +1,5 @@
 // Drags the first segment of NetMet's display to the end of the menu bar item and checks that NetMet remembers it.
-// Then checks that a click still opens the menu. Usage: swift scripts/check-drag.swift <png>
+// Then checks that a click opens the panel and another one closes it, and drags a tab of the panel. Usage: swift scripts/check-drag.swift <png>
 import AppKit
 
 let domain = "io.github.rensda.netmet"
@@ -49,8 +49,24 @@ func storedOrder() -> [String]? {
     return CFPreferencesCopyAppValue("segmentOrder" as CFString, domain as CFString) as? [String]
 }
 
-func menuIsOpen() -> Bool {
-    windows().contains { isNetMet($0) && $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) }
+func panelFrame() -> CGRect? {
+    windows().first { isNetMet($0) && $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) }.map(bounds)
+}
+
+func click(_ point: CGPoint) {
+    post(.leftMouseDown, point)
+    usleep(80_000)
+    post(.leftMouseUp, point)
+    usleep(1_500_000)
+}
+
+func drag(from start: CGPoint, to end: CGPoint) {
+    post(.leftMouseDown, start)
+    for step in 1...20 {
+        usleep(50_000)
+        post(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * CGFloat(step) / 20, y: start.y))
+    }
+    usleep(500_000)
 }
 
 guard CGPreflightPostEventAccess() else {
@@ -68,12 +84,7 @@ let start = CGPoint(x: frame.minX + 25, y: frame.midY)
 let end = CGPoint(x: frame.maxX - 5, y: frame.midY)
 post(.mouseMoved, start)
 usleep(300_000)
-post(.leftMouseDown, start)
-for step in 1...20 {
-    usleep(50_000)
-    post(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * CGFloat(step) / 20, y: start.y))
-}
-usleep(500_000)
+drag(from: start, to: end)
 let capture = Process()
 capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
 capture.arguments = ["-x", "-R", "\(Int(frame.minX) - 20),0,\(Int(frame.width) + 40),\(Int(frame.maxY) + 6)", CommandLine.arguments[1]]
@@ -81,25 +92,42 @@ try? capture.run()
 capture.waitUntilExit()
 post(.leftMouseUp, end)
 usleep(1_000_000)
-guard !menuIsOpen() else { fail("dragging opened the menu") }
+guard panelFrame() == nil else { fail("dragging opened the panel") }
 guard let order = storedOrder() else { fail("NetMet did not remember an order") }
 print("Order: \(order)")
 // The power is the last one that is shown. Hidden segments can come behind it.
 guard let power = order.firstIndex(of: "power"), let network = order.firstIndex(of: "network"), network > power else { fail("the bandwidth is not at the end") }
 
-// Twice, because the first menu must leave the item as it was.
+// Twice, because the first time must leave the item as it was.
 for _ in 1...2 {
-    post(.leftMouseDown, start)
-    usleep(80_000)
-    post(.leftMouseUp, start)
-    usleep(1_500_000)
-    guard menuIsOpen() else {
+    click(start)
+    guard let panel = panelFrame() else {
         windows().filter(isNetMet).forEach { print($0) }
-        fail("a click does not open the menu")
+        fail("a click does not open the panel")
     }
+    let screen = CGDisplayBounds(CGMainDisplayID())
+    guard screen.contains(panel), panel.minY >= frame.maxY else { fail("the panel is at \(panel), the display at \(frame)") }
     for isDown in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: isDown)?.post(tap: .cghidEventTap) } // Escape
     usleep(1_000_000)
-    guard !menuIsOpen() else { fail("the menu stays open") }
+    guard panelFrame() == nil else { fail("the panel stays open after Escape") }
 }
+click(start)
+guard panelFrame() != nil else { fail("the panel does not open again") }
+click(start)
+guard panelFrame() == nil else { fail("a second click does not close the panel") }
 guard storedOrder() == order else { fail("a click changed the order") }
-print("The segments can be dragged, and a click opens the menu.")
+
+// Tabs change the same order.
+click(start)
+guard let panel = panelFrame() else { fail("the panel does not open for the tabs") }
+let tab = CGPoint(x: panel.minX + 50, y: panel.minY + 60)
+let place = CGPoint(x: panel.maxX - 20, y: tab.y)
+drag(from: tab, to: place)
+post(.leftMouseUp, place)
+usleep(1_000_000)
+guard let new = storedOrder(), new != order, new.count == order.count else { fail("dragging a tab did not change the order") }
+print("Order after dragging a tab: \(new)")
+// Outside of the panel and away from everything else.
+click(CGPoint(x: 200, y: panel.maxY - 40))
+guard panelFrame() == nil else { fail("a click outside does not close the panel") }
+print("Segments and tabs can be dragged, and clicks open and close the panel.")

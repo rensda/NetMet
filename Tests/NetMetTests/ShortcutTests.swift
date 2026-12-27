@@ -87,48 +87,45 @@ final class ShortcutTests: XCTestCase {
 
     func testRecordsOnceTheKeysAreReleased() throws {
         let shortcut = OverlayShortcut(defaults: try makeDefaults()) { _ in NSObject() }
-        let recorder = ShortcutRecorder(shortcut: shortcut)
-        recorder.flagsChanged(with: try event(.flagsChanged, 55, .command))
-        XCTAssertEqual(recorder.keysLabel.stringValue, "⌘")
-        XCTAssertTrue(recorder.performKeyEquivalent(with: try event(40, .command, "k")))
-        XCTAssertEqual(recorder.keysLabel.stringValue, "⌘K")
+        let recording = ShortcutRecording(shortcut: shortcut)
+        XCTAssertEqual(recording.handle(try event(.flagsChanged, 55, .command)), .handled)
+        XCTAssertEqual(recording.keys, "⌘")
+        XCTAssertEqual(recording.handle(try event(40, .command, "k")), .handled)
+        XCTAssertEqual(recording.keys, "⌘K")
         XCTAssertNil(shortcut.shortcut)
         // With ⌘ there is no keyUp.
-        recorder.flagsChanged(with: try event(.flagsChanged, 55))
+        XCTAssertEqual(recording.handle(try event(.flagsChanged, 55)), .chosen)
         XCTAssertEqual(shortcut.shortcut?.title, "⌘K")
-        XCTAssertEqual(recorder.hintLabel.stringValue, ShortcutRecording.savedHint)
+        XCTAssertEqual(recording.hint, ShortcutRecording.savedHint)
 
-        recorder.keyDown(with: try event(97))
+        XCTAssertEqual(recording.handle(try event(97)), .handled)
         XCTAssertEqual(shortcut.shortcut?.title, "⌘K")
-        recorder.keyUp(with: try event(.keyUp, 97))
+        XCTAssertEqual(recording.handle(try event(.keyUp, 97)), .chosen)
         XCTAssertEqual(shortcut.shortcut?.title, "F6")
     }
 
-    func testRecorderExplainsWhatDoesNotWork() throws {
+    func testRecordingExplainsWhatDoesNotWork() throws {
         let shortcut = OverlayShortcut(defaults: try makeDefaults()) { _ in nil }
-        let recorder = ShortcutRecorder(shortcut: shortcut)
-        recorder.keyDown(with: try event(40, [], "k"))
-        recorder.keyUp(with: try event(.keyUp, 40, [], "k"))
-        XCTAssertEqual(recorder.hintLabel.stringValue, ShortcutRecording.invalidHint)
-        recorder.keyDown(with: try event(97))
-        recorder.keyUp(with: try event(.keyUp, 97))
-        XCTAssertEqual(recorder.hintLabel.stringValue, ShortcutRecording.refusedHint)
+        let recording = ShortcutRecording(shortcut: shortcut)
+        XCTAssertEqual(recording.handle(try event(40, [], "k")), .handled)
+        XCTAssertEqual(recording.handle(try event(.keyUp, 40, [], "k")), .handled)
+        XCTAssertEqual(recording.hint, ShortcutRecording.invalidHint)
+        XCTAssertEqual(recording.handle(try event(97)), .handled)
+        XCTAssertEqual(recording.handle(try event(.keyUp, 97)), .handled)
+        XCTAssertEqual(recording.hint, ShortcutRecording.refusedHint)
         XCTAssertNil(shortcut.shortcut)
     }
 
-    func testDeleteRemovesAndEscapeCloses() throws {
+    func testDeleteRemovesAndEscapeEnds() throws {
         let shortcut = OverlayShortcut(defaults: try makeDefaults()) { _ in NSObject() }
         XCTAssertTrue(shortcut.choose(try XCTUnwrap(Shortcut(keyCode: 40, modifiers: .command, key: "K"))))
-        let recorder = ShortcutRecorder(shortcut: shortcut)
-        var closed = 0
-        recorder.onClose = { closed += 1 }
-        recorder.keyDown(with: try event(53))
-        XCTAssertEqual(closed, 1)
+        let recording = ShortcutRecording(shortcut: shortcut)
+        XCTAssertEqual(recording.handle(try event(53)), .done)
         XCTAssertNotNil(shortcut.shortcut)
-        recorder.keyDown(with: try event(51))
+        XCTAssertEqual(recording.handle(try event(51)), .chosen)
         XCTAssertNil(shortcut.shortcut)
-        XCTAssertEqual(recorder.keysLabel.stringValue, "Keine")
-        XCTAssertEqual(closed, 1)
+        XCTAssertNil(recording.keys)
+        XCTAssertEqual(recording.hint, ShortcutRecording.removedHint)
     }
 
     func testTheOldShortcutPausesWhileRecording() throws {
