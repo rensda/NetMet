@@ -40,8 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private let powerReader = PowerReader()
     private var readings = Readings()
     private var timer: Timer?
-    /// The same values as in `readings`, but always for the last 60 seconds.
-    private var panelHistory = PanelHistory()
+    /// The same values as in `readings`, but always for the longest time that the panel can show.
+    private var panelHistory = PanelHistory(range: .sixty)
     private let panel = PanelWindow()
     private let overlay = Overlay()
     private lazy var overlayShortcut = OverlayShortcut { [weak self] shortcut in
@@ -289,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         let look = look
         panel.view.update { state in
             state.readings = readings
-            state.history = panelHistory
+            state.history = panelHistory.shown(in: .current)
             // The images are only made again if they would look different.
             let settings = PanelSettings()
             if state.page != .look {
@@ -328,6 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             choice.save()
             if case .refreshRate = choice { startTimer() }
             updateImage()
+            if case .timeRange = choice { panel.view.updateLabels() }
         case .toggleSection(let section):
             Section.toggle(section)
             updateImage()

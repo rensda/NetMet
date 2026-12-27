@@ -288,6 +288,43 @@ impl Refresh {
     }
 }
 
+/// How far the curves of the panel look back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TimeRange {
+    One,
+    Five,
+    Fifteen,
+    Thirty,
+    Sixty,
+}
+
+impl Choice for TimeRange {
+    const KEY: &'static str = "timeRange";
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::One, "1", "1 Minute"),
+        (Self::Five, "5", "5 Minuten"),
+        (Self::Fifteen, "15", "15 Minuten"),
+        (Self::Thirty, "30", "30 Minuten"),
+        (Self::Sixty, "60", "60 Minuten"),
+    ];
+}
+
+impl TimeRange {
+    pub fn minutes(self) -> u32 {
+        match self {
+            Self::One => 1,
+            Self::Five => 5,
+            Self::Fifteen => 15,
+            Self::Thirty => 30,
+            Self::Sixty => 60,
+        }
+    }
+
+    pub fn seconds(self) -> f64 {
+        f64::from(self.minutes()) * 60.0
+    }
+}
+
 impl Choice for BandwidthUnit {
     const KEY: &'static str = "bandwidthUnit";
     const ALL: &'static [(Self, &'static str, &'static str)] = &[

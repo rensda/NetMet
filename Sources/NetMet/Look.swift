@@ -280,6 +280,40 @@ enum RefreshRate: String, MenuChoice {
     }
 }
 
+/// How far the charts of the panel look back.
+enum TimeRange: String, MenuChoice {
+    case one = "1", five = "5", fifteen = "15", thirty = "30", sixty = "60"
+
+    static let defaultsKey = "timeRange"
+    static let standard = one
+
+    var minutes: Int { Int(rawValue)! }
+    var seconds: Double { 60 * Double(minutes) }
+
+    /// How many seconds one point of a curve stands for. The shortest range shows every measurement.
+    var bucket: Double { self == .one ? 0 : seconds / 300 }
+
+    var title: String { self == .one ? "1 Minute" : "\(rawValue) Minuten" }
+
+    /// What is below the grid of the chart, from left to right.
+    var marks: [String] {
+        switch self {
+        case .one: (0..<6).map { "vor \(60 - 10 * $0) s" } + ["jetzt"]
+        case .five, .fifteen: (0..<5).map { "vor \(minutes - minutes / 5 * $0) min" } + ["jetzt"]
+        case .thirty, .sixty: (0..<6).map { "vor \(minutes - minutes / 6 * $0) min" } + ["jetzt"]
+        }
+    }
+
+    /// `age` is in whole seconds.
+    static func text(age: Int) -> String {
+        switch age {
+        case ..<1: "jetzt"
+        case ..<60: "vor \(age) s"
+        default: "vor \(age / 60) min" + (age % 60 == 0 ? "" : " \(age % 60) s")
+        }
+    }
+}
+
 extension BandwidthUnit: MenuChoice {
     static let defaultsKey = "bandwidthUnit"
     static let standard = BandwidthUnit.automatic

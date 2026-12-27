@@ -27,7 +27,7 @@ final class PanelHistoryTests: XCTestCase {
     }
 
     func testMemoryIsLimited() {
-        XCTAssertEqual(history(interval: 0.01, count: 5000).samples.count, PanelHistory.capacity)
+        XCTAssertEqual(history(interval: 0.01, count: 5000).samples.count, PanelHistory().capacity)
     }
 
     func testIgnoresASampleOfTheSameMoment() {
@@ -51,6 +51,73 @@ final class PanelHistoryTests: XCTestCase {
         history.append(PanelSample(time: 1, cpuTemperature: 50, power: 8))
         history.append(PanelSample(time: 2))
         XCTAssertEqual(history.reported, [.cpuTemperature, .power])
+    }
+
+    private func longHistory(interval: Double, count: Int) -> PanelHistory {
+        var history = PanelHistory(range: .sixty)
+        for index in 0..<count { history.append(PanelSample(time: Double(index) * interval, interval: interval, cpu: Double(index % 2))) }
+        return history
+    }
+
+    func testEveryRangeReachesTheLeftEdgeAtEveryRate() {
+        for interval in [0.5, 1, 2, 5, 10] {
+            // More than an hour.
+            let history = longHistory(interval: interval, count: Int(4000 / interval))
+            for range in TimeRange.allCases {
+                let shown = history.shown(in: range)
+                XCTAssertGreaterThanOrEqual(shown.ages[0], range.seconds, "\(interval) \(range)")
+                XCTAssertEqual(shown.ages.last, 0)
+                XCTAssertEqual(shown.samples.last, history.samples.last)
+                XCTAssertLessThanOrEqual(shown.samples.count, 304, "\(interval) \(range)")
+                XCTAssertFalse(shown.samples.indices.contains(where: shown.isAfterGap), "\(interval) \(range)")
+                XCTAssertEqual(shown.ages, shown.ages.sorted(by: >))
+            }
+        }
+    }
+
+    func testTheShortestRangeShowsEverySample() {
+        let history = longHistory(interval: 1, count: 500)
+        XCTAssertEqual(history.shown(in: .one).samples, Array(history.samples.suffix(61)))
+    }
+
+    func testLongRangesShowMeans() {
+        var history = PanelHistory(range: .sixty)
+        for index in 0..<6 {
+            history.append(PanelSample(time: Double(index), network: index < 3 ? nil : Rate(download: Double(index), upload: 0), cpu: index == 1 ? nil : Double(index)))
+        }
+        XCTAssertEqual(history.shown(in: .fifteen).samples, [
+            PanelSample(time: 1, interval: 3, cpu: 1),
+            PanelSample(time: 3.5, interval: 3, network: Rate(download: 3.5, upload: 0), cpu: 3.5),
+            PanelSample(time: 5, network: Rate(download: 5, upload: 0), cpu: 5),
+        ])
+    }
+
+    func testFinishedMeansDoNotChange() {
+        var history = longHistory(interval: 1, count: 2000)
+        let before = history.shown(in: .thirty).samples
+        history.append(PanelSample(time: 2000, cpu: 1))
+        let after = history.shown(in: .thirty).samples
+        XCTAssertEqual(Array(before.dropLast(2).suffix(290)), Array(after.filter { $0.time <= before[before.count - 3].time }.suffix(290)))
+    }
+
+    func testLongRangesStillShowSleep() {
+        var history = longHistory(interval: 1, count: 100)
+        for second in 400..<500 { history.append(PanelSample(time: Double(second), cpu: 0)) }
+        let shown = history.shown(in: .fifteen)
+        XCTAssertEqual(shown.samples.indices.filter(shown.isAfterGap).count, 1)
+    }
+
+    func testAnEmptyHistoryStaysEmpty() {
+        for range in TimeRange.allCases { XCTAssertEqual(PanelHistory(range: .sixty).shown(in: range).samples, []) }
+    }
+
+    func testMarksDivideTheRangeEvenly() {
+        XCTAssertEqual(TimeRange.one.marks, ["vor 60 s", "vor 50 s", "vor 40 s", "vor 30 s", "vor 20 s", "vor 10 s", "jetzt"])
+        XCTAssertEqual(TimeRange.five.marks, ["vor 5 min", "vor 4 min", "vor 3 min", "vor 2 min", "vor 1 min", "jetzt"])
+        XCTAssertEqual(TimeRange.fifteen.marks, ["vor 15 min", "vor 12 min", "vor 9 min", "vor 6 min", "vor 3 min", "jetzt"])
+        XCTAssertEqual(TimeRange.thirty.marks, ["vor 30 min", "vor 25 min", "vor 20 min", "vor 15 min", "vor 10 min", "vor 5 min", "jetzt"])
+        XCTAssertEqual(TimeRange.sixty.marks, ["vor 60 min", "vor 50 min", "vor 40 min", "vor 30 min", "vor 20 min", "vor 10 min", "jetzt"])
+        XCTAssertEqual([0, 42, 60, 750].map(TimeRange.text), ["jetzt", "vor 42 s", "vor 1 min", "vor 12 min 30 s"])
     }
 
     func testForgetsOneKindOfRates() {

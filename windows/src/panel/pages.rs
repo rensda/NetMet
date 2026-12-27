@@ -8,9 +8,9 @@ use crate::canvas::Dash;
 use crate::designs::{Device, Heat};
 use crate::draw::{Loads, Readings};
 use crate::gpu::{Gpu, Id};
-use crate::history::{GpuSample, History, SPAN, Sample};
+use crate::history::{Excerpt, GpuSample, Sample};
 use crate::icons::{Icon, IconSet};
-use crate::look::{Choice, Colors, Design, Graph, Layout, Look, Refresh, Section, Size, VideoMemoryUnit, Weight};
+use crate::look::{Choice, Colors, Design, Graph, Layout, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
 use crate::measure::{BandwidthUnit, Formatter, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
 use crate::overlay::MAX_TRANSPARENCY;
 use crate::sensors::{self, Service};
@@ -43,7 +43,7 @@ pub const MINIATURE_SCALE: f32 = 0.9;
 /// Everything the panel shows.
 pub struct Facts<'a> {
     pub readings: &'a Readings,
-    pub history: &'a History,
+    pub history: &'a Excerpt,
     pub look: &'a Look,
     pub formatter: &'a Formatter,
     pub refresh: Refresh,
@@ -415,8 +415,9 @@ fn tab(b: &mut Builder, facts: &Facts, device: Device, area: Area, count: usize,
     let space = Area::new(inner.left, area.top + 64.0, inner.width(), 26.0);
     let first = facts.readings.gpus.first().map(|gpu| gpu.id);
     let chart = if device == Device::Disk { disk_total(facts) } else { Chart::new(facts, device, first) };
+    let span = facts.history.range.seconds();
     // The line is thick and must not be cut at the edges.
-    let plot = Plot { area: Area { top: space.top + 1.0, bottom: space.bottom - 1.0, ..space }, is_mirrored: chart.is_mirrored };
+    let plot = Plot { area: Area { top: space.top + 1.0, bottom: space.bottom - 1.0, ..space }, is_mirrored: chart.is_mirrored, span };
     let zero = if chart.is_mirrored { plot.zero() } else { space.bottom };
     // Only the loads. Those are filled.
     for series in chart.series.into_iter().filter(|series| series.fill.is_some()) {
@@ -445,8 +446,13 @@ struct Chart {
     right: Option<([String; 5], &'static str)>,
 }
 
-fn peak(history: &History, value: impl Fn(&Sample) -> Option<f64>) -> f64 {
-    history.samples.iter().filter(|sample| history.now() - sample.time <= SPAN + 0.5).filter_map(value).fold(0.0, f64::max)
+fn peak(history: &Excerpt, value: impl Fn(&Sample) -> Option<f64>) -> f64 {
+    history
+        .samples
+        .iter()
+        .filter(|sample| history.now() - sample.time <= history.range.seconds() + 0.5)
+        .filter_map(value)
+        .fold(0.0, f64::max)
 }
 
 fn gpu_sample(sample: &Sample, id: Option<Id>) -> Option<&GpuSample> {
@@ -569,9 +575,9 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32) {
         right: BORDER + if chart.right.is_some() { 584.0 } else { 618.0 },
         bottom: PAGE_TOP + 318.0,
     };
-    let plot = Plot { area: raster, is_mirrored: chart.is_mirrored };
+    let plot = Plot { area: raster, is_mirrored: chart.is_mirrored, span: facts.history.range.seconds() };
     b.scene.plot = Some(raster);
-    grid(b, &plot, &chart);
+    grid(b, &plot, &chart, facts.history.range);
 
     for series in &chart.series {
         curve(b, &plot, series, color, plot.zero());
@@ -612,8 +618,11 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
     let refresh = title_of(facts.refresh).0;
     let width = b.choice_width(refresh, true);
     let refresh_area = Area::new(RIGHT + 8.0 - width, top - 1.0, width, 28.0);
+    let range = title_of(facts.history.range).0;
+    let width = b.choice_width(range, true);
+    let range_area = Area::new(refresh_area.left - 12.0 - width, top - 1.0, width, 28.0);
     let left = right + 8.0;
-    let space = refresh_area.left - left - 12.0;
+    let space = range_area.left - left - 16.0;
     if device == Device::Gpu && facts.readings.gpus.len() > 1 {
         let name = facts.gpu(b.state).map_or("", |gpu| gpu.name.as_str());
         let shown = fit(name, NORMAL, false, space - 28.0, b.measure);
@@ -629,6 +638,7 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
             element.hint = (shown != detail).then_some(detail);
         }
     }
+    b.choice("range", &format!("Zeitraum: {range}"), range, Some(Icon::History), range_area, List::Range, colors.text);
     b.choice("refresh", &format!("Aktualisierung: {refresh}"), refresh, Some(Icon::Timer), refresh_area, List::Refresh, colors.text);
 }
 
@@ -664,20 +674,21 @@ fn chart_detail(facts: &Facts, device: Device) -> String {
     }
 }
 
-fn grid(b: &mut Builder, plot: &Plot, chart: &Chart) {
+fn grid(b: &mut Builder, plot: &Plot, chart: &Chart, range: TimeRange) {
     let colors = b.colors;
     let area = plot.area;
-    for index in 0..=6 {
-        let x = (area.left + index as f32 * area.width() / 6.0).round();
+    let times = chart::times(range);
+    let last = times.len() - 1;
+    for (index, text) in times.iter().enumerate() {
+        let x = (area.left + index as f32 * area.width() / last as f32).round();
         b.block(Area { left: x, right: x + 1.0, ..area }, 0.0, colors.grid);
         b.block(Area::new(x, area.bottom + 1.0, 1.0, 4.0), 0.0, colors.axis);
         let line = area.bottom + 20.0;
-        if index == 6 {
-            b.text_to("jetzt", SMALL, false, (area.right, line), colors.dim);
+        if index == last {
+            b.text_to(text, SMALL, false, (area.right, line), colors.dim);
         } else {
-            let text = format!("vor {} s", 60 - index * 10);
-            let left = x + 0.5 - b.width(&text, SMALL, false) / 2.0;
-            b.text(&text, SMALL, false, (left, line), colors.dim);
+            let left = x + 0.5 - b.width(text, SMALL, false) / 2.0;
+            b.text(text, SMALL, false, (left, line), colors.dim);
         }
     }
     for (index, y) in plot.lines().into_iter().enumerate() {
@@ -754,7 +765,7 @@ fn reading_mark(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, cha
     b.block(area, 6.0, colors.panel);
     b.frame(area, 6.0, 1.0, colors.tip_border);
     let (left, right) = (area.left + 13.0, area.right - 13.0);
-    let when = if age < 0.25 { "jetzt".into() } else { format!("vor {} s", chart::number((age * 2.0).round() / 2.0, facts.formatter)) };
+    let when = chart::age_text(age, facts.history.range, facts.formatter);
     b.text(&when, SMALL, false, (left, baseline(area.top + 9.0, 16.0, SMALL)), colors.dim);
     // The load is the lowest curve in the chart, so it comes last.
     let mut series: Vec<_> = chart.series.iter().collect();
@@ -1358,8 +1369,8 @@ fn tool(b: &mut Builder, key: &str, title: &str, icon: Icon, area: Area, act: Ac
 // MARK: On top
 
 fn list(b: &mut Builder, facts: &Facts, height: f32) {
-    const LIST: f32 = 304.0;
     let Some(list) = b.state.list else { return };
+    let width = if list == List::Range { 160.0 } else { 304.0 };
     let colors = b.colors;
     // Key, title, detail, whether it is chosen and what it does.
     type Line = (String, String, String, bool, Act);
@@ -1371,6 +1382,10 @@ fn list(b: &mut Builder, facts: &Facts, height: f32) {
                 line(field("unit", unit, facts.look.bandwidth, title, Action::BandwidthUnit), detail)
             });
             ("unit", units.collect())
+        }
+        List::Range => {
+            let choices = fields("range", facts.history.range, &titles::<TimeRange>(), Action::TimeRange);
+            ("range", choices.into_iter().map(|field| line(field, "")).collect())
         }
         List::Refresh => {
             let choices = fields("refresh", facts.refresh, &refresh_titles(), Action::Refresh);
@@ -1387,17 +1402,21 @@ fn list(b: &mut Builder, facts: &Facts, height: f32) {
     };
     let Some(opener) = b.scene.find(opener).map(Element::visible) else { return };
     let size = 2.0 * BORDER + 8.0 + ROW * lines.len() as f32;
-    let furthest = WIDTH - BORDER - 16.0 - LIST;
-    let left = if list == List::Gpu { opener.left.min(furthest) } else { furthest };
+    let furthest = WIDTH - BORDER - 16.0 - width;
+    let left = match list {
+        List::Gpu => opener.left.min(furthest),
+        List::Range => opener.right - width,
+        List::Unit | List::Refresh => furthest,
+    };
     let below = opener.bottom + 4.0;
     let top = if below + size <= height - 12.0 { below } else { (opener.top - 4.0 - size).max(4.0) };
-    let area = Area::new(left, top, LIST, size);
+    let area = Area::new(left, top, width, size);
     b.shadow(area, 8.0, 0.45);
     b.block(area, 8.0, colors.list);
     b.frame(area, 8.0, 1.0, colors.list_border);
     b.scene.list = Some(area);
     for (index, (key, title, detail, on, act)) in lines.into_iter().enumerate() {
-        let row = Area::new(area.left + 5.0, area.top + 5.0 + ROW * index as f32, LIST - 10.0, ROW);
+        let row = Area::new(area.left + 5.0, area.top + 5.0 + ROW * index as f32, width - 10.0, ROW);
         if b.is_hovered(&key) || b.is_pressed(&key) {
             b.block(row, 4.0, colors.list_hover);
         }
