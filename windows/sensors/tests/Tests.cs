@@ -28,7 +28,7 @@ static class Tests {
         if (expected != actual) throw new Exception($"Expected {expected}, got {actual}");
     }
 
-    /// "f" fails, "." measures, "o" cannot even be opened. After the last one, the service stops.
+    /// "f" fails, "." measures, "o" cannot even be opened, "n" measures, but needs the hardware to be opened again. After the last one, the service stops.
     static (int Opened, int Closed, int Measured, int Logged, int Pauses, int Threads) Play(string script, bool logFails = false, bool closeFails = false) {
         int step = 0, opened = 0, closed = 0, measured = 0, logged = 0, pauses = 0;
         var threads = new HashSet<Thread>();
@@ -38,9 +38,9 @@ static class Tests {
             if (script[step] == 'o') throw new Exception("open");
             opened++;
             return new Fake(() => {
-                if (script[step] != '.') throw new Exception("measure");
+                if (script[step] is not ('.' or 'n')) throw new Exception("measure");
                 measured++;
-            }, () => {
+            }, () => step > 0 && script[step - 1] == 'n', () => {
                 closed++;
                 if (closeFails) throw new Exception("close");
             });
@@ -67,6 +67,9 @@ static class Tests {
         // The third in a row closes it, and a new thread opens it again.
         var (openings, closings, _, entries, breaks, workers) = Play("ffffffffffff");
         if (openings < 3 || closings != openings || workers != openings || breaks < openings || entries != 1) throw new Exception($"Got {(openings, closings, entries, breaks, workers)}");
+        // A driver that turns up later opens it again right away, which is not an error.
+        Expect((2, 2, 4, 0, 1, 1), Play(".n.."));
+        Expect((2, 2, 2, 1, 1, 1), Play("n..", closeFails: true));
         // Hardware that cannot be opened is tried again too, without anything to close.
         Expect((1, 1, 1, 1, 1, 1), Play("oo."));
         // One entry per hour, however long it goes on: each round takes 2 × 2 s and 1 min.
@@ -77,8 +80,9 @@ static class Tests {
         Expect((1, 1, 1, 1, 1, 1), Play(".", closeFails: true));
     }
 
-    sealed class Fake(Action measure, Action close) : ISource {
+    sealed class Fake(Action measure, Func<bool> isOutdated, Action close) : ISource {
         public void Measure() => measure();
+        public bool IsOutdated => isOutdated();
         public void Dispose() => close();
     }
 

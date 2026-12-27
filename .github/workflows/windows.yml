@@ -18,7 +18,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
         env:
@@ -52,12 +52,12 @@ jobs:
             NETMET_UPDATE_KEY='' windows/package.sh 0.0.0
           fi
           sha256sum dist/windows/NetMet.msi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: NetMet-Windows
           path: dist/windows/NetMet.msi
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: NetMet-Windows-update-test
           path: dist/windows-test
@@ -72,7 +72,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
         env:
@@ -110,16 +110,17 @@ jobs:
             [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\$name.png"), 'InsertLineBreaks')
             "-----END $name.png-----"
           }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: NetMet-Windows
           path: installer
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: NetMet-Windows-update-test
           path: update-test
       # On the Arm image, a terminal asks at some point to install the subsystem for Linux and goes away after a while.
       # It takes the focus from the panel, which then closes, and its button moves the display away from the mouse.
+      # It also takes the keys of the test, and its installation keeps NetMet from being uninstalled.
       - name: Keep the prompt of the subsystem for Linux away
         shell: pwsh
         run: |
@@ -135,7 +136,7 @@ jobs:
       - name: Install, look at the taskbar, update and uninstall
         shell: pwsh
         run: windows/test.ps1 installer/NetMet.msi update-test test-output
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: NetMet-Windows-screenshots-${{ matrix.os }}

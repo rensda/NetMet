@@ -1,6 +1,6 @@
 //! Updates through WinSparkle, which checks the signature of every download.
 
-use std::ffi::{CString, OsString, c_char, c_int};
+use std::ffi::{CString, OsString, c_char, c_int, c_void};
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -8,12 +8,15 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, WPARAM};
+use windows::Win32::System::Diagnostics::Debug::{IMAGE_DIRECTORY_ENTRY_IAT, IMAGE_NT_HEADERS64};
 use windows::Win32::System::LibraryLoader::{
-    GetProcAddress, LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
+use windows::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+use windows::Win32::System::SystemServices::IMAGE_DOS_HEADER;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
-use windows::core::{HSTRING, PCSTR, PCWSTR, w};
+use windows::core::{HSTRING, PCSTR, PCWSTR, s, w};
 
 /// Only release builds carry the key that updates are checked against.
 const KEY: Option<&str> = option_env!("NETMET_UPDATE_KEY");
@@ -27,6 +30,13 @@ const ERROR: c_int = -1;
 /// The main window, which WinSparkle's threads ask to close.
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static LIBRARY: OnceLock<usize> = OnceLock::new();
+
+/// HttpQueryInfoA of Windows, which WinSparkle asks for the headers of a download.
+type QueryInfo = unsafe extern "system" fn(*mut c_void, u32, *mut c_void, *mut u32, *mut u32) -> i32;
+static QUERY_INFO: OnceLock<QueryInfo> = OnceLock::new();
+/// From wininet.h.
+const HTTP_QUERY_CONTENT_DISPOSITION: u32 = 47;
+const FILE_NAME: &[u8] = b"filename=NetMet.msi\0";
 
 /// Calls a function of WinSparkle.dll. They all use the C calling convention.
 macro_rules! call {
@@ -48,6 +58,9 @@ pub fn start(window: HWND) -> bool {
     // SAFETY: Loads the DLL only from the folder of NetMet.exe, its own dependencies only from Windows.
     let library = unsafe { LoadLibraryExW(w!("WinSparkle.dll"), None, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) };
     let Ok(library) = library else { return false };
+    if !name_downloads(library) {
+        return false;
+    }
     let _ = LIBRARY.set(library.0 as usize);
     WINDOW.store(window.0 as isize, Ordering::Release);
 
@@ -76,6 +89,53 @@ pub fn start(window: HWND) -> bool {
     true
 }
 
+/// WinSparkle 0.9.4 saves a download under the name that the server sends, "..\\" included, and only then checks its
+/// signature. A server could so put a file wherever the user may write, for example among the programs that start with
+/// Windows. There is no setting against it, so NetMet answers when WinSparkle asks for the name.
+/// Returns false if that is not possible, and then there must be no updates.
+fn name_downloads(library: HMODULE) -> bool {
+    // SAFETY: Windows has loaded the library, so its headers are valid, and so is its table of imported functions, whose
+    // entries are as large as a pointer. None of its functions has been called yet, so nobody else uses the table.
+    unsafe {
+        let Ok(original) = GetModuleHandleW(w!("wininet.dll")).map(|wininet| GetProcAddress(wininet, s!("HttpQueryInfoA"))) else {
+            return false;
+        };
+        let Some(original) = original else { return false };
+        let base = library.0.cast::<u8>();
+        let headers = base.add((*base.cast::<IMAGE_DOS_HEADER>()).e_lfanew as usize).cast::<IMAGE_NT_HEADERS64>();
+        let table = (*headers).OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IAT.0 as usize];
+        let entries = base.add(table.VirtualAddress as usize).cast::<usize>();
+        let count = table.Size as usize / size_of::<usize>();
+        let Some(entry) = (0..count).map(|index| entries.add(index)).find(|entry| **entry == original as usize) else { return false };
+        let _ = QUERY_INFO.set(std::mem::transmute::<unsafe extern "system" fn() -> isize, QueryInfo>(original));
+
+        let mut protection = Default::default();
+        if VirtualProtect(entry.cast(), size_of::<usize>(), PAGE_READWRITE, &mut protection).is_err() {
+            return false;
+        }
+        *entry = query_info as *const () as usize;
+        let _ = VirtualProtect(entry.cast(), size_of::<usize>(), protection, &mut protection);
+    }
+    true
+}
+
+/// Stands in for HttpQueryInfoA inside WinSparkle.
+unsafe extern "system" fn query_info(request: *mut c_void, level: u32, buffer: *mut c_void, length: *mut u32, index: *mut u32) -> i32 {
+    if level != HTTP_QUERY_CONTENT_DISPOSITION {
+        // SAFETY: Passes on what WinSparkle sent. The function is set before this one gets called.
+        return QUERY_INFO.get().map_or(0, |original| unsafe { original(request, level, buffer, length, index) });
+    }
+    // SAFETY: As for the function of Windows, `length` says how large `buffer` is.
+    unsafe {
+        if buffer.is_null() || length.is_null() || (*length as usize) < FILE_NAME.len() {
+            return 0;
+        }
+        buffer.cast::<u8>().copy_from_nonoverlapping(FILE_NAME.as_ptr(), FILE_NAME.len());
+        *length = FILE_NAME.len() as u32 - 1;
+    }
+    1
+}
+
 pub fn check() {
     call!("check_update_with_ui", fn(),);
 }
@@ -102,7 +162,7 @@ unsafe extern "C" fn run_installer(file: *const u16) -> c_int {
     }
 }
 
-/// None if the path could end its quotation marks early. The feed has a say in the name of the file.
+/// None if the path could end its quotation marks early. The name of its folder depends on the user.
 fn installer(file: OsString) -> Option<Command> {
     if file.is_empty() || file.to_string_lossy().contains('"') {
         return None;
@@ -137,6 +197,21 @@ mod tests {
         assert!(program.contains(r":\") && program.ends_with(r"\system32\msiexec.exe"), "{program}");
         let arguments: Vec<_> = command.get_args().map(|argument| argument.to_string_lossy()).collect();
         assert_eq!(arguments, ["/i", r#""C:\Users\A B\Update\NetMet.msi""#, "/passive", "/norestart"]);
+    }
+
+    #[test]
+    fn the_server_does_not_choose_the_file_name() {
+        let mut buffer = [0xFF_u8; 512];
+        let mut length = buffer.len() as u32;
+        let mut ask = |length: &mut u32| {
+            // SAFETY: The buffer is as large as `length` says. The request does not matter for this header.
+            unsafe {
+                query_info(std::ptr::null_mut(), HTTP_QUERY_CONTENT_DISPOSITION, buffer.as_mut_ptr().cast(), length, std::ptr::null_mut())
+            }
+        };
+        assert_eq!(ask(&mut length), 1);
+        assert_eq!(ask(&mut 19), 0, "too small");
+        assert_eq!(&buffer[..length as usize + 1], FILE_NAME);
     }
 
     #[test]

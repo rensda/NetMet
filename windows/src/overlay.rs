@@ -69,7 +69,8 @@ impl Overlay {
         self.is_on = !self.is_on;
         save(IS_ON, self.is_on.into());
         if !self.is_on {
-            self.grab = None;
+            // The keys can switch it off while it is being dragged.
+            self.drop();
             if let Some(window) = self.window.take() {
                 // SAFETY: The window belongs to this thread.
                 let _ = unsafe { DestroyWindow(window) };
@@ -143,14 +144,7 @@ impl Overlay {
 
     fn show(&self, window: HWND, image: &Image, scale: f32, behind: Option<HWND>) -> Result<()> {
         let (width, height) = (image.width, image.height);
-        let position = match self.position {
-            Some(position) => position,
-            None => {
-                let screen = screen((0, 0), (1, 1));
-                (screen.left + (screen.right - screen.left - width) / 2, screen.top + (DISTANCE_FROM_TOP * scale) as i32)
-            }
-        };
-        let (x, y) = clamp(position, (width, height), screen(position, (width, height)));
+        let (x, y) = corner(self.position, (width, height), scale, |corner| screen(corner, (1, 1)));
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             SourceConstantAlpha: (255.0 * opacity(self.transparency)) as u8,
@@ -235,6 +229,13 @@ pub fn opacity(transparency: u32) -> f32 {
     (100 - transparency.min(MAX_TRANSPARENCY)) as f32 / 100.0
 }
 
+/// Where the overlay goes. Its corner alone decides on which screen, so that it does not change to the next one when it grows.
+fn corner(saved: Option<(i32, i32)>, size: (i32, i32), scale: f32, screen: impl Fn((i32, i32)) -> RECT) -> (i32, i32) {
+    let screen = screen(saved.unwrap_or_default());
+    let top_center = || (screen.left + (screen.right - screen.left - size.0) / 2, screen.top + (DISTANCE_FROM_TOP * scale) as i32);
+    clamp(saved.unwrap_or_else(top_center), size, screen)
+}
+
 /// Moves a window of `size` so that all of it is on the screen, or its upper left corner if it is too large.
 pub fn clamp((x, y): (i32, i32), (width, height): (i32, i32), screen: RECT) -> (i32, i32) {
     (x.min(screen.right - width).max(screen.left), y.min(screen.bottom - height).max(screen.top))
@@ -300,6 +301,8 @@ unsafe extern "system" fn overlay_procedure(window: HWND, message: u32, wparam: 
             with_app(|app| app.draw_overlay());
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        // Only the menu and the keys switch it off. Closed by another program, it would stay on without being visible.
+        WM_CLOSE => {}
         // SAFETY: Passes on what Windows sent.
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
@@ -319,6 +322,20 @@ mod tests {
         assert_eq!(clamp((-100, 1170), (400, 50), screen), (-400, 1130));
         assert_eq!(clamp((-5000, 0), (400, 50), screen), (-1920, 100));
         assert_eq!(clamp((-1000, 500), (4000, 50), screen), (-1920, 500), "too wide");
+    }
+
+    #[test]
+    fn the_overlay_stays_on_its_screen_when_it_grows() {
+        let screen = |(x, _): (i32, i32)| {
+            let left = if x < 1920 { 0 } else { 1920 };
+            RECT { left, top: 0, right: left + 1920, bottom: 1080 }
+        };
+        // 150 pixels from the next screen.
+        assert_eq!(corner(Some((1770, 8)), (100, 40), 1.0, screen), (1770, 8));
+        assert_eq!(corner(Some((1770, 8)), (700, 40), 1.0, screen), (1220, 8));
+        assert_eq!(corner(Some((1920, 8)), (700, 40), 1.0, screen), (1920, 8));
+        assert_eq!(corner(None, (700, 40), 2.0, screen), (610, 16));
+        assert_eq!(corner(None, (2500, 40), 1.0, screen), (0, 8), "too wide");
     }
 
     #[test]

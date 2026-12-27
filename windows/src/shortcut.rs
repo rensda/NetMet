@@ -25,13 +25,17 @@ pub struct Hotkey {
 }
 
 impl Shortcut {
+    /// Any other key is needed for typing.
+    fn is_usable(modifiers: HOT_KEY_MODIFIERS, key: VIRTUAL_KEY) -> bool {
+        (VK_F1.0..=VK_F24.0).contains(&key.0) || modifiers.contains(MOD_CONTROL) || modifiers.contains(MOD_ALT)
+    }
+
     /// Explains in German why other keys are not possible.
     fn new(modifiers: HOT_KEY_MODIFIERS, key: VIRTUAL_KEY, layout: HKL) -> std::result::Result<Self, String> {
         if key == VK_F12 {
             return Err("F12 ist in Windows für die Fehlersuche reserviert.".into());
         }
-        let is_function_key = (VK_F1.0..=VK_F24.0).contains(&key.0);
-        if !is_function_key && !modifiers.contains(MOD_CONTROL) && !modifiers.contains(MOD_ALT) {
+        if !Self::is_usable(modifiers, key) {
             return Err("Bitte Strg oder Alt dazunehmen oder eine Funktionstaste wählen.".into());
         }
         // AltGr is Ctrl and Alt for Windows.
@@ -47,7 +51,7 @@ impl Shortcut {
         let (modifiers, key) = (HOT_KEY_MODIFIERS(number >> 16), VIRTUAL_KEY(number as u16));
         let known = (MOD_CONTROL | MOD_ALT | MOD_SHIFT).contains(modifiers);
         // The layout does not matter for keys that were chosen before.
-        (known && key.0 != 0).then_some(Self { modifiers, key })
+        (known && key.0 != 0 && Self::is_usable(modifiers, key)).then_some(Self { modifiers, key })
     }
 
     fn number(self) -> u32 {
@@ -295,6 +299,9 @@ mod tests {
         assert_eq!(Shortcut::from_number(0x60078), Some(shortcut));
         assert_eq!(Shortcut::from_number(0x60000), None, "no key");
         assert_eq!(Shortcut::from_number(0x100078), None, "unknown modifier");
+        assert_eq!(Shortcut::from_number(0x4F), None, "O could no longer be typed");
+        assert_eq!(Shortcut::from_number(0x4004F), None, "nor could a capital O");
+        assert!(Shortcut::from_number(0x78).is_some(), "F9");
     }
 
     #[test]
