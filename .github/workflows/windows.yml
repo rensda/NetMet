@@ -115,6 +115,20 @@ jobs:
         with:
           name: NetMet-Windows-update-test
           path: update-test
+      # On the Arm image, a terminal asks at some point to install the subsystem for Linux and goes away after a while.
+      # It takes the focus and the keys of the test, and its installation keeps NetMet from being uninstalled.
+      - name: Keep the prompt of the subsystem for Linux away
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Process | Where-Object Name -in 'wsl.exe', 'WindowsTerminal.exe', 'OpenConsole.exe' | ForEach-Object {
+            "$($_.Name) $($_.ProcessId), started $($_.CreationDate) by $((Get-Process -Id $_.ParentProcessId -ErrorAction Ignore).ProcessName): $($_.CommandLine)"
+          }
+          # Starts a program that ends at once instead.
+          $options = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+          [void](New-Item $options -Force)
+          Set-ItemProperty $options Debugger "$env:SystemRoot\System32\systray.exe"
+          Get-Process wsl -ErrorAction Ignore | Stop-Process -Force
+          exit 0
       - name: Install, look at the taskbar, update and uninstall
         shell: pwsh
         run: windows/test.ps1 installer/NetMet.msi update-test test-output
