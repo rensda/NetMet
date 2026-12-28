@@ -615,6 +615,25 @@ try {
         Sensors $installed nothing 2
         WaitFor 'The user can name a library for a .NET program' 10 { (ForeignLibraries) -gt 0 }
         $before = ForeignLibraries
+        # DIAGNOSE
+        $runtime = 'HKCU:\Software\Microsoft\.NETFramework'
+        [void](New-Item $runtime -Force)
+        $saved = $env:COR_ENABLE_PROFILING, $env:COR_PROFILER, $env:COR_PROFILER_PATH
+        Set-ItemProperty $runtime COR_ENABLE_PROFILING 1 -Type DWord
+        Set-ItemProperty $runtime COR_PROFILER $env:COR_PROFILER
+        Set-ItemProperty $runtime COR_PROFILER_PATH $env:COR_PROFILER_PATH
+        Remove-Item Env:COR_ENABLE_PROFILING, Env:COR_PROFILER, Env:COR_PROFILER_PATH
+        $n = ForeignLibraries
+        Sensors $installed nothing 2
+        Start-Sleep 3
+        Write-Host "DIAGNOSE registry only, direct: $((ForeignLibraries) - $n)"
+        $n = ForeignLibraries
+        Sensors $uninstaller nothing 2
+        Start-Sleep 3
+        Write-Host "DIAGNOSE registry only, uninstaller: $((ForeignLibraries) - $n)"
+        'COR_ENABLE_PROFILING', 'COR_PROFILER', 'COR_PROFILER_PATH' | ForEach-Object { Remove-ItemProperty $runtime $_ }
+        $env:COR_ENABLE_PROFILING, $env:COR_PROFILER, $env:COR_PROFILER_PATH = $saved
+        $before = ForeignLibraries
         Sensors $uninstaller uninstall, silent, driver
         Start-Sleep 2
         Assert ((ForeignLibraries) -eq $before) 'but not for the removal of the service'

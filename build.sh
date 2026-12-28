@@ -4,7 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-swift build -c release --arch arm64 --product NetMet
+# Only the exact revision in Package.resolved, which the security scan has checked.
+swift build -c release --arch arm64 --product NetMet --force-resolved-versions
 bin=$(swift build -c release --arch arm64 --show-bin-path)
 app=dist/NetMet.app
 rm -rf "$app"

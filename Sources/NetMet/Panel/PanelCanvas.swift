@@ -317,13 +317,15 @@ final class PanelCanvas {
 
     static func shortened(_ text: String, _ font: NSFont, limit: CGFloat) -> String {
         guard limit < .infinity, width(text, font) > limit else { return text }
-        var short = text
-        while !short.isEmpty {
-            short.removeLast()
-            let candidate = short.trimmingCharacters(in: .whitespaces) + "…"
-            if width(candidate, font) <= limit { return candidate }
+        // A disk can bring a very long name, so this does not try every length.
+        let characters = Array(text)
+        func candidate(_ count: Int) -> String { String(characters[..<count]).trimmingCharacters(in: .whitespaces) + "…" }
+        var (fits, tooLong) = (0, characters.count)
+        while tooLong - fits > 1 {
+            let middle = (fits + tooLong) / 2
+            if width(candidate(middle), font) <= limit { fits = middle } else { tooLong = middle }
         }
-        return "…"
+        return candidate(fits)
     }
 
     private static func line(_ text: String, _ font: NSFont) -> CTLine {

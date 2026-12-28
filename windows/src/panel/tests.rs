@@ -875,6 +875,16 @@ fn every_scale_can_be_drawn() {
 }
 
 #[test]
+fn a_line_break_in_a_name_does_not_stop_the_drawing() {
+    let studio = Studio { artist: Artist::new().unwrap(), ruler: Ruler::default() };
+    let mut fixture = Fixture::new();
+    for sign in ['\n', '\r', '\u{85}', '\u{2028}'] {
+        fixture.adapters[0].name = format!("Zwei{sign}Zeilen");
+        studio.draw(&fixture, &on(Page::Device(Device::Network)), 1.0);
+    }
+}
+
+#[test]
 fn disks_are_named_after_product_and_letters() {
     let title = |name: &str, number| {
         let (name, place) = disk_title(&Disk { id: "".into(), name: name.into(), number, counters: Default::default() }, &LETTERS);

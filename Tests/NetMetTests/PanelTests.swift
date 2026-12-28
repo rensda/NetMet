@@ -460,11 +460,22 @@ final class PanelViewTests: XCTestCase {
         XCTAssertEqual(actions.last, .quit)
     }
 
+    func testShortensToWhatFits() {
+        let font = NSFont.systemFont(ofSize: 13)
+        XCTAssertEqual(PanelCanvas.shortened("Kurz", font, limit: 100), "Kurz")
+        XCTAssertEqual(PanelCanvas.shortened("Lang", font, limit: 1), "…")
+        let text = String(repeating: "Sehr lang ", count: 5000)
+        let short = PanelCanvas.shortened(text, font, limit: 100)
+        XCTAssertTrue(short.hasSuffix("…") && text.hasPrefix(short.dropLast()))
+        XCTAssertLessThanOrEqual(PanelCanvas.width(short, font), 100)
+        XCTAssertGreaterThan(PanelCanvas.width(short, font), 80)
+    }
+
     func testAKeyThatIsHeldPressesOnlyOnce() throws {
         try press(kVK_Tab, kVK_Tab, kVK_Space)
         for code in [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter] { view.keyDown(with: try key(code, isARepeat: true)) }
         XCTAssertEqual(view.state.list, .timeRange)
-        XCTAssertEqual(actions, [])
+        XCTAssertEqual(actions, [.open(.timeRange)])
     }
 
     func testTheKeyboardUsesLists() throws {
