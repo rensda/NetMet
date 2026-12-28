@@ -362,9 +362,9 @@ final class PanelViewTests: XCTestCase {
         view.mouseUp(with: try mouse(.leftMouseUp, point))
     }
 
-    private func key(_ code: Int, _ modifiers: NSEvent.ModifierFlags = [], characters: String = "", type: NSEvent.EventType = .keyDown) throws -> NSEvent {
+    private func key(_ code: Int, _ modifiers: NSEvent.ModifierFlags = [], characters: String = "", type: NSEvent.EventType = .keyDown, isARepeat: Bool = false) throws -> NSEvent {
         try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                                       characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code)))
+                                       characters: characters, charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: UInt16(code)))
     }
 
     private func press(_ codes: Int...) throws {
@@ -458,6 +458,24 @@ final class PanelViewTests: XCTestCase {
         XCTAssertEqual(view.state.focused, "quit")
         try press(kVK_Space)
         XCTAssertEqual(actions.last, .quit)
+    }
+
+    func testShortensToWhatFits() {
+        let font = NSFont.systemFont(ofSize: 13)
+        XCTAssertEqual(PanelCanvas.shortened("Kurz", font, limit: 100), "Kurz")
+        XCTAssertEqual(PanelCanvas.shortened("Lang", font, limit: 1), "…")
+        let text = String(repeating: "Sehr lang ", count: 5000)
+        let short = PanelCanvas.shortened(text, font, limit: 100)
+        XCTAssertTrue(short.hasSuffix("…") && text.hasPrefix(short.dropLast()))
+        XCTAssertLessThanOrEqual(PanelCanvas.width(short, font), 100)
+        XCTAssertGreaterThan(PanelCanvas.width(short, font), 80)
+    }
+
+    func testAKeyThatIsHeldPressesOnlyOnce() throws {
+        try press(kVK_Tab, kVK_Tab, kVK_Space)
+        for code in [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter] { view.keyDown(with: try key(code, isARepeat: true)) }
+        XCTAssertEqual(view.state.list, .timeRange)
+        XCTAssertEqual(actions, [.open(.timeRange)])
     }
 
     func testTheKeyboardUsesLists() throws {

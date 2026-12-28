@@ -47,6 +47,12 @@ pub fn answer(window: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe { UiaReturnRawElementProvider(window, wparam, lparam, &provider) }
 }
 
+/// Lets Windows forget the elements of a window that is about to go.
+pub fn end(window: HWND) {
+    // SAFETY: The window belongs to this thread. These values are what Windows expects at the end.
+    unsafe { UiaReturnRawElementProvider(window, WPARAM(0), LPARAM(0), None) };
+}
+
 /// Tells screen readers when the focus or the elements have changed.
 pub fn announce(window: HWND) {
     thread_local! {

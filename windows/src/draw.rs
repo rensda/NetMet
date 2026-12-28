@@ -330,7 +330,9 @@ impl Artist {
     }
 
     pub fn text_layout(&self, text: &str, style: Style, size: f32) -> Result<(IDWriteTextLayout, f32, f32)> {
-        let text: Vec<u16> = text.encode_utf16().collect();
+        // Everything is one line. A disk could bring a line break in its name.
+        let is_break = |sign: char| sign.is_control() || ['\u{2028}', '\u{2029}'].contains(&sign);
+        let text: Vec<u16> = text.replace(is_break, " ").encode_utf16().collect();
         // SAFETY: Plain calls with valid arguments.
         unsafe {
             let format = self.text.CreateTextFormat(

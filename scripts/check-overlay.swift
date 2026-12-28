@@ -69,7 +69,7 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
     print("The overlay is in front of the full-screen window.")
     guard CGPreflightPostEventAccess() else {
         print("Not checked: the shortcut. macOS does not let this script press keys.")
-        exit(0)
+        exit(ProcessInfo.processInfo.environment["CI"] == nil ? 0 : 1) // A check that does nothing must not pass a release.
     }
     pressShortcut()
     waitForOverlay(visible: false)

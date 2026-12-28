@@ -53,7 +53,7 @@ guard CGDisplayBounds(CGMainDisplayID()).contains(frame) else { fail("the panel 
 capture("network", frame)
 guard CGPreflightPostEventAccess() else {
     print("Not checked: the other pages. macOS does not let this script use the mouse.")
-    exit(0)
+    exit(ProcessInfo.processInfo.environment["CI"] == nil ? 0 : 1) // A check that does nothing must not pass a release.
 }
 // The tools at the bottom, by the middle of their text.
 for (name, x) in [("look", 62.0), ("units", 168), ("overlay", 267), ("system", 360)] {

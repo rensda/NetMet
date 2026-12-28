@@ -56,6 +56,12 @@ final class OverlayTests: XCTestCase {
         XCTAssertEqual(overlay.panel.alphaValue, 0.1, accuracy: 0.001)
     }
 
+    func testADamagedTransparencyBecomesTheStandard() throws {
+        let overlay = try makeOverlay()
+        UserDefaults(suiteName: "OverlayTests")?.set(Double.nan, forKey: "overlayTransparency")
+        XCTAssertEqual(overlay.transparency, 0.3)
+    }
+
     func testTellsTheMouseButtonsApart() throws {
         let overlay = try makeOverlay()
         var clicks: [Bool] = []

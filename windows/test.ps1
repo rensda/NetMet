@@ -615,13 +615,45 @@ try {
         Sensors $installed nothing 2
         WaitFor 'The user can name a library for a .NET program' 10 { (ForeignLibraries) -gt 0 }
         $before = ForeignLibraries
+        # The runtime also takes them from the registry of the user.
+        $runtime = 'HKCU:\Software\Microsoft\.NETFramework'
+        if (-not (Test-Path $runtime)) { [void](New-Item $runtime -Force) }
+        $names = 'COR_ENABLE_PROFILING', 'COR_PROFILER', 'COR_PROFILER_PATH'
+        Set-ItemProperty $runtime COR_ENABLE_PROFILING 1 -Type DWord
+        Set-ItemProperty $runtime COR_PROFILER $env:COR_PROFILER
+        Set-ItemProperty $runtime COR_PROFILER_PATH $env:COR_PROFILER_PATH
+        $saved = $names | ForEach-Object { [Environment]::GetEnvironmentVariable($_) }
+        $names | ForEach-Object { Remove-Item "Env:$_" }
+        Sensors $installed nothing 2
+        WaitFor 'The registry of the user can name one as well' 10 { (ForeignLibraries) -gt $before }
+        foreach ($i in 0..2) { Set-Item "Env:$($names[$i])" $saved[$i] }
+        $before = ForeignLibraries
         Sensors $uninstaller uninstall, silent, driver
         Start-Sleep 2
         Assert ((ForeignLibraries) -eq $before) 'but not for the removal of the service'
-        Remove-Item Env:COR_ENABLE_PROFILING, Env:COR_PROFILER, Env:COR_PROFILER_PATH
+        $names | ForEach-Object { Remove-Item "Env:$_"; Remove-ItemProperty $runtime $_ }
         SensorsAreGone
         Assert (-not (Test-Path $driverEntry)) 'The driver is gone'
         Sensors "$folder\NetMetSensors.exe" install, silent
+        # NetMet remembers its driver when only the service goes.
+        Sensors $uninstaller uninstall, silent
+        SensorsAreGone
+        Assert (Test-Path $driverEntry) 'The driver stays without the service'
+        Sensors "$folder\NetMetSensors.exe" install, silent
+        Sensors $uninstaller uninstall, silent, driver
+        SensorsAreGone
+        Assert (-not (Test-Path $driverEntry)) 'The driver of an earlier service is gone as well'
+        Sensors "$folder\NetMetSensors.exe" install, silent
+        # Services before 1.0.2 had no program of their own for the removal. It cannot be written, like on a full drive.
+        Remove-Item $uninstaller
+        Set-ItemProperty $sensorEntry DisplayIcon $installed
+        [void](New-Item "$uninstaller.new" -ItemType Directory)
+        Sensors "$folder\NetMetSensors.exe" install, silent 1
+        Assert ((Value $sensorEntry DisplayIcon) -eq $installed) 'The old sensor service can still be removed after a failed update'
+        Assert ((Get-Service NetMetSensors).Status -eq 'Running') 'The old sensor service did not have to stop'
+        Remove-Item "$uninstaller.new"
+        Sensors "$folder\NetMetSensors.exe" install, silent
+        Assert ((Value $sensorEntry DisplayIcon) -eq $uninstaller) 'The next update brings the program for the removal'
         # A folder in its place keeps the new program from being written, like a full drive.
         [void](New-Item "$installed.new" -ItemType Directory)
         $hash = (Get-FileHash $installed).Hash

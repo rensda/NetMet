@@ -71,7 +71,7 @@ func drag(from start: CGPoint, to end: CGPoint) {
 
 guard CGPreflightPostEventAccess() else {
     print("Not checked: dragging. macOS does not let this script use the mouse.")
-    exit(0)
+    exit(ProcessInfo.processInfo.environment["CI"] == nil ? 0 : 1) // A check that does nothing must not pass a release.
 }
 for window in windows() where isNetMet(window) || bounds(window).minY < 5 {
     print(window[kCGWindowOwnerName as String] ?? "", window[kCGWindowLayer as String] ?? "", bounds(window))

@@ -432,6 +432,40 @@ fn a_low_panel_scrolls_between_tabs_and_buttons() {
     assert_eq!(after.find("tab:cpu").unwrap().area, before.find("tab:cpu").unwrap().area);
 }
 
+#[test]
+fn the_list_of_adapters_can_be_used_on_a_low_panel() {
+    let mut fixture = Fixture::new();
+    for index in 0..4 {
+        let name = format!("Ethernet {index}");
+        fixture.adapters.push(Adapter {
+            id: name.clone(),
+            name,
+            description: "USB".into(),
+            is_connected: false,
+            counters: Default::default(),
+        });
+    }
+    for height in [400.0, 492.0, 545.0] {
+        let layout = |state: &State| scene(&fixture.facts(), state, height, &|text, size, _| text.chars().count() as f32 * size * 0.5);
+        let mut state = on(Page::Device(Device::Network));
+        state.page_scroll = layout(&state).page_overflow;
+        let scrolled = layout(&state);
+        assert_eq!(scrolled.find("adapter:ethernet").unwrap().visible().height(), 32.0, "{height}");
+        // The clip that gets painted does not cut the rows either.
+        let is_painted = |mark: &Mark| matches!(mark, Mark::Clip(area) if *area == scrolled.column && area.height() == 104.0);
+        assert!(scrolled.marks.iter().any(is_painted), "{height}");
+        // The keyboard scrolls the page and the list.
+        for (page, column) in [(0.0, 0.0), (0.0, 120.0), (1000.0, 0.0), (1000.0, 120.0)] {
+            for key in ["adapter:ethernet", "adapter:wlan"] {
+                (state.page_scroll, state.column_scroll) = (page, column);
+                state.focus_element(super::scene::id(key), &layout(&state));
+                let element = layout(&state).find(key).unwrap().visible();
+                assert!((element.height() - 32.0).abs() < 0.01, "{height} {page} {column} {key}: {element:?}");
+            }
+        }
+    }
+}
+
 // MARK: Use
 
 #[test]
@@ -632,8 +666,9 @@ fn the_keyboard_opens_and_chooses() {
     key(&mut state, Key::Tab { backwards: false });
     assert_eq!(state.focus.as_deref(), Some("refresh"));
     key(&mut state, Key::Press);
-    key(&mut state, Key::Tab { backwards: false });
-    state.focus = Some("refresh:1".into());
+    // The first key leads into the list, to the present choice.
+    key(&mut state, Key::Arrow(0.0, 1.0));
+    assert_eq!(state.focus.as_deref(), Some("refresh:1"));
     key(&mut state, Key::Arrow(0.0, 1.0));
     assert!(matches!(key(&mut state, Key::Press), Effect::Perform(Action::Refresh(Refresh::Two))));
 }
@@ -836,6 +871,16 @@ fn every_scale_can_be_drawn() {
         // The accent of the chosen tab is sharp at every scale.
         let row = ((1.0 * scale).round() as usize) * width;
         assert_eq!(image.pixels()[row + (60.0 * scale) as usize], 0xFF4CC2FF, "{scale}");
+    }
+}
+
+#[test]
+fn a_line_break_in_a_name_does_not_stop_the_drawing() {
+    let studio = Studio { artist: Artist::new().unwrap(), ruler: Ruler::default() };
+    let mut fixture = Fixture::new();
+    for sign in ['\n', '\r', '\u{85}', '\u{2028}'] {
+        fixture.adapters[0].name = format!("Zwei{sign}Zeilen");
+        studio.draw(&fixture, &on(Page::Device(Device::Network)), 1.0);
     }
 }
 

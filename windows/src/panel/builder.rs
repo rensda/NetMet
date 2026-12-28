@@ -42,8 +42,8 @@ impl<'a> Builder<'a> {
         self.alpha = before;
     }
 
+    /// A clip inside of another one is not cut here, because the outer one may still move the content. See `pages::move_up`.
     pub fn clipped(&mut self, scroller: Scroller, area: Area, content: impl FnOnce(&mut Self)) {
-        let area = self.clips.last().map_or(area, |(_, outer)| area.cut(outer));
         self.scene.marks.push(Mark::Clip(area));
         self.clips.push((scroller, area));
         content(self);

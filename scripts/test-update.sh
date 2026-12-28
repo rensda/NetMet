@@ -43,16 +43,17 @@ quit() {
 
 # NetMet checks for updates as soon as it starts, so the server must be up first.
 curl -sf --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null "${url}appcast.xml"
-# Sparkle notes here when it first refused the signature of a feed.
+# As if Sparkle had refused the signature of the feed for years. It would then accept a changed one, but Info.plist forbids that.
 refusal=SUInitialFailedFeedSigningValidationDate
-defaults delete io.github.rensda.netmet "$refusal" 2>/dev/null || true
+defaults write io.github.rensda.netmet "$refusal" -date '2020-01-01 00:00:00 +0000'
 open "$work/NetMet.app"
+feeds() { grep -c 'GET /appcast.xml' "$work/server.log" || true; }
 for _ in $(seq 60); do
-    defaults read io.github.rensda.netmet "$refusal" 2>/dev/null && break
+    [ "$(feeds)" -gt 1 ] && break # The first one was curl.
     sleep 1
 done
-defaults read io.github.rensda.netmet "$refusal" # Fails if the feed was not refused.
-sleep 5 # Time for a download that must not happen.
+[ "$(feeds)" -gt 1 ] # Fails if NetMet did not look for an update.
+sleep 10 # Time for a download that must not happen.
 if grep -q 'GET /NetMet.zip' "$work/server.log"; then
     echo "NetMet accepted a feed that was changed after signing."
     exit 1
@@ -64,6 +65,7 @@ for _ in $(seq 30); do
 done
 
 cp "$work/appcast.xml" "$feed"
+defaults delete io.github.rensda.netmet "$refusal" 2>/dev/null || true
 # Otherwise the next check is a day away.
 defaults delete io.github.rensda.netmet SULastCheckTime 2>/dev/null || true
 open "$work/NetMet.app"

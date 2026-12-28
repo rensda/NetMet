@@ -67,8 +67,9 @@ pub struct Panel {
     miniatures_of: String,
     /// What the curves show, as of the last refresh.
     history: Rc<Excerpt>,
-    /// What is slow to find out, from the last refresh.
+    /// The drive letters, and the disks at the time they were looked up, because that is slow.
     letters: Vec<(u32, char)>,
+    letters_of: Vec<(String, u32)>,
     service: Service,
     starts_at_login: bool,
     dark: bool,
@@ -208,7 +209,8 @@ impl Panel {
                 miniatures: Vec::new(),
                 miniatures_of: String::new(),
                 history: Rc::new(History::default().excerpt(TimeRange::One)),
-                letters: sources::drive_letters(),
+                letters: Vec::new(),
+                letters_of: Vec::new(),
                 service: Service::Unavailable,
                 starts_at_login: false,
                 dark,
@@ -300,7 +302,7 @@ impl App {
             DEVICE.set(panel.state.device());
             // SAFETY: The window belongs to this thread. Its messages find the app borrowed and do nothing.
             let _ = unsafe { DestroyWindow(panel.window) };
-            self.draw_overlay();
+            self.draw();
         }
     }
 
@@ -309,6 +311,11 @@ impl App {
         let Some(panel) = &mut self.panel else { return };
         panel.history = Rc::new(self.past.excerpt(self.time_range));
         panel.service = sensors::service();
+        let disks: Vec<_> = self.disks.iter().map(|disk| (disk.id.clone(), disk.number)).collect();
+        if panel.letters_of != disks {
+            panel.letters = sources::drive_letters();
+            panel.letters_of = disks;
+        }
         panel.starts_at_login = startup::status() == startup::Status::On;
         let dark = apps_are_dark();
         if panel.dark != dark {
@@ -489,6 +496,8 @@ impl App {
             }
             // Held after it has ended the choice of keys, it must not close the panel as well.
             WM_KEYDOWN if wparam.0 == VK_ESCAPE.0.into() && lparam.0 >> 30 & 1 != 0 => Effect::None,
+            // Held down, they would switch on and off all the time.
+            WM_KEYDOWN if [VK_RETURN, VK_SPACE].contains(&VIRTUAL_KEY(wparam.0 as u16)) && lparam.0 >> 30 & 1 != 0 => Effect::None,
             WM_KEYDOWN => panel.state.key(key(VIRTUAL_KEY(wparam.0 as u16))?, scene),
             WM_TIMER if wparam.0 == HINT => {
                 // SAFETY: The timer belongs to this window.
@@ -576,6 +585,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
             with_app(App::close_panel);
             return LRESULT(0);
         }
+        WM_DESTROY => automation::end(window),
         WM_SETCURSOR | WM_NCHITTEST | WM_MOUSEACTIVATE => {}
         ANNOUNCE => {
             automation::announce(window);

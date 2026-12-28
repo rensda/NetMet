@@ -44,7 +44,7 @@ jobs:
           persist-credentials: false
         env:
           GIT_DEFAULT_HASH: sha256 # This repository uses SHA-256 object names.
-      - run: swift test
+      - run: swift test --force-resolved-versions
       - run: scripts/test-update.sh
       - name: Build and sign
         run: scripts/package.sh "$VERSION" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/"
