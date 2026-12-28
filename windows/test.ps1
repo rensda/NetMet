@@ -627,14 +627,6 @@ try {
         Sensors $installed nothing 2
         WaitFor 'The registry of the user can name one as well' 10 { (ForeignLibraries) -gt $before }
         foreach ($i in 0..2) { Set-Item "Env:$($names[$i])" $saved[$i] }
-        # DIAGNOSE
-        foreach ($name in 'InstallRoot', 'Version') {
-            Set-ItemProperty $runtime $name $(if ($name -eq 'Version') { 'v9.9.9' } else { "$Output\missing\" })
-            $process = Start-Process $installed nothing -PassThru
-            if (-not $process.WaitForExit(8000)) { $process.Kill() }
-            Write-Host "DIAGNOSE $name $($process.ExitCode)"
-            Remove-ItemProperty $runtime $name
-        }
         $before = ForeignLibraries
         Sensors $uninstaller uninstall, silent, driver
         Start-Sleep 2
