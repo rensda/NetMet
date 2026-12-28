@@ -40,6 +40,11 @@ jobs:
             fetch 360
           fi
           sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: Analyze the C code
+        run: |
+          for file in windows/sensors/uninstall.c windows/installer/helper.c; do
+            x86_64-w64-mingw32-gcc -municode -fanalyzer -O1 -Wall -Wextra -Werror -c -o /dev/null "$file"
+          done
       - name: Test the choice of sensors
         run: dotnet run --project windows/sensors/tests
       - name: Build versions that try an update

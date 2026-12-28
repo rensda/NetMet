@@ -507,6 +507,7 @@ impl App {
         if let Some(drag) = self.drag.take() {
             self.look.order = drag.before;
             self.draw();
+            self.draw_panel();
         }
     }
 

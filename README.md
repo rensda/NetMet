@@ -220,9 +220,9 @@ Beide Wege bauen die Apps für macOS und Windows mit DMG und MSI, signieren die 
 Der Workflow „Security“ läuft täglich, bei jedem Pull Request und vor jedem Release, nur mit Open-Source-Werkzeugen:
 
 - [OSV-Scanner](https://github.com/google/osv-scanner): bekannte Schwachstellen in den Abhängigkeiten (Swift, Rust und .NET). WinSparkle und PawnIO kennt er nicht.
-- [Gitleaks](https://github.com/gitleaks/gitleaks): Schlüssel und Passwörter in der Git-Historie, auch private Update-Schlüssel
+- [Gitleaks](https://github.com/gitleaks/gitleaks): Schlüssel und Passwörter in der Git-Historie samt Merges, auch private Update-Schlüssel
 - [zizmor](https://github.com/zizmorcore/zizmor): unsichere Einstellungen in den Workflows
-- [Clang Static Analyzer](https://clang-analyzer.llvm.org) und AddressSanitizer: Speicherfehler im Code
+- [Clang Static Analyzer](https://clang-analyzer.llvm.org) und AddressSanitizer: Speicherfehler im Code der Mac-App. Die C-Programme für Windows prüft der Analyzer von GCC im Workflow „Windows“.
 
 Ergebnisse stehen bei GitHub unter Actions. In öffentlichen Repositories schaltet GitHub zeitgesteuerte Workflows nach 60 Tagen ohne Aktivität ab; dann unter Actions den Workflow „Daily“ wieder einschalten.
 

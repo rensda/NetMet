@@ -50,7 +50,8 @@ final class Overlay {
     var transparency: Double {
         get {
             let stored = defaults.object(forKey: Self.transparencyKey) as? Double ?? Self.standardTransparency
-            return min(max(stored, 0), Self.maximumTransparency)
+            // Damaged settings may contain something that is not a number.
+            return stored.isFinite ? min(max(stored, 0), Self.maximumTransparency) : Self.standardTransparency
         }
         set {
             defaults.set(newValue, forKey: Self.transparencyKey)

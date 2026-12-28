@@ -107,6 +107,12 @@ final class PanelHistoryTests: XCTestCase {
         XCTAssertEqual(shown.samples.indices.filter(shown.isAfterGap).count, 1)
     }
 
+    func testOnlyOneOldSampleIsLeftAfterALongSleep() {
+        var history = longHistory(interval: 0.5, count: 8000)
+        history.append(PanelSample(time: 100_000, cpu: 1))
+        XCTAssertEqual(history.samples.map(\.time), [3999.5, 100_000])
+    }
+
     func testAnEmptyHistoryStaysEmpty() {
         for range in TimeRange.allCases { XCTAssertEqual(PanelHistory(range: .sixty).shown(in: range).samples, []) }
     }

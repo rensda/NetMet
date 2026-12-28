@@ -30,11 +30,11 @@ static class Setup {
     const string EventSource = @"SYSTEM\CurrentControlSet\Services\EventLog\Application\" + ServiceName;
     static readonly string System32 = Environment.SystemDirectory;
 
-    /// Whether the driver came with NetMet. Another version means that someone else has replaced it since.
+    /// Whether the driver came with NetMet, perhaps with a service that has been removed since. Another version means that
+    /// someone else has replaced it.
     public static bool InstalledDriver {
         get {
-            using var entry = Registry.LocalMachine.OpenSubKey(Entry);
-            return Parse(entry?.GetValue(DriverMark) as string) is Version own && own == VersionOf(DriverEntry);
+            return VersionOf(DriverEntry) is Version present && (VersionOf(Entry, DriverMark) == present || VersionOf(DriverEntry, DriverMark) == present);
         }
     }
 
@@ -45,12 +45,15 @@ static class Setup {
         using var program = Program.Resource("NetMetSensors.exe");
         using var uninstaller = Program.Resource("uninstall.exe");
         if (program == null || uninstaller == null) throw new InvalidOperationException("Einrichten lässt sich der Dienst nur mit der Datei, die bei NetMet liegt.");
-        using var entry = Registry.LocalMachine.CreateSubKey(Entry);
         var own = Assembly.GetExecutingAssembly().GetName().Version;
         // Every user of this PC has their own NetMet, perhaps an older one.
         if (VersionOf(Entry) is Version installed && installed > own) throw new InvalidOperationException("Eine neuere Version ist bereits eingerichtet.");
 
-        // Written first, so that whatever comes next can be removed again.
+        // Before the entry that names it. If the drive is full, an older service stays as it is.
+        Directory.CreateDirectory(Folder);
+        Replace(Uninstaller, uninstaller);
+        // Written next, so that whatever comes then can be removed again.
+        using var entry = Registry.LocalMachine.CreateSubKey(Entry);
         entry.SetValue("DisplayName", "NetMet Sensoren");
         entry.SetValue("Publisher", "Rene Leitner");
         entry.SetValue("DisplayIcon", Uninstaller);
@@ -62,9 +65,9 @@ static class Setup {
         // Set again at the end, so that NetMet offers the setup again after a failure.
         entry.DeleteValue("DisplayVersion", throwOnMissingValue: false);
 
-        Stop();
         try {
-            return SetUp(entry, own, program, uninstaller);
+            Stop();
+            return SetUp(entry, own, program);
         } catch {
             // Better an older service than none.
             StartAgain();
@@ -72,11 +75,9 @@ static class Setup {
         }
     }
 
-    static string? SetUp(RegistryKey entry, Version own, Stream program, Stream uninstaller) {
+    static string? SetUp(RegistryKey entry, Version own, Stream program) {
         // A service that crashed leaves its last values behind.
         SensorService.RemoveValues();
-        Directory.CreateDirectory(Folder);
-        Replace(Uninstaller, uninstaller);
         Replace(Exe, program);
         using (var source = Registry.LocalMachine.CreateSubKey(EventSource)) {
             source.SetValue("EventMessageFile", Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "EventLogMessages.dll"), RegistryValueKind.ExpandString);
@@ -111,6 +112,11 @@ static class Setup {
         Stop();
         if (ServiceExists) Run("sc.exe", $"delete {ServiceName}");
         SensorService.RemoveValues();
+        // The mark moves to the driver's own entry, which goes together with the driver.
+        if (InstalledDriver) {
+            using var driver = Registry.LocalMachine.OpenSubKey(DriverEntry, writable: true);
+            driver.SetValue(DriverMark, VersionOf(DriverEntry)!.ToString());
+        }
         Registry.LocalMachine.DeleteSubKeyTree(Entry, throwOnMissingSubKey: false);
         Registry.LocalMachine.DeleteSubKeyTree(EventSource, throwOnMissingSubKey: false);
         Discard(Exe);
@@ -198,9 +204,9 @@ static class Setup {
         return Run(Path.Combine((string)driver.GetValue("InstallLocation"), "uninstall.exe"), "-uninstall -silent", RestartRequired) == RestartRequired;
     }
 
-    static Version? VersionOf(string key) {
+    static Version? VersionOf(string key, string value = "DisplayVersion") {
         using var entry = Registry.LocalMachine.OpenSubKey(key);
-        return Parse(entry?.GetValue("DisplayVersion") as string);
+        return Parse(entry?.GetValue(value) as string);
     }
 
     /// Three numbers. Otherwise 2.2.0.0 would be newer than 2.2.0.
@@ -225,6 +231,11 @@ static class Setup {
         if (!File.Exists(Exe) || !ServiceExists) return;
         using var service = new ServiceController(ServiceName);
         try {
+            // It may still be about to stop.
+            Wait(30, () => {
+                service.Refresh();
+                return service.Status != ServiceControllerStatus.StopPending;
+            });
             if (service.Status == ServiceControllerStatus.Stopped) service.Start();
         } catch (InvalidOperationException) {
             // The user already gets to see the first error.

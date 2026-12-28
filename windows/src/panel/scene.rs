@@ -358,6 +358,9 @@ pub struct Scene {
     /// How far the scrollers can move.
     pub page_overflow: f32,
     pub column_overflow: f32,
+    /// Where the scrollers are. The page may hide a part of the column.
+    pub page: Area,
+    pub column: Area,
     /// Where the curves are, if there are any.
     pub plot: Option<Area>,
     /// The area of the open list. Everything outside closes it.

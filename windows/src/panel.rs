@@ -320,7 +320,10 @@ impl State {
         }
         self.shows_hint = false;
         self.shows_focus = true;
-        let focused = self.focus.as_deref().and_then(|key| scene.find(key)).filter(|element| element.can_focus());
+        let focused = self.focus.as_deref().and_then(|key| scene.find(key)).filter(|element| {
+            // An open list takes the focus from what has opened it.
+            element.can_focus() && (scene.list.is_none() || element.role == Role::Item)
+        });
         let Some(element) = focused else {
             self.focus = scene.next_stop(None, matches!(key, Key::Tab { backwards: true }));
             return self.reveal(scene);
@@ -353,11 +356,19 @@ impl State {
     /// Scrolls until the focused element can be seen.
     fn reveal(&mut self, scene: &Scene) -> Effect {
         let Some(element) = self.focus.as_deref().and_then(|key| scene.find(key)) else { return Effect::Draw };
-        if let Some((scroller, clip)) = element.clip {
-            let above = (clip.top - element.area.top).max(0.0);
-            let below = (element.area.bottom - clip.bottom).max(0.0);
-            let from = *self.scroller(scroller);
-            self.scroll_to(scroller, from + if above > 0.0 { -above } else { below }, scene);
+        let scrollers: &[_] = match element.clip {
+            Some((Scroller::Column, _)) => &[(Scroller::Column, scene.column), (Scroller::Page, scene.page)],
+            Some((Scroller::Page, _)) => &[(Scroller::Page, scene.page)],
+            None => &[],
+        };
+        let mut area = element.area;
+        for (scroller, visible) in scrollers {
+            let above = (visible.top - area.top).max(0.0);
+            let below = (area.bottom - visible.bottom).max(0.0);
+            let from = *self.scroller(*scroller);
+            self.scroll_to(*scroller, from + if above > 0.0 { -above } else { below }, scene);
+            let moved = *self.scroller(*scroller) - from;
+            area = Area { top: area.top - moved, bottom: area.bottom - moved, ..area };
         }
         Effect::Draw
     }

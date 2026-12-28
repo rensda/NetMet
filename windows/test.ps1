@@ -622,6 +622,25 @@ try {
         SensorsAreGone
         Assert (-not (Test-Path $driverEntry)) 'The driver is gone'
         Sensors "$folder\NetMetSensors.exe" install, silent
+        # NetMet remembers its driver when only the service goes.
+        Sensors $uninstaller uninstall, silent
+        SensorsAreGone
+        Assert (Test-Path $driverEntry) 'The driver stays without the service'
+        Sensors "$folder\NetMetSensors.exe" install, silent
+        Sensors $uninstaller uninstall, silent, driver
+        SensorsAreGone
+        Assert (-not (Test-Path $driverEntry)) 'The driver of an earlier service is gone as well'
+        Sensors "$folder\NetMetSensors.exe" install, silent
+        # Services before 1.0.2 had no program of their own for the removal. It cannot be written, like on a full drive.
+        Remove-Item $uninstaller
+        Set-ItemProperty $sensorEntry DisplayIcon $installed
+        [void](New-Item "$uninstaller.new" -ItemType Directory)
+        Sensors "$folder\NetMetSensors.exe" install, silent 1
+        Assert ((Value $sensorEntry DisplayIcon) -eq $installed) 'The old sensor service can still be removed after a failed update'
+        Assert ((Get-Service NetMetSensors).Status -eq 'Running') 'The old sensor service did not have to stop'
+        Remove-Item "$uninstaller.new"
+        Sensors "$folder\NetMetSensors.exe" install, silent
+        Assert ((Value $sensorEntry DisplayIcon) -eq $uninstaller) 'The next update brings the program for the removal'
         # A folder in its place keeps the new program from being written, like a full drive.
         [void](New-Item "$installed.new" -ItemType Directory)
         $hash = (Get-FileHash $installed).Hash

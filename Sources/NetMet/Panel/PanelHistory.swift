@@ -61,7 +61,9 @@ struct PanelHistory: Equatable {
         if let last = samples.last, sample.time <= last.time { return }
         samples.append(sample)
         // One older sample stays, so that the curve reaches the left edge.
-        while samples.count > 1, sample.time - samples[1].time >= seconds { samples.removeFirst() }
+        // All others go at once, because after a long sleep there are thousands.
+        let firstKept = samples.firstIndex { sample.time - $0.time < seconds } ?? 0
+        if firstKept > 1 { samples.removeFirst(firstKept - 1) }
         if samples.count > capacity { samples.removeFirst(samples.count - capacity) }
 
         if sample.cpuTemperature != nil { reported.insert(.cpuTemperature) }

@@ -236,6 +236,7 @@ pub fn scene(facts: &Facts, state: &State, height: f32, measure: Measure) -> Sce
     tabs(b, facts, &devices, page);
 
     let area = Area { left: BORDER, top: PAGE_TOP, right: WIDTH - BORDER, bottom: height - BORDER - TOOLS };
+    b.scene.page = area;
     b.scene.page_overflow = (PAGE - area.height()).max(0.0);
     let scroll = state.page_scroll.clamp(0.0, b.scene.page_overflow);
     let first = (b.scene.marks.len(), b.scene.elements.len());
@@ -288,6 +289,7 @@ fn move_up(scene: &mut Scene, first: (usize, usize), by: f32, page: &Area) {
         }
     }
     scene.plot.iter_mut().for_each(shift);
+    shift(&mut scene.column);
 }
 
 fn scroll_bar(b: &mut Builder, key: &str, scroller: Scroller, track: Area, scroll: f32, overflow: f32) {
@@ -538,7 +540,8 @@ impl Chart {
             }
             Device::Power | Device::Board => {
                 let scale = chart::power_scale(peak(history, |sample| sample.power));
-                let series = Series::new(power(readings.power).0, history, |sample| sample.power, scale.top);
+                // Earlier values may have had another meaning than the present one.
+                let series = Series::new("Leistung", history, |sample| sample.power, scale.top);
                 Self { left: (chart::labels(scale.shown, false, formatter), scale.unit), ..plain(vec![series], None) }
             }
         }
@@ -1011,6 +1014,7 @@ fn rows(b: &mut Builder, column: Area, count: usize, mut content: impl FnMut(&mu
     let overflow = needed - area.height();
     let scroll = b.state.column_scroll.clamp(0.0, overflow);
     b.scene.column_overflow = overflow;
+    b.scene.column = area;
     // The circles of the switches grow a little under the mouse.
     b.clipped(Scroller::Column, area, |b| {
         for index in 0..count {

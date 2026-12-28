@@ -364,6 +364,8 @@ final class PanelView: NSView {
         let code = Int(event.keyCode)
         if code == kVK_Escape { return cancel() }
         guard state.drag == nil else { return }
+        // Held down, they would switch on and off all the time.
+        if event.isARepeat, [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter].contains(code) { return }
         if state.list != nil { return pressInList(code) }
         switch code {
         case kVK_Tab: moveFocus(event.modifierFlags.contains(.shift) ? -1 : 1)
