@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 
 # Only the exact revision in Package.resolved, which the security scan has checked.
 swift build -c release --arch arm64 --product NetMet --force-resolved-versions
-bin=$(swift build -c release --arch arm64 --show-bin-path)
+bin=$(swift build -c release --arch arm64 --force-resolved-versions --show-bin-path)
 app=dist/NetMet.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
