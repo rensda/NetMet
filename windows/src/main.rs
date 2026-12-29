@@ -183,7 +183,7 @@ fn main() -> Result<()> {
             hidden_adapters: List::load(HIDDEN_ADAPTERS),
             hidden_disks: List::load(HIDDEN_DISKS),
             dark: taskbar_is_dark(),
-            can_update: update::start(window),
+            can_update: update::start(),
             start: Instant::now(),
             last_refresh: 0.0,
             rate_meter: RateMeter::default(),
@@ -211,6 +211,7 @@ fn main() -> Result<()> {
             drag: None,
         };
         app.measure();
+        app.forget_rates();
         app.start_timer();
         APP.set(Some(app));
         space::watch(window, BUTTONS_MOVED);
@@ -355,8 +356,6 @@ unsafe extern "system" fn taskbar_moved(_: HWINEVENTHOOK, _: u32, window: HWND, 
 impl App {
     fn start_timer(&mut self) {
         let seconds = self.refresh.seconds();
-        // Readings taken at another rate would distort the graph.
-        self.forget_rates();
         // SAFETY: The window belongs to this thread.
         unsafe {
             SetTimer(Some(self.window), TIMER, (seconds * 1000.0) as u32, None);
@@ -555,11 +554,13 @@ impl App {
                 self.hidden_adapters.toggle(&id, HIDDEN_ADAPTERS);
                 // The old values include or lack this adapter's traffic.
                 self.past.forget_network();
+                self.readings.history = RateHistory::new(self.refresh.seconds());
                 self.start_timer();
             }
             Action::Disk(id) => {
                 self.hidden_disks.toggle(&id, HIDDEN_DISKS);
                 self.past.forget_disk();
+                self.readings.disk = RateHistory::new(self.refresh.seconds());
                 self.start_timer();
             }
             Action::Section(section) => {
@@ -583,8 +584,12 @@ impl App {
             Action::Size(choice) => choose(&mut self.look.size, choice),
             Action::Weight(choice) => choose(&mut self.look.weight, choice),
             Action::Refresh(choice) => {
-                choose(&mut self.refresh, choice);
-                self.start_timer();
+                if choice != self.refresh {
+                    choose(&mut self.refresh, choice);
+                    // Readings taken at another rate would distort the graph.
+                    self.forget_rates();
+                    self.start_timer();
+                }
             }
             Action::TimeRange(choice) => choose(&mut self.time_range, choice),
             Action::Overlay => self.overlay.toggle(),

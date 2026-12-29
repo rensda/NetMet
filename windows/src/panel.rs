@@ -289,6 +289,15 @@ impl State {
         self.scroll_to(scroller, from - notches * step, scene)
     }
 
+    /// Takes over what the scene had no room or no use for, for example when a device is gone.
+    pub fn follow(&mut self, scene: &Scene) {
+        self.page_scroll = self.page_scroll.min(scene.page_overflow);
+        self.column_scroll = self.column_scroll.min(scene.column_overflow);
+        if scene.list.is_none() {
+            self.list = None;
+        }
+    }
+
     fn scroller(&mut self, scroller: Scroller) -> &mut f32 {
         match scroller {
             Scroller::Page => &mut self.page_scroll,

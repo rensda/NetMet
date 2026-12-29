@@ -6,8 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicIsize, Ordering};
-use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{ERROR_ACCESS_DISABLED_BY_POLICY, HMODULE, SetLastError};
 use windows::Win32::System::Diagnostics::Debug::{IMAGE_DIRECTORY_ENTRY_IAT, IMAGE_NT_HEADERS64};
 use windows::Win32::System::LibraryLoader::{
     GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -15,7 +14,6 @@ use windows::Win32::System::LibraryLoader::{
 use windows::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::SystemServices::IMAGE_DOS_HEADER;
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 use windows::core::{HSTRING, PCSTR, PCWSTR, s, w};
 
 /// Only release builds carry the key that updates are checked against.
@@ -27,8 +25,6 @@ const DAY: c_int = 24 * 60 * 60;
 /// WINSPARKLE_RETURN_ERROR in winsparkle.h.
 const ERROR: c_int = -1;
 
-/// The main window, which WinSparkle's threads ask to close.
-static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static LIBRARY: OnceLock<usize> = OnceLock::new();
 
 /// HttpQueryInfoA of Windows, which WinSparkle asks for the headers of a download.
@@ -53,16 +49,15 @@ macro_rules! call {
 }
 
 /// Returns whether this build can update itself.
-pub fn start(window: HWND) -> bool {
+pub fn start() -> bool {
     let Some(key) = KEY.filter(|key| !key.is_empty()) else { return false };
     // SAFETY: Loads the DLL only from the folder of NetMet.exe, its own dependencies only from Windows.
     let library = unsafe { LoadLibraryExW(w!("WinSparkle.dll"), None, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) };
     let Ok(library) = library else { return false };
-    if !name_downloads(library) {
+    if !guard(library) {
         return false;
     }
     let _ = LIBRARY.set(library.0 as usize);
-    WINDOW.store(window.0 as isize, Ordering::Release);
 
     let key = CString::new(key).unwrap_or_default();
     if call!("set_eddsa_public_key", fn(*const c_char) -> c_int, key.as_ptr()) != Some(1) {
@@ -76,8 +71,6 @@ pub fn start(window: HWND) -> bool {
     call!("set_lang", fn(*const c_char), c"de".as_ptr());
     call!("set_automatic_check_for_updates", fn(c_int), 1);
     call!("set_update_check_interval", fn(c_int), DAY);
-    call!("set_can_shutdown_callback", fn(extern "C" fn() -> c_int), can_shut_down);
-    call!("set_shutdown_request_callback", fn(extern "C" fn()), shut_down);
     // Without it, WinSparkle would hand the arguments from the feed to the installer.
     if call!("set_user_run_installer_callback", fn(unsafe extern "C" fn(*const u16) -> c_int), run_installer).is_none() {
         return false;
@@ -89,34 +82,56 @@ pub fn start(window: HWND) -> bool {
     true
 }
 
-/// WinSparkle 0.9.4 saves a download under the name that the server sends, "..\\" included, and only then checks its
-/// signature. A server could so put a file wherever the user may write, for example among the programs that start with
-/// Windows. There is no setting against it, so NetMet answers when WinSparkle asks for the name.
+/// Puts NetMet between WinSparkle 0.9.4 and two functions of Windows, because there are no settings for that:
+/// It saves a download under the name that the server sends, "..\\" included, and only then checks its signature. A server
+/// could so put a file wherever the user may write, for example among the programs that start with Windows.
+/// For an update without a download, it opens the link in the feed, which nobody has signed and which could name a program.
 /// Returns false if that is not possible, and then there must be no updates.
-fn name_downloads(library: HMODULE) -> bool {
-    // SAFETY: Windows has loaded the library, so its headers are valid, and so is its table of imported functions, whose
-    // entries are as large as a pointer. None of its functions has been called yet, so nobody else uses the table.
+fn guard(library: HMODULE) -> bool {
+    // SAFETY: The replacements have the signatures of the functions they stand in for. No function of the library has been
+    // called yet, so nobody else uses its table.
     unsafe {
-        let Ok(original) = GetModuleHandleW(w!("wininet.dll")).map(|wininet| GetProcAddress(wininet, s!("HttpQueryInfoA"))) else {
-            return false;
-        };
-        let Some(original) = original else { return false };
+        let Some(query) = replace(library, w!("wininet.dll"), s!("HttpQueryInfoA"), query_info as *const ()) else { return false };
+        let _ = QUERY_INFO.set(std::mem::transmute::<unsafe extern "system" fn() -> isize, QueryInfo>(query));
+        replace(library, w!("shell32.dll"), s!("ShellExecuteExW"), open as *const ()).is_some()
+    }
+}
+
+/// Lets `library` call something else instead of a function that it imports. Returns that function.
+///
+/// # Safety
+/// The library has to be loaded and its table not in use, and `replacement` needs the signature of the function.
+unsafe fn replace(
+    library: HMODULE,
+    module: PCWSTR,
+    function: PCSTR,
+    replacement: *const (),
+) -> Option<unsafe extern "system" fn() -> isize> {
+    // SAFETY: Windows has loaded the library, so its headers are valid, and so is its table of imported functions, whose
+    // entries are as large as a pointer.
+    unsafe {
+        let original = GetProcAddress(GetModuleHandleW(module).ok()?, function)?;
         let base = library.0.cast::<u8>();
         let headers = base.add((*base.cast::<IMAGE_DOS_HEADER>()).e_lfanew as usize).cast::<IMAGE_NT_HEADERS64>();
         let table = (*headers).OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IAT.0 as usize];
         let entries = base.add(table.VirtualAddress as usize).cast::<usize>();
         let count = table.Size as usize / size_of::<usize>();
-        let Some(entry) = (0..count).map(|index| entries.add(index)).find(|entry| **entry == original as usize) else { return false };
-        let _ = QUERY_INFO.set(std::mem::transmute::<unsafe extern "system" fn() -> isize, QueryInfo>(original));
+        let entry = (0..count).map(|index| entries.add(index)).find(|entry| **entry == original as usize)?;
 
         let mut protection = Default::default();
-        if VirtualProtect(entry.cast(), size_of::<usize>(), PAGE_READWRITE, &mut protection).is_err() {
-            return false;
-        }
-        *entry = query_info as *const () as usize;
+        VirtualProtect(entry.cast(), size_of::<usize>(), PAGE_READWRITE, &mut protection).ok()?;
+        *entry = replacement as usize;
         let _ = VirtualProtect(entry.cast(), size_of::<usize>(), protection, &mut protection);
+        Some(original)
     }
-    true
+}
+
+/// Stands in for ShellExecuteExW inside WinSparkle, which starts nothing that way but links: `run_installer` starts the
+/// installer, and the feed of NetMet has no links. WinSparkle then says that it cannot open the link.
+unsafe extern "system" fn open(_: *mut c_void) -> i32 {
+    // SAFETY: Plain call.
+    unsafe { SetLastError(ERROR_ACCESS_DISABLED_BY_POLICY) };
+    0
 }
 
 /// Stands in for HttpQueryInfoA inside WinSparkle.
@@ -146,13 +161,10 @@ pub fn stop() {
     }
 }
 
-extern "C" fn can_shut_down() -> c_int {
-    1
-}
-
 /// Installs the downloaded file, whose signature WinSparkle has checked. The signature does not cover the feed, so
 /// its installerArguments must not count: msiexec would take a TRANSFORMS= from there and run foreign code.
-/// After a 1, WinSparkle asks NetMet to quit through `shut_down`. After an error, it tells the user.
+/// After an error, WinSparkle tells the user. NetMet does not quit by itself: the package closes it once Windows really
+/// installs, which it refuses while another installation runs.
 unsafe extern "C" fn run_installer(file: *const u16) -> c_int {
     // SAFETY: WinSparkle passes a path that ends with a zero and stays valid during the call.
     let file = unsafe { OsString::from_wide(PCWSTR(file).as_wide()) };
@@ -178,12 +190,6 @@ fn installer(file: OsString) -> Option<Command> {
     // "/passive" installs without questions and shows the progress.
     command.arg("/i").raw_arg(quoted).args(["/passive", "/norestart"]);
     Some(command)
-}
-
-extern "C" fn shut_down() {
-    let window = HWND(WINDOW.load(Ordering::Acquire) as *mut _);
-    // SAFETY: Posting is allowed from any thread, also to a window that is gone.
-    let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }
 
 #[cfg(test)]

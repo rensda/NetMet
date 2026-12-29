@@ -135,7 +135,7 @@ Die Anzeige sitzt in der Taskleiste, normalerweise links neben dem Infobereich m
 
 Veröffentlichte Versionen suchen täglich nach Updates und bieten sie zur Installation an ([Sparkle](https://sparkle-project.org)). Ein Punkt neben den Zahlen zeigt ein gefundenes Update an, installiert wird es im Leistungsmonitor unter „System“. Jedes Update und die Liste der Updates sind signiert; die App prüft beide Signaturen, die des Updates vor dem Entpacken, und lehnt andere ab, auch dann, wenn die Liste über längere Zeit keine gültige Signatur hat. Selbst gebaute Versionen haben keine Update-Funktion.
 
-Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls täglich und mit demselben Schlüssel signiert. Signiert ist dort nur die MSI, nicht die Liste der Updates. NetMet startet den Installer deshalb mit festen Optionen, übernimmt keine aus der Liste und gibt dem Download selbst einen Namen, damit ein Server ihn nicht in einen anderen Ordner lenken kann. Ein gefundenes Update meldet es in einem eigenen Fenster statt mit einem Punkt.
+Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls täglich und mit demselben Schlüssel signiert. Signiert ist dort nur die MSI, nicht die Liste der Updates. NetMet startet den Installer deshalb mit festen Optionen, übernimmt keine aus der Liste und gibt dem Download selbst einen Namen, damit ein Server ihn nicht in einen anderen Ordner lenken kann. Links aus der Liste öffnet es nicht. Ein gefundenes Update meldet es in einem eigenen Fenster statt mit einem Punkt.
 
 ## Was gemessen wird
 
@@ -209,7 +209,7 @@ Einmalig einrichten:
 1. Schlüssel erzeugen: `openssl rand -base64 32`
 2. Als Repository-Secret `SPARKLE_PRIVATE_KEY` bei GitHub speichern und zusätzlich sicher aufbewahren. Geht der Schlüssel verloren oder ändert er sich, nehmen installierte Apps keine Updates mehr an.
 
-**Automatisch:** Der Workflow „Daily“ läuft täglich um 3:17 Uhr UTC. Hat sich die App seit dem letzten Release geändert und sind Sicherheitsprüfung und alle Tests grün, veröffentlicht er `main` als neue Version und erhöht dabei die letzte Stelle der Nummer. Ist etwas rot, erscheint nichts.
+**Automatisch:** Der Workflow „Daily“ ist täglich für 3:17 Uhr UTC geplant, GitHub startet ihn oft erst Stunden später. Hat sich die App seit dem letzten Release geändert und sind Sicherheitsprüfung und alle Tests grün, veröffentlicht er `main` als neue Version und erhöht dabei die letzte Stelle der Nummer. Ist etwas rot, erscheint nichts.
 
 **Von Hand:** Für einen größeren Versionssprung bei GitHub unter Actions den Workflow „Release“ auf `main` starten und eine höhere Versionsnummer eingeben, zum Beispiel `1.3.0`.
 

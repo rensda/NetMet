@@ -312,7 +312,8 @@ function Products {
     @(Get-ItemProperty ('HKCU:', 'HKLM:' | ForEach-Object { "$_\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" }) -ErrorAction Ignore |
         Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'NetMet' })
 }
-function InstalledVersion { (Products | ForEach-Object DisplayVersion) -join ', ' }
+# During an installation, the entry can exist before its version does.
+function InstalledVersion { (Products | ForEach-Object { $_.PSObject.Properties['DisplayVersion']?.Value }) -join ', ' }
 function Running { @(Get-Process NetMet -ErrorAction Ignore).Count -gt 0 }
 function SensorsAreGone {
     Assert (-not (Get-Service NetMetSensors -ErrorAction Ignore)) 'The sensor service is gone'
@@ -634,6 +635,10 @@ try {
         $names | ForEach-Object { Remove-Item "Env:$_"; Remove-ItemProperty $runtime $_ }
         SensorsAreGone
         Assert (-not (Test-Path $driverEntry)) 'The driver is gone'
+        # A first setup that fails, like on a full drive, leaves nothing that could not be removed.
+        [void](New-Item "$installed.new" -ItemType Directory -Force)
+        Sensors "$folder\NetMetSensors.exe" install, silent 1
+        SensorsAreGone
         Sensors "$folder\NetMetSensors.exe" install, silent
         # NetMet remembers its driver when only the service goes.
         Sensors $uninstaller uninstall, silent
@@ -900,14 +905,46 @@ http.server.ThreadingHTTPServer(('127.0.0.1', 8123), lambda *a: Handler(*a, dire
     CloseNetMet
     Set-ItemProperty $settings TestSetting 'kept'
     Copy-Item "$UpdateFiles\right.xml" "$UpdateFiles\site\appcast-windows.xml"
+    function InstallerWindows { Get-Process msiexec -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 } }
+    $other = Start-Process msiexec.exe -PassThru -ArgumentList '/i', "`"$UpdateFiles\busy.msi`"", '/quiet', '/norestart'
+    WaitFor 'Windows installs something else' 60 { Get-Process ping -ErrorAction Ignore }
+    Start-Process $exe
+    WaitFor 'The update has to wait for it' 90 { @(Get-Process msiexec | Where-Object { $_.Id -ne $other.Id -and $_.MainWindowHandle -ne 0 }).Count -gt 0 }
+    Start-Sleep 10
+    Screenshot update-refused
+    Assert ((InstalledVersion) -eq '1.0.0') 'The update was not installed'
+    Assert (Running) 'NetMet still runs after an update that Windows refused'
+    InstallerWindows | Stop-Process -Force
+    Get-Process ping | Stop-Process -Force
+    Assert ($other.WaitForExit(60000)) 'The other installation is over'
+    CloseNetMet
     Start-Process $exe
     WaitFor 'NetMet updated itself to 1.0.1' 180 { (InstalledVersion) -eq '1.0.1' }
     WaitFor 'The new version was started' 60 { (Running) -and (DisplayIsVisible) }
     Assert ((Value $settings TestSetting) -eq 'kept') 'The settings survived the update'
     Assert ((Value $settings Installed) -eq 1) 'NetMet is still marked as installed'
-    WaitFor 'The installer is done' 60 { @(Get-Process msiexec -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 }).Count -eq 0 }
+    WaitFor 'The installer is done' 60 { @(InstallerWindows).Count -eq 0 }
 
     NothingPlanted
+
+    Step 'Update without a download'
+    # WinSparkle opens the link of such an update, which nobody has signed. It could lead to a program.
+    CloseNetMet
+    Set-Content "$Output\linked.cmd" "echo opened > `"$Output\linked.txt`""
+    Set-Content "$UpdateFiles\site\appcast-windows.xml" @"
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item>
+<sparkle:version>1.0.2</sparkle:version><link>file:///$("$Output\linked.cmd" -replace '\\', '/')</link>
+</item></channel></rss>
+"@
+    function FeedRequests { @(Select-String -Path $log -Pattern 'GET /appcast-windows\.xml').Count }
+    $before = FeedRequests
+    Start-Process $exe
+    WaitFor 'NetMet reads the feed' 90 { (FeedRequests) -gt $before }
+    Start-Sleep 10
+    Screenshot update-with-link
+    Assert (-not (Test-Path "$Output\linked.txt")) 'NetMet does not open the link'
+    Assert (Running) 'NetMet still runs after an update without a download'
 
     Step 'Uninstall the updated version'
     Uninstall uninstall-1.0.1

@@ -69,8 +69,12 @@ static class Setup {
             Stop();
             return SetUp(entry, own, program);
         } catch {
-            // Better an older service than none.
-            StartAgain();
+            if (File.Exists(Exe)) {
+                // Better an older service than none.
+                StartAgain();
+            } else {
+                TakeBack();
+            }
             throw;
         }
     }
@@ -226,6 +230,15 @@ static class Setup {
     }
 
     static bool ServiceExists => Array.Exists(ServiceController.GetServices(), service => service.ServiceName == ServiceName);
+
+    /// Without the program, nothing could remove the entry among the installed apps any more.
+    static void TakeBack() {
+        try {
+            Uninstall(withDriver: false);
+        } catch (Exception) {
+            // The user already gets to see the first error.
+        }
+    }
 
     static void StartAgain() {
         if (!File.Exists(Exe) || !ServiceExists) return;

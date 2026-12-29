@@ -604,7 +604,8 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32) {
         }
     }
     let mouse = b.state.mouse.filter(|_| b.state.list.is_none() && b.state.lifted.is_none() && b.state.pressed.is_none());
-    if let Some((x, y)) = mouse {
+    // A scrolled chart reaches below the tabs.
+    if let Some((x, y)) = mouse.filter(|mouse| b.scene.page.contains(*mouse)) {
         reading_mark(b, facts, device, &plot, &chart, (x, y + scroll), gpu);
     }
     columns(b, facts, device);

@@ -362,7 +362,11 @@ final class PanelView: NSView {
     override func keyDown(with event: NSEvent) {
         if record(event) { return }
         let code = Int(event.keyCode)
-        if code == kVK_Escape { return cancel() }
+        // Held down, it would end one thing after the other, and then close the panel.
+        if code == kVK_Escape {
+            if !event.isARepeat { cancel() }
+            return
+        }
         guard state.drag == nil else { return }
         // Held down, they would switch on and off all the time.
         if event.isARepeat, [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter].contains(code) { return }

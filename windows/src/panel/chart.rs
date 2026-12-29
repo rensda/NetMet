@@ -39,7 +39,8 @@ pub struct Scale {
 pub fn rate_scale(peak: f64, unit: BandwidthUnit) -> Scale {
     use BandwidthUnit::*;
     let fixed = |factor: f64, unit| {
-        let shown = step(peak.max(MINIMUM_SCALE) / factor);
+        // More decimals than those of 0,0025 have no room next to the chart.
+        let shown = step((peak.max(MINIMUM_SCALE) / factor).max(0.01));
         Scale { top: shown * factor, shown, unit }
     };
     let automatic = |factor: f64, minimum: f64, units: [&'static str; 3]| {
@@ -289,7 +290,7 @@ mod tests {
             (600_000.0, AutomaticBytes, 1.0, "MB/s"),
             (400_000.0, AutomaticBytes, 500.0, "kB/s"),
             (400_000.0, Megabytes, 0.5, "MB/s"),
-            (0.0, Gigabits, 0.0001, "Gbit/s"),
+            (0.0, Gigabits, 0.01, "Gbit/s"),
             (3_000_000.0, Kilobits, 50_000.0, "kbit/s"),
         ] {
             let scale = rate_scale(peak, unit);
