@@ -905,17 +905,17 @@ http.server.ThreadingHTTPServer(('127.0.0.1', 8123), lambda *a: Handler(*a, dire
     Set-ItemProperty $settings TestSetting 'kept'
     Copy-Item "$UpdateFiles\right.xml" "$UpdateFiles\site\appcast-windows.xml"
     function InstallerWindows { Get-Process msiexec -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 } }
-    # Windows holds it while it installs something else, and then refuses the update.
-    $other = [Threading.Mutex]::new($true, 'Global\_MSIExecute')
+    $other = Start-Process msiexec.exe -PassThru -ArgumentList '/i', "`"$UpdateFiles\busy.msi`"", '/quiet', '/norestart'
+    WaitFor 'Windows installs something else' 60 { Get-Process ping -ErrorAction Ignore }
     Start-Process $exe
-    WaitFor 'Windows refuses the update during another installation' 120 { @(InstallerWindows).Count -gt 0 }
+    WaitFor 'The update has to wait for it' 90 { @(Get-Process msiexec | Where-Object { $_.Id -ne $other.Id -and $_.MainWindowHandle -ne 0 }).Count -gt 0 }
     Start-Sleep 10
     Screenshot update-refused
     Assert ((InstalledVersion) -eq '1.0.0') 'The update was not installed'
     Assert (Running) 'NetMet still runs after an update that Windows refused'
     InstallerWindows | Stop-Process -Force
-    $other.ReleaseMutex()
-    $other.Dispose()
+    Get-Process ping | Stop-Process -Force
+    Assert ($other.WaitForExit(60000)) 'The other installation is over'
     CloseNetMet
     Start-Process $exe
     WaitFor 'NetMet updated itself to 1.0.1' 180 { (InstalledVersion) -eq '1.0.1' }
@@ -925,6 +925,25 @@ http.server.ThreadingHTTPServer(('127.0.0.1', 8123), lambda *a: Handler(*a, dire
     WaitFor 'The installer is done' 60 { @(InstallerWindows).Count -eq 0 }
 
     NothingPlanted
+
+    Step 'Update without a download'
+    # WinSparkle opens the link of such an update, which nobody has signed. It could lead to a program.
+    CloseNetMet
+    Set-Content "$Output\linked.cmd" "echo opened > `"$Output\linked.txt`""
+    Set-Content "$UpdateFiles\site\appcast-windows.xml" @"
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item>
+<sparkle:version>1.0.2</sparkle:version><link>file:///$("$Output\linked.cmd" -replace '\\', '/')</link>
+</item></channel></rss>
+"@
+    function FeedRequests { @(Select-String -Path $log -Pattern 'GET /appcast-windows\.xml').Count }
+    $before = FeedRequests
+    Start-Process $exe
+    WaitFor 'NetMet reads the feed' 90 { (FeedRequests) -gt $before }
+    Start-Sleep 10
+    Screenshot update-with-link
+    Assert (-not (Test-Path "$Output\linked.txt")) 'NetMet does not open the link'
+    Assert (Running) 'NetMet still runs after an update without a download'
 
     Step 'Uninstall the updated version'
     Uninstall uninstall-1.0.1
