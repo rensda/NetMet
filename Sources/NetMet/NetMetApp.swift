@@ -89,8 +89,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         // The first use registers it with macOS.
         _ = overlayShortcut
         refresh()
+        resetHistories()
         startTimer()
         watchPowerSource()
+        watchVolumes()
     }
 
     /// With little space next to the notch, macOS hides the menu bar item. Opening
@@ -173,6 +175,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         if let source { CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes) }
     }
 
+    /// The volumes of a disk appear a moment after the disk itself, and can go before it.
+    private func watchVolumes() {
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(volumesChanged), name: name, object: nil)
+        }
+    }
+
+    @objc private func volumesChanged() {
+        guard panel.isOpen else { return }
+        readNames()
+        updatePanel()
+    }
+
     private func refreshPower() {
         readings.power = powerReader.read()
         updateImage()
@@ -181,8 +196,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private func startTimer() {
         timer?.invalidate()
         let interval = RefreshRate.current.seconds
-        // Readings taken at another rate would distort the graph.
-        resetHistories()
         // The first reading comes early so that slow rates do not start with an empty display.
         let timer = Timer(fireAt: Date() + min(1, interval), interval: interval, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
         timer.tolerance = interval / 10
@@ -325,8 +338,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         case .show, .toggle, .open, .endRecording:
             updatePanel()
         case .choose(let choice):
+            let interval = RefreshRate.current.seconds
             choice.save()
-            if case .refreshRate = choice { startTimer() }
+            if RefreshRate.current.seconds != interval {
+                // Readings taken at another rate would distort the graph.
+                resetHistories()
+                startTimer()
+            }
             updateImage()
             if case .timeRange = choice { panel.view.updateLabels() }
         case .toggleSection(let section):
@@ -336,11 +354,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             adapterSelection.toggle(id)
             // The old values include or lack this adapter's traffic.
             panelHistory.forgetNetwork()
+            readings.history = RateHistory(interval: RefreshRate.current.seconds)
             startTimer()
             updateImage()
         case .toggleDisk(let id):
             diskSelection.toggle(id, among: Set(DiskCounters.read().keys))
             panelHistory.forgetDisks()
+            readings.diskHistory = RateHistory(interval: RefreshRate.current.seconds)
             startTimer()
             updateImage()
         case .toggleOverlay:

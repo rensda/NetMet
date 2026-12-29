@@ -634,6 +634,10 @@ try {
         $names | ForEach-Object { Remove-Item "Env:$_"; Remove-ItemProperty $runtime $_ }
         SensorsAreGone
         Assert (-not (Test-Path $driverEntry)) 'The driver is gone'
+        # A first setup that fails, like on a full drive, leaves nothing that could not be removed.
+        [void](New-Item "$installed.new" -ItemType Directory -Force)
+        Sensors "$folder\NetMetSensors.exe" install, silent 1
+        SensorsAreGone
         Sensors "$folder\NetMetSensors.exe" install, silent
         # NetMet remembers its driver when only the service goes.
         Sensors $uninstaller uninstall, silent
@@ -900,12 +904,25 @@ http.server.ThreadingHTTPServer(('127.0.0.1', 8123), lambda *a: Handler(*a, dire
     CloseNetMet
     Set-ItemProperty $settings TestSetting 'kept'
     Copy-Item "$UpdateFiles\right.xml" "$UpdateFiles\site\appcast-windows.xml"
+    function InstallerWindows { Get-Process msiexec -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 } }
+    # Windows holds it while it installs something else, and then refuses the update.
+    $other = [Threading.Mutex]::new($true, 'Global\_MSIExecute')
+    Start-Process $exe
+    WaitFor 'Windows refuses the update during another installation' 120 { @(InstallerWindows).Count -gt 0 }
+    Start-Sleep 10
+    Screenshot update-refused
+    Assert ((InstalledVersion) -eq '1.0.0') 'The update was not installed'
+    Assert (Running) 'NetMet still runs after an update that Windows refused'
+    InstallerWindows | Stop-Process -Force
+    $other.ReleaseMutex()
+    $other.Dispose()
+    CloseNetMet
     Start-Process $exe
     WaitFor 'NetMet updated itself to 1.0.1' 180 { (InstalledVersion) -eq '1.0.1' }
     WaitFor 'The new version was started' 60 { (Running) -and (DisplayIsVisible) }
     Assert ((Value $settings TestSetting) -eq 'kept') 'The settings survived the update'
     Assert ((Value $settings Installed) -eq 1) 'NetMet is still marked as installed'
-    WaitFor 'The installer is done' 60 { @(Get-Process msiexec -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 }).Count -eq 0 }
+    WaitFor 'The installer is done' 60 { @(InstallerWindows).Count -eq 0 }
 
     NothingPlanted
 

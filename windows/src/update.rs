@@ -6,8 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicIsize, Ordering};
-use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::Diagnostics::Debug::{IMAGE_DIRECTORY_ENTRY_IAT, IMAGE_NT_HEADERS64};
 use windows::Win32::System::LibraryLoader::{
     GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -15,7 +14,6 @@ use windows::Win32::System::LibraryLoader::{
 use windows::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::SystemServices::IMAGE_DOS_HEADER;
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 use windows::core::{HSTRING, PCSTR, PCWSTR, s, w};
 
 /// Only release builds carry the key that updates are checked against.
@@ -27,8 +25,6 @@ const DAY: c_int = 24 * 60 * 60;
 /// WINSPARKLE_RETURN_ERROR in winsparkle.h.
 const ERROR: c_int = -1;
 
-/// The main window, which WinSparkle's threads ask to close.
-static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static LIBRARY: OnceLock<usize> = OnceLock::new();
 
 /// HttpQueryInfoA of Windows, which WinSparkle asks for the headers of a download.
@@ -53,7 +49,7 @@ macro_rules! call {
 }
 
 /// Returns whether this build can update itself.
-pub fn start(window: HWND) -> bool {
+pub fn start() -> bool {
     let Some(key) = KEY.filter(|key| !key.is_empty()) else { return false };
     // SAFETY: Loads the DLL only from the folder of NetMet.exe, its own dependencies only from Windows.
     let library = unsafe { LoadLibraryExW(w!("WinSparkle.dll"), None, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) };
@@ -62,7 +58,6 @@ pub fn start(window: HWND) -> bool {
         return false;
     }
     let _ = LIBRARY.set(library.0 as usize);
-    WINDOW.store(window.0 as isize, Ordering::Release);
 
     let key = CString::new(key).unwrap_or_default();
     if call!("set_eddsa_public_key", fn(*const c_char) -> c_int, key.as_ptr()) != Some(1) {
@@ -76,8 +71,6 @@ pub fn start(window: HWND) -> bool {
     call!("set_lang", fn(*const c_char), c"de".as_ptr());
     call!("set_automatic_check_for_updates", fn(c_int), 1);
     call!("set_update_check_interval", fn(c_int), DAY);
-    call!("set_can_shutdown_callback", fn(extern "C" fn() -> c_int), can_shut_down);
-    call!("set_shutdown_request_callback", fn(extern "C" fn()), shut_down);
     // Without it, WinSparkle would hand the arguments from the feed to the installer.
     if call!("set_user_run_installer_callback", fn(unsafe extern "C" fn(*const u16) -> c_int), run_installer).is_none() {
         return false;
@@ -146,13 +139,10 @@ pub fn stop() {
     }
 }
 
-extern "C" fn can_shut_down() -> c_int {
-    1
-}
-
 /// Installs the downloaded file, whose signature WinSparkle has checked. The signature does not cover the feed, so
 /// its installerArguments must not count: msiexec would take a TRANSFORMS= from there and run foreign code.
-/// After a 1, WinSparkle asks NetMet to quit through `shut_down`. After an error, it tells the user.
+/// After an error, WinSparkle tells the user. NetMet does not quit by itself: the package closes it once Windows really
+/// installs, which it refuses while another installation runs.
 unsafe extern "C" fn run_installer(file: *const u16) -> c_int {
     // SAFETY: WinSparkle passes a path that ends with a zero and stays valid during the call.
     let file = unsafe { OsString::from_wide(PCWSTR(file).as_wide()) };
@@ -178,12 +168,6 @@ fn installer(file: OsString) -> Option<Command> {
     // "/passive" installs without questions and shows the progress.
     command.arg("/i").raw_arg(quoted).args(["/passive", "/norestart"]);
     Some(command)
-}
-
-extern "C" fn shut_down() {
-    let window = HWND(WINDOW.load(Ordering::Acquire) as *mut _);
-    // SAFETY: Posting is allowed from any thread, also to a window that is gone.
-    let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }
 
 #[cfg(test)]

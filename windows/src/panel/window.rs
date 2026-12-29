@@ -262,8 +262,7 @@ impl Panel {
         }
         let measure = |text: &str, size: f32, bold: bool| self.ruler.width(artist, text, size, bold);
         self.scene = pages::scene(facts, &self.state, self.height, &measure);
-        self.state.page_scroll = self.state.page_scroll.min(self.scene.page_overflow);
-        self.state.column_scroll = self.state.column_scroll.min(self.scene.column_overflow);
+        self.state.follow(&self.scene);
         let pictures = Pictures { designs: &mut self.miniatures, overlay: overlay.as_mut() };
         self.image = Some(paint::paint(artist, &self.scene, (WIDTH, self.height), self.scale, pictures)?);
         Ok(())

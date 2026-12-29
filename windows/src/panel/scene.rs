@@ -374,8 +374,13 @@ impl Scene {
 
     /// What the mouse would click, or show a hint for.
     pub fn at(&self, point: (f32, f32)) -> Option<&Element> {
-        let is_hit =
-            |element: &&Element| element.visible().contains(point) && (element.hint.is_some() || !matches!(element.act, Act::None));
+        // An open list covers everything below it, also where it has no entry.
+        let in_list = self.list.is_some_and(|list| list.contains(point));
+        let is_hit = |element: &&Element| {
+            element.visible().contains(point)
+                && (element.hint.is_some() || !matches!(element.act, Act::None))
+                && (!in_list || element.role == Role::Item)
+        };
         self.elements.iter().rev().find(is_hit)
     }
 

@@ -895,3 +895,55 @@ fn disks_are_named_after_product_and_letters() {
     assert_eq!(title("SanDisk Ultra", 2), ("SanDisk Ultra", "Datenträger 2"));
     assert_eq!(title("", 1), ("D:", ""));
 }
+
+#[test]
+fn an_open_list_covers_what_is_below_its_edge() {
+    let mut fixture = Fixture::new();
+    fixture.readings.gpus.push(Gpu { id: (0, 2), name: "Intel".into(), ..Default::default() });
+    for (device, opener) in [(Device::Network, "unit"), (Device::Network, "range"), (Device::Network, "refresh"), (Device::Gpu, "gpu")] {
+        let mut state = on(Page::Device(device));
+        click(&fixture, &mut state, opener);
+        let scene = fixture.scene(&state);
+        let list = scene.list.unwrap();
+        for y in list.top as i32 + 1..list.bottom as i32 {
+            for x in list.left as i32 + 1..list.right as i32 {
+                let hit = scene.at((x as f32, y as f32));
+                assert!(hit.is_none_or(|element| element.role == Role::Item), "{opener}: {:?}", hit.map(|element| &element.key));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_list_closes_when_its_device_is_gone() {
+    let mut fixture = Fixture::new();
+    fixture.readings.gpus.push(Gpu { id: (0, 2), name: "Intel".into(), ..Default::default() });
+    let mut state = on(Page::Device(Device::Gpu));
+    click(&fixture, &mut state, "gpu");
+    state.follow(&fixture.scene(&state));
+    assert!(state.list.is_some());
+    fixture.readings.gpus.pop();
+    let scene = fixture.scene(&state);
+    state.follow(&scene);
+    assert!(state.list.is_none());
+    state.key(Key::Tab { backwards: false }, &scene);
+    let first = state.focus.clone();
+    state.key(Key::Tab { backwards: false }, &scene);
+    assert_ne!(state.focus, first);
+}
+
+#[test]
+fn a_scrolled_chart_ignores_the_mouse_over_the_tabs() {
+    let fixture = Fixture::new();
+    let mut state = on(Page::Device(Device::Cpu));
+    state.page_scroll = 150.0;
+    let marks = |state: &State| {
+        let scene = scene(&fixture.facts(), state, 400.0, &|text, size, _| text.chars().count() as f32 * size * 0.5);
+        scene.marks.len()
+    };
+    let without = marks(&state);
+    state.mouse = Some((300.0, 50.0));
+    assert_eq!(marks(&state), without);
+    state.mouse = Some((300.0, 150.0));
+    assert!(marks(&state) > without);
+}

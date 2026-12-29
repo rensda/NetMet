@@ -476,6 +476,12 @@ final class PanelViewTests: XCTestCase {
         for code in [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter] { view.keyDown(with: try key(code, isARepeat: true)) }
         XCTAssertEqual(view.state.list, .timeRange)
         XCTAssertEqual(actions, [.open(.timeRange)])
+        try press(kVK_Escape)
+        XCTAssertNil(view.state.list)
+        view.keyDown(with: try key(kVK_Escape, isARepeat: true))
+        XCTAssertEqual(closed, 0, "Only the list closes")
+        try press(kVK_Escape)
+        XCTAssertEqual(closed, 1)
     }
 
     func testTheKeyboardUsesLists() throws {
