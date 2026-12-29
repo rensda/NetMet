@@ -312,7 +312,8 @@ function Products {
     @(Get-ItemProperty ('HKCU:', 'HKLM:' | ForEach-Object { "$_\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" }) -ErrorAction Ignore |
         Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'NetMet' })
 }
-function InstalledVersion { (Products | ForEach-Object DisplayVersion) -join ', ' }
+# During an installation, the entry can exist before its version does.
+function InstalledVersion { (Products | ForEach-Object { $_.PSObject.Properties['DisplayVersion']?.Value }) -join ', ' }
 function Running { @(Get-Process NetMet -ErrorAction Ignore).Count -gt 0 }
 function SensorsAreGone {
     Assert (-not (Get-Service NetMetSensors -ErrorAction Ignore)) 'The sensor service is gone'
