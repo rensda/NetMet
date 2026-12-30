@@ -149,12 +149,12 @@ impl State {
     // MARK: Mouse
 
     /// `devices` are those with a tab, in their current order, `threshold` how far a click may slip.
-    pub fn move_mouse(&mut self, point: (f32, f32), scene: &Scene, devices: &[Device], order: &Order, threshold: f32) -> Effect {
+    pub fn move_mouse(&mut self, point: (f32, f32), scene: &Scene, devices: &[Device], threshold: f32) -> Effect {
         let before = self.mouse.replace(point);
         self.shows_hint = false;
         match &self.grab {
-            Some(Grab::Tab { device, start, grip, .. }) => {
-                let (device, left) = (*device, point.0 - grip);
+            Some(Grab::Tab { device, start, grip, before }) => {
+                let (device, left, before) = (*device, point.0 - grip, before.clone());
                 if self.lifted.is_none() && (point.0 - start).abs() < threshold {
                     return Effect::None;
                 }
@@ -162,7 +162,7 @@ impl State {
                 let left = left.clamp(edges[0] - 6.0, edges[devices.len() - 1] + 6.0);
                 self.lifted = Some((device, left));
                 self.list = None;
-                return self.arrange(device, tab_target(devices.len(), left), devices, order);
+                return self.arrange(device, tab_target(devices.len(), left), devices, &before);
             }
             Some(Grab::Slider(area)) => return Effect::Transparency(slider_value(area, point.0)),
             Some(Grab::Bar { scroller, start, from, speed }) => {
@@ -179,8 +179,8 @@ impl State {
         if is_same && !moves_mark { Effect::None } else { Effect::Draw }
     }
 
-    /// Moves a tab to another place and lets the others slide there.
-    fn arrange(&mut self, device: Device, to: usize, devices: &[Device], order: &Order) -> Effect {
+    /// Moves a tab to another place and lets the others slide there. `before` is the order before the mouse took the tab.
+    fn arrange(&mut self, device: Device, to: usize, devices: &[Device], before: &Order) -> Effect {
         let Some(from) = devices.iter().position(|other| *other == device).filter(|from| *from != to) else { return Effect::Draw };
         let edges = tab_edges(devices.len());
         let mut after = devices.to_vec();
@@ -196,8 +196,10 @@ impl State {
             }
         }
         self.animate(now);
-        let shown: Vec<_> = devices.iter().map(|device| device.segment()).collect();
-        Effect::Arrange(order.with_moved(&shown, from, to))
+        // Always from the old order, or a tab that comes back would have moved past segments without a tab.
+        let shown = before.sorted(devices.iter().map(|device| device.segment()).collect());
+        let from = shown.iter().position(|segment| *segment == device.segment()).unwrap_or(from);
+        Effect::Arrange(if from == to { before.clone() } else { before.with_moved(&shown, from, to) })
     }
 
     /// The places of the tabs at `now`. Returns whether some are still on their way.

@@ -356,7 +356,14 @@ struct PanelScene {
         let x = plot.x(age: age)
         // From top to bottom like the curves.
         let series = chart.isMirrored ? chart.series : chart.series.sorted { ($0.shares[index] ?? 0) > ($1.shares[index] ?? 0) }
-        let size = NSSize(width: 168, height: 36 + 20 * CGFloat(series.count))
+        let hasSamples = chart.series.contains { $0.stroke != .solid }
+        // Kilobits of a fast line have many digits.
+        let needed = series.map { series in
+            let value = series.value(index)
+            let unit = value.unit.isEmpty ? 0 : PanelCanvas.width(value.unit, PanelFont.small) + 3
+            return 26 + (hasSamples ? 24 : 0) + PanelCanvas.width(series.name, PanelFont.text) + 8 + PanelCanvas.width(value.number, PanelFont.bold) + unit
+        }
+        let size = NSSize(width: max(168, (needed.max() ?? 0).rounded(.up)), height: 36 + 20 * CGFloat(series.count))
         let isRight = x + 14 + size.width <= plot.right
         let frame = NSRect(x: (isRight ? x + 14 : x - 14 - size.width).rounded(), y: 36, width: size.width, height: size.height)
         canvas.layer += 1
@@ -370,7 +377,7 @@ struct PanelScene {
         for (row, series) in series.enumerated() {
             let top = frame.minY + 27 + 20 * CGFloat(row)
             var name = left
-            if chart.series.contains(where: { $0.stroke != .solid }) {
+            if hasSamples {
                 let line = [NSPoint(x: left + 1, y: top + 10), NSPoint(x: left + 15, y: top + 10)]
                 switch series.stroke {
                 case .solid: canvas.line(line, color, width: 2)

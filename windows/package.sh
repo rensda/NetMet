@@ -46,7 +46,11 @@ cp "$work/sensors/NetMetSensors.exe" "$work/PawnIO_setup.exe" "$build/"
 cp "../dist/windows-build/$target/release/NetMet.exe" "$work/WinSparkle-0.9.4/x64/Release/WinSparkle.dll" "$build/"
 # Notepad shows them, so give them Windows line endings.
 sed 's/$/\r/' ../LICENSE > "$build/LICENSE.txt"
-cat licenses/third-party.txt "$work/WinSparkle-0.9.4/COPYING" | tr -d '\r' | sed 's/$/\r/' > "$build/LICENSES-third-party.txt"
+{
+    cat licenses/third-party.txt "$work/WinSparkle-0.9.4/COPYING"
+    printf '\n\nexpat, which is part of WinSparkle:\n\n'
+    cat "$work/WinSparkle-0.9.4/COPYING.expat"
+} | tr -d '\r' | sed 's/$/\r/' > "$build/LICENSES-third-party.txt"
 x86_64-w64-mingw32-gcc -municode -mwindows -static -Os -s -Wall -Wextra -Werror -o "$build/helper.exe" installer/helper.c -lshlwapi
 
 mkdir -p ../dist/windows

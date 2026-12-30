@@ -5,7 +5,7 @@ useDefault = true
 [[rules]]
 id = "update-key"
 description = "Possibly a private update key"
-regex = '''(?:^|[^A-Za-z0-9+/])([A-Za-z0-9+/]{43}=)(?:$|[^A-Za-z0-9+/=])'''
+regex = '''(?:^|[^A-Za-z0-9+/])([A-Za-z0-9+/]{43}=)'''
 entropy = 4
 
 [[rules.allowlists]]
