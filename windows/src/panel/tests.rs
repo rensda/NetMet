@@ -847,7 +847,7 @@ fn the_mouse_reads_all_cores_at_one_moment() {
         let before = layout(&state);
         let cell = cores(&before)[2].area;
         let point = (cell.right - 12.0 * cell.width() / 60.0, cell.bottom - 20.0);
-        let effect = state.move_mouse(point, &before, &fixture.devices(), &Order::default(), 4.0);
+        let effect = state.move_mouse(point, &before, &fixture.devices(), 4.0);
         assert!(matches!(effect, Effect::Draw), "{effect:?}");
         let scene = layout(&state);
         assert_eq!(lines(&scene), 8);
