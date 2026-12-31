@@ -303,6 +303,8 @@ pub enum Act {
     Gpu(Id),
     /// Waits for new keys for the overlay.
     Record,
+    /// Fills the screen, or goes back to the size before.
+    Maximize,
     Slide,
     /// The bar of a scroller, with the number of units it moves per unit of the mouse.
     Scroll(Scroller, f32),
@@ -352,6 +354,7 @@ pub fn id(key: &str) -> i32 {
 
 #[derive(Default)]
 pub struct Scene {
+    pub width: f32,
     pub marks: Vec<Mark>,
     /// In reading order. Later ones lie on top.
     pub elements: Vec<Element>,

@@ -266,7 +266,7 @@ pub fn name_places(plot: &Plot, series: &[Series], widths: &[f32], left: f32) ->
                 && taken.iter().all(|other| (other - baseline).abs() >= ABOVE + BELOW)
         };
         // In small steps away from the curve, first above, then below.
-        let candidates = (0..300)
+        let candidates = (0..plot.area.height() as i32 + 50)
             .flat_map(|step| [(highest - DISTANCE - step as f32).floor(), (lowest + ABOVE + DISTANCE - BELOW + step as f32).ceil()]);
         taken.push(candidates.into_iter().find(|baseline| is_free(baseline)).unwrap_or(highest - DISTANCE));
     }
