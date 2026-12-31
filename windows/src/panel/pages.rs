@@ -679,6 +679,9 @@ fn chart_detail(facts: &Facts, device: Device) -> String {
     }
 }
 
+/// How wide the numbers on the left of a chart may be.
+const LABEL_WIDTH: f32 = 38.0;
+
 fn grid(b: &mut Builder, plot: &Plot, chart: &Chart, range: TimeRange) {
     let colors = b.colors;
     let area = plot.area;
@@ -699,7 +702,10 @@ fn grid(b: &mut Builder, plot: &Plot, chart: &Chart, range: TimeRange) {
     for (index, y) in plot.lines().into_iter().enumerate() {
         let color = if y == plot.zero() { colors.axis } else { colors.grid };
         b.block(Area { top: y, bottom: y + 1.0, ..area }, 0.0, color);
-        b.text_to(&chart.left.0[index], SMALL, false, (area.left - 10.0, y + 4.5), colors.dim);
+        // Kilobits of a fast line have up to seven digits.
+        let label = &chart.left.0[index];
+        let size = SMALL * (LABEL_WIDTH / b.width(label, SMALL, false)).min(1.0);
+        b.text_to(label, size, false, (area.left - 10.0, y + 4.5), colors.dim);
         if let Some((labels, _)) = &chart.right {
             b.text(&labels[index], SMALL, false, (area.right + 10.0, y + 4.5), colors.dim);
         }
@@ -815,6 +821,9 @@ fn extremes(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, chart: 
 /// The line that snaps to the measurement next to the mouse, with a box that tells its values.
 fn reading_mark(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, chart: &Chart, mouse: (f32, f32), gpu: Option<Id>) {
     const WIDTH: f32 = 168.0;
+    const MARGIN: f32 = 13.0;
+    /// Where the names start, behind the samples of the lines.
+    const NAMES: f32 = 24.0;
     if !(Area { right: plot.area.right + 1.0, bottom: plot.area.bottom + 1.0, ..plot.area }).contains(mouse) {
         return;
     }
@@ -832,19 +841,27 @@ fn reading_mark(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, cha
     }
 
     let height = 1.0 + 8.0 + 16.0 + 2.0 + 20.0 * chart.series.len() as f32 + 8.0 + 1.0;
-    let left = if x.round() + 14.0 + WIDTH > plot.area.right { x.round() - 14.0 - WIDTH } else { x.round() + 14.0 };
-    let area = Area::new(left, PAGE_TOP + 80.0, WIDTH, height);
-    b.block(area, 6.0, colors.panel);
-    b.frame(area, 6.0, 1.0, colors.tip_border);
-    let (left, right) = (area.left + 13.0, area.right - 13.0);
-    let when = chart::age_text(age, facts.history.range, facts.formatter);
-    b.text(&when, SMALL, false, (left, baseline(area.top + 9.0, 16.0, SMALL)), colors.dim);
     // The load is the lowest curve in the chart, so it comes last.
     let mut series: Vec<_> = chart.series.iter().collect();
     if !chart.is_mirrored {
         series.reverse();
     }
-    for (index, series) in series.into_iter().enumerate() {
+    let value = |name: &str| reading(facts, device, name, sample, gpu).unwrap_or(MISSING.into());
+    let rows: Vec<_> = series.into_iter().map(|series| (series, value(series.name))).collect();
+    let needed = |(series, value): &(&Series, String)| {
+        let (number, unit) = split(value);
+        let unit = if unit.is_empty() { 0.0 } else { b.width(unit, SMALL, false) + 3.0 };
+        2.0 * MARGIN + NAMES + b.width(series.name, NORMAL, false) + 8.0 + b.width(number, NORMAL, true) + unit
+    };
+    let width = rows.iter().map(needed).fold(WIDTH, f32::max).ceil();
+    let left = if x.round() + 14.0 + width > plot.area.right { x.round() - 14.0 - width } else { x.round() + 14.0 };
+    let area = Area::new(left, PAGE_TOP + 80.0, width, height);
+    b.block(area, 6.0, colors.panel);
+    b.frame(area, 6.0, 1.0, colors.tip_border);
+    let (left, right) = (area.left + MARGIN, area.right - MARGIN);
+    let when = chart::age_text(age, facts.history.range, facts.formatter);
+    b.text(&when, SMALL, false, (left, baseline(area.top + 9.0, 16.0, SMALL)), colors.dim);
+    for (index, (series, value)) in rows.into_iter().enumerate() {
         let top = area.top + 27.0 + 20.0 * index as f32;
         let line = baseline(top, 20.0, NORMAL);
         // Shorter dashes, so that the short sample still shows what they mean.
@@ -854,8 +871,7 @@ fn reading_mark(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, cha
             Dash::Dots(..) => Dash::Dots(1.5, 3.5),
         };
         b.curve(vec![(left + 1.0, top + 10.0), (left + 15.0, top + 10.0)], 2.0, dash, color);
-        b.text(series.name, NORMAL, false, (left + 24.0, line), colors.text);
-        let value = reading(facts, device, series.name, sample, gpu).unwrap_or(MISSING.into());
+        b.text(series.name, NORMAL, false, (left + NAMES, line), colors.text);
         let (number, unit) = split(&value);
         let end = if unit.is_empty() { right } else { b.text_to(unit, SMALL, false, (right, line), colors.dim) - 3.0 };
         b.text_to(number, NORMAL, true, (end, line), if number == MISSING { colors.dim } else { colors.text });
@@ -1015,7 +1031,7 @@ fn columns(b: &mut Builder, facts: &Facts, device: Device) {
         }
         Device::Power | Device::Board => {
             let (name, watts) = power(readings.power);
-            small_value(b, now, 0, 64.0, name, watts.map(|watts| value(&formatter.watts(watts))));
+            small_value(b, now, 0, 18.0, name, watts.map(|watts| value(&formatter.watts(watts))));
             b.title(DISPLAY, middle.left, middle.top);
             section_switch(b, facts, row(middle, 0), Section::Power, "In der Taskleiste");
         }

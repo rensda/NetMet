@@ -70,6 +70,14 @@ impl Order {
         }
     }
 
+    /// These segments in this order.
+    pub fn sorted(&self, mut segments: Vec<Segment>) -> Vec<Segment> {
+        let all = Segment::ALL.map(|segment| segment.0);
+        let order = self.0.as_deref().unwrap_or(&all);
+        segments.sort_by_key(|segment| order.iter().position(|other| other == segment));
+        segments
+    }
+
     /// For tests: these segments first, then the others.
     #[cfg(test)]
     pub fn starting_with(segments: &[Segment]) -> Self {

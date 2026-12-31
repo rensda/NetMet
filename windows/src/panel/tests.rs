@@ -568,8 +568,8 @@ fn the_slider_follows_mouse_and_keyboard() {
     let y = area.middle().1;
     let value = |effect: Effect| if let Effect::Transparency(value) = effect { value } else { panic!("{effect:?}") };
     assert_eq!(value(state.press((area.middle().0, y), &scene, &Order::default())), 45);
-    assert_eq!(value(state.move_mouse((area.right + 100.0, y), &scene, &fixture.devices(), &Order::default(), 4.0)), 90);
-    assert_eq!(value(state.move_mouse((0.0, y), &scene, &fixture.devices(), &Order::default(), 4.0)), 0);
+    assert_eq!(value(state.move_mouse((area.right + 100.0, y), &scene, &fixture.devices(), 4.0)), 90);
+    assert_eq!(value(state.move_mouse((0.0, y), &scene, &fixture.devices(), 4.0)), 0);
     state.release((0.0, y), &scene);
     state.focus_element(super::scene::id("transparency"), &scene);
     for (key, expected) in [(Key::Arrow(1.0, 0.0), 31), (Key::Arrow(0.0, 1.0), 29), (Key::PageUp, 40), (Key::PageDown, 20)] {
@@ -585,7 +585,7 @@ fn a_dragged_tab_rearranges_the_devices() {
     let start = middle(&scene, "tab:cpu");
     state.press(start, &scene, &fixture.look.order);
     let follow = |state: &mut State, fixture: &mut Fixture, x: f32| {
-        let effect = state.move_mouse((x, start.1), &fixture.scene(state), &fixture.devices(), &fixture.look.order, 4.0);
+        let effect = state.move_mouse((x, start.1), &fixture.scene(state), &fixture.devices(), 4.0);
         if let Effect::Arrange(order) = &effect {
             fixture.look.order = order.clone();
         }
@@ -620,11 +620,31 @@ fn a_dragged_tab_takes_only_its_own_segment_along() {
     let mut state = on(Page::Device(Device::Network));
     let scene = fixture.scene(&state);
     state.press(middle(&scene, "tab:memory"), &scene, &Order::default());
-    let Effect::Arrange(order) = state.move_mouse((0.0, 50.0), &scene, &fixture.devices(), &Order::default(), 4.0) else { panic!() };
+    let Effect::Arrange(order) = state.move_mouse((0.0, 50.0), &scene, &fixture.devices(), 4.0) else { panic!() };
     use crate::segments::Segment::*;
     let mut groups = [[Network], [Temperature], [Board], [Memory]];
     order.sort(&mut groups, |group| group);
     assert_eq!(groups, [[Memory], [Network], [Temperature], [Board]]);
+}
+
+#[test]
+fn a_tab_that_comes_back_changes_nothing() {
+    let mut fixture = Fixture::new();
+    fixture.readings.power = Some(Power::OnBattery(Some(12.4)));
+    for chosen in [Order::default(), Order::starting_with(&[crate::segments::Segment::Board])] {
+        fixture.look.order = chosen.clone();
+        let mut state = on(Page::Device(Device::Network));
+        let scene = fixture.scene(&state);
+        let start = middle(&scene, "tab:power");
+        state.press(start, &scene, &chosen);
+        for x in [start.0 - 120.0, start.0 - 300.0, start.0] {
+            let scene = fixture.scene(&state);
+            let effect = state.move_mouse((x, start.1), &scene, &fixture.devices(), 4.0);
+            let Effect::Arrange(order) = effect else { panic!("{x}") };
+            fixture.look.order = order;
+            assert_eq!(fixture.look.order == chosen, x == start.0, "{x}");
+        }
+    }
 }
 
 #[test]
@@ -803,7 +823,7 @@ fn long_names_come_as_a_hint() {
     let mut state = on(Page::Device(Device::Network));
     let scene = fixture.scene(&state);
     let point = scene.find("adapter:ethernet").unwrap().area.middle();
-    state.move_mouse(point, &scene, &fixture.devices(), &Order::default(), 4.0);
+    state.move_mouse(point, &scene, &fixture.devices(), 4.0);
     state.shows_hint = true;
     let name = "Ethernet mit einem sehr langen Namen (Intel(R) Ethernet Controller I226-V)";
     let is_shown = |scene: &Scene| scene.marks.iter().any(|mark| matches!(mark, Mark::Text { text, .. } if text == name));
@@ -962,6 +982,51 @@ fn a_line_break_in_a_name_does_not_stop_the_drawing() {
     for sign in ['\n', '\r', '\u{85}', '\u{2028}'] {
         fixture.adapters[0].name = format!("Zwei{sign}Zeilen");
         studio.draw(&fixture, &on(Page::Device(Device::Network)), 1.0);
+    }
+}
+
+#[test]
+fn long_values_do_not_run_into_anything() {
+    let studio = Studio { artist: Artist::new().unwrap(), ruler: Ruler::default() };
+    let measure = |text: &str, size: f32, bold: bool| studio.ruler.width(&studio.artist, text, size, bold);
+    let check = |fixture: &Fixture, state: &State| {
+        let scene = scene(&fixture.facts(), state, HEIGHT, &measure);
+        let texts = scene.marks.iter().filter_map(|mark| match mark {
+            Mark::Text { text, size, bold, place, .. } => Some((text, place.0, place.0 + measure(text, *size, *bold), place.1)),
+            _ => None,
+        });
+        let texts: Vec<_> = texts.collect();
+        for (index, one) in texts.iter().enumerate() {
+            assert!(one.1 >= 2.0, "{one:?} starts outside");
+            // The box with the values covers what is in the chart.
+            for other in texts[index + 1..].iter().filter(|other| other.3 == one.3) {
+                assert!(one.2 <= other.1 || other.2 <= one.1, "{one:?} and {other:?}");
+            }
+        }
+    };
+    for unit in BandwidthUnit::ALL.iter().map(|unit| unit.0) {
+        for factor in [1.0, 100.0, 2500.0] {
+            let mut fixture = Fixture::new();
+            fixture.look.bandwidth = unit;
+            for sample in &mut fixture.history.samples {
+                sample.network = sample.network.map(|rate| Rate { upload: rate.upload * factor, download: rate.download * factor });
+            }
+            for layout in [Layout::Separate, Layout::Combined] {
+                fixture.look.layout = layout;
+                let mut state = on(Page::Device(Device::Network));
+                let plot = fixture.scene(&state).plot.unwrap();
+                for share in [0.1, 0.55, 0.77, 1.0] {
+                    state.mouse = Some((plot.left + share * plot.width(), plot.middle().1));
+                    check(&fixture, &state);
+                }
+            }
+        }
+    }
+    let mut fixture = Fixture::new();
+    for power in [Power::PluggedIn(Some(136.2)), Power::PluggedIn(Some(0.0)), Power::PluggedIn(Some(-36.2)), Power::OnBattery(Some(112.4))]
+    {
+        fixture.readings.power = Some(power);
+        check(&fixture, &on(Page::Device(Device::Power)));
     }
 }
 
