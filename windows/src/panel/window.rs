@@ -69,7 +69,7 @@ pub struct Panel {
     history: Rc<Excerpt>,
     /// The drive letters, and the disks at the time they were looked up, because that is slow.
     letters: Vec<(u32, char)>,
-    letters_of: Vec<(String, u32)>,
+    letters_of: (u32, Vec<(String, u32)>),
     service: Service,
     starts_at_login: bool,
     dark: bool,
@@ -210,7 +210,7 @@ impl Panel {
                 miniatures_of: String::new(),
                 history: Rc::new(History::default().excerpt(TimeRange::One)),
                 letters: Vec::new(),
-                letters_of: Vec::new(),
+                letters_of: Default::default(),
                 service: Service::Unavailable,
                 starts_at_login: false,
                 dark,
@@ -311,6 +311,8 @@ impl App {
         panel.history = Rc::new(self.past.excerpt(self.time_range));
         panel.service = sensors::service();
         let disks: Vec<_> = self.disks.iter().map(|disk| (disk.id.clone(), disk.number)).collect();
+        // Windows can give a new disk its letter later.
+        let disks = (sources::present_letters(), disks);
         if panel.letters_of != disks {
             panel.letters = sources::drive_letters();
             panel.letters_of = disks;
@@ -477,7 +479,7 @@ impl App {
                     SetTimer(Some(window), HINT, HINT_DELAY, None);
                     GetSystemMetrics(SM_CXDRAG).max(4)
                 };
-                panel.state.move_mouse(point, scene, &devices, &order, threshold as f32 / panel.scale)
+                panel.state.move_mouse(point, scene, &devices, threshold as f32 / panel.scale)
             }
             WM_MOUSELEAVE => {
                 panel.tracks_mouse = false;

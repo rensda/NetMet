@@ -6,6 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::{ERROR_ACCESS_DISABLED_BY_POLICY, HMODULE, SetLastError};
 use windows::Win32::System::Diagnostics::Debug::{IMAGE_DIRECTORY_ENTRY_IAT, IMAGE_NT_HEADERS64};
 use windows::Win32::System::LibraryLoader::{
@@ -21,7 +22,10 @@ const KEY: Option<&str> = option_env!("NETMET_UPDATE_KEY");
 /// Only set in the automatic test, which installs the update without asking.
 const TEST_FEED: Option<&str> = option_env!("NETMET_FEED_URL");
 const FEED: &str = "https://github.com/rensda/NetMet/releases/latest/download/appcast-windows.xml";
-const DAY: c_int = 24 * 60 * 60;
+/// In seconds.
+const DAY: i64 = 24 * 60 * 60;
+/// How long to wait, in seconds, before looking again whether a check is due.
+pub const CHECK_INTERVAL: f64 = if TEST_FEED.is_some() { 10.0 } else { 3600.0 };
 /// WINSPARKLE_RETURN_ERROR in winsparkle.h.
 const ERROR: c_int = -1;
 
@@ -69,8 +73,8 @@ pub fn start() -> bool {
     call!("set_app_details", fn(*const u16, *const u16, *const u16), company.as_ptr(), app.as_ptr(), version.as_ptr());
     call!("set_registry_path", fn(*const c_char), c"Software\\NetMet\\WinSparkle".as_ptr());
     call!("set_lang", fn(*const c_char), c"de".as_ptr());
-    call!("set_automatic_check_for_updates", fn(c_int), 1);
-    call!("set_update_check_interval", fn(c_int), DAY);
+    // `check_if_due` does that: after a single failed check, for example without a network, WinSparkle never tries again.
+    call!("set_automatic_check_for_updates", fn(c_int), 0);
     // Without it, WinSparkle would hand the arguments from the feed to the installer.
     if call!("set_user_run_installer_callback", fn(unsafe extern "C" fn(*const u16) -> c_int), run_installer).is_none() {
         return false;
@@ -151,6 +155,19 @@ unsafe extern "system" fn query_info(request: *mut c_void, level: u32, buffer: *
     1
 }
 
+/// Checks once a day, in the background. WinSparkle only remembers checks that worked, so others are soon repeated.
+pub fn check_if_due() {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
+    if is_due(call!("get_last_check_time", fn() -> i64,).unwrap_or(-1), now) {
+        call!("check_update_without_ui", fn(),);
+    }
+}
+
+/// `last` is -1 if there was no check yet. It can be in the future if the clock was wrong.
+fn is_due(last: i64, now: i64) -> bool {
+    !(last..last.saturating_add(DAY)).contains(&now)
+}
+
 pub fn check() {
     call!("check_update_with_ui", fn(),);
 }
@@ -218,6 +235,14 @@ mod tests {
         assert_eq!(ask(&mut length), 1);
         assert_eq!(ask(&mut 19), 0, "too small");
         assert_eq!(&buffer[..length as usize + 1], FILE_NAME);
+    }
+
+    #[test]
+    fn updates_are_due_once_a_day() {
+        let now = 1_800_000_000;
+        for (last, expected) in [(-1, true), (now, false), (now - DAY + 1, false), (now - DAY, true), (now + 60, true), (i64::MAX, true)] {
+            assert_eq!(is_due(last, now), expected, "{last}");
+        }
     }
 
     #[test]

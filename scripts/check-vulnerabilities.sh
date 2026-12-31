@@ -61,11 +61,13 @@ fi
 "$tools/osv-scanner" scan source -L Package.resolved -L windows/Cargo.lock -L windows/sensors/packages.lock.json || report "The dependency scan failed or found a vulnerability."
 
 echo "== Secrets in the Git history"
-# Gitleaks reports no leaks if it cannot read the repository, so it has to find three throwaway keys and to see commits.
+# Gitleaks reports no leaks if it cannot read the repository, so it has to find four throwaway keys and to see commits.
 # On its own, it also skips what only a merge commit adds. "-m" shows that.
 all_commits='--full-history --all -m'
 git init --quiet "$tools/leak"
 echo "seed=$(openssl rand -base64 32)" > "$tools/leak/key"
+# Right behind the public key, which it has to ignore.
+{ cat windows/update-key.txt; openssl rand -base64 32; } > "$tools/leak/pair"
 echo "token = \"ghp_$(openssl rand -hex 18)\"" > "$tools/leak/token"
 git -C "$tools/leak" add .
 leak() { git -C "$tools/leak" -c user.name=test -c user.email=test@localhost "$@"; }
@@ -79,7 +81,7 @@ echo "token = \"glpat-$(openssl rand -hex 10)\"" > "$tools/leak/merged"
 leak add .
 leak commit --quiet --message merge
 "$tools/gitleaks" git "$tools/leak" --config .gitleaks.toml --log-opts="$all_commits" --no-banner --redact --verbose > "$tools/leak.txt" 2>&1 || true
-if ! grep -q 'RuleID: *update-key' "$tools/leak.txt" || ! grep -q 'RuleID: *github-pat' "$tools/leak.txt" ||
+if ! grep -q 'File: *key$' "$tools/leak.txt" || ! grep -q 'File: *pair$' "$tools/leak.txt" || ! grep -q 'RuleID: *github-pat' "$tools/leak.txt" ||
     ! grep -q 'RuleID: *gitlab-pat' "$tools/leak.txt"; then
     cat "$tools/leak.txt"
     report "The secret scan does not recognize a key."
