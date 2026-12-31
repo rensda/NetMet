@@ -36,7 +36,7 @@ Ein Klick auf die Anzeige öffnet den Leistungsmonitor. Ein Klick daneben oder E
 ![Der Leistungsmonitor von NetMet auf dem Mac mit Beispieldaten, links hell mit der Bandbreite der letzten Minute, rechts dunkel mit CPU und Temperatur der letzten 60 Minuten](docs/panel.png)
 
 - **Oben** steht je Gerät ein Reiter mit aktuellem Wert und kleinem Verlauf.
-- **In der Mitte** zeigt ein Diagramm den Verlauf des gewählten Geräts. Wie weit er zurückreicht, steht darüber zur Auswahl: 1, 5, 15, 30 oder 60 Minuten. Das gilt auch für die kleinen Verläufe in den Reitern. Steht die Maus im Diagramm, erscheinen die Werte zu diesem Zeitpunkt.
+- **In der Mitte** zeigt ein Diagramm den Verlauf des gewählten Geräts. Wie weit er zurückreicht, steht darüber zur Auswahl: 1, 5, 15, 30 oder 60 Minuten. Das gilt auch für die kleinen Verläufe in den Reitern. Die Zeile über dem Diagramm nennt zu jeder Kurve den kleinsten und den größten Messwert in diesem Zeitraum. Steht die Maus im Diagramm, erscheinen die Werte zu diesem Zeitpunkt.
 - **Darunter** stehen die genauen Werte und die Einstellungen des Geräts, zum Beispiel welche Netzwerkadapter und welche Laufwerke zählen. Neue Adapter und Laufwerke zählen automatisch mit.
 - **Unten** führen „Aussehen“, „Einheiten“, „Overlay“ und „System“ zu den übrigen Einstellungen. Ein zweiter Klick führt zurück zum Diagramm.
 
@@ -62,7 +62,7 @@ Neuere Werte sind anfangs aus, damit die Anzeige nach einem Update nicht plötzl
 
 Unter „Einheiten“ lassen sich alle Temperaturen zwischen Celsius und Fahrenheit umschalten und die Anzeige des Grafikspeichers zwischen GB und Prozent. Dort und über dem Diagramm lässt sich auch einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
 
-NetMet behält immer die Messungen der letzten 60 Minuten im Arbeitsspeicher, ein längerer Zeitraum ist nach dem Umschalten also sofort zu sehen. Nach einem Neustart von NetMet beginnt der Verlauf neu. Ab 5 Minuten fasst das Diagramm Messungen zu Mittelwerten zusammen, bei 5 Minuten über 1 Sekunde, bei 60 Minuten über 12 Sekunden. Kurze Spitzen fallen dort niedriger aus als bei 1 Minute.
+NetMet behält immer die Messungen der letzten 60 Minuten im Arbeitsspeicher, ein längerer Zeitraum ist nach dem Umschalten also sofort zu sehen. Nach einem Neustart von NetMet beginnt der Verlauf neu. Ab 5 Minuten fasst das Diagramm Messungen zu Mittelwerten zusammen, bei 5 Minuten über 1 Sekunde, bei 60 Minuten über 12 Sekunden. Kurze Spitzen fallen in der Kurve dort niedriger aus als bei 1 Minute. „Min“ und „Max“ über dem Diagramm kommen dagegen immer aus den einzelnen Messungen und können deshalb über oder unter der Kurve liegen.
 
 Reicht auf dem Mac der Platz in der Menüleiste nicht, blendet macOS die Anzeige aus. Dann NetMet im Programme-Ordner noch einmal öffnen: Der Leistungsmonitor erscheint, und einzelne Werte lassen sich ausschalten.
 

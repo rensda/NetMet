@@ -100,6 +100,31 @@ final class PanelHistoryTests: XCTestCase {
         XCTAssertEqual(Array(before.dropLast(2).suffix(290)), Array(after.filter { $0.time <= before[before.count - 3].time }.suffix(290)))
     }
 
+    func testExtremesAreSingleReadings() {
+        for range in TimeRange.allCases {
+            var history = PanelHistory(range: .sixty)
+            // The first spike is a second too old, the second one is short.
+            let newest = Int(range.seconds) + 10
+            for second in 0...newest { history.append(PanelSample(time: Double(second), cpu: second == 9 ? 1 : second == 11 ? 0.9 : second == 30 ? 0.1 : 0.5)) }
+            let shown = history.shown(in: range)
+            XCTAssertEqual(shown.extremes.cpu, 0.1...0.9, "\(range)")
+            XCTAssertNil(shown.extremes.memory)
+            if range == .sixty { XCTAssertLessThan(shown.samples.dropFirst(2).compactMap(\.cpu).max() ?? 1, 0.6) }
+        }
+    }
+
+    func testTheSumHasItsOwnExtremes() {
+        var history = PanelHistory()
+        history.append(PanelSample(time: 1, network: Rate(download: 10, upload: 1), disk: Rate(download: 3, upload: 4)))
+        history.append(PanelSample(time: 2, cpu: .nan))
+        history.append(PanelSample(time: 3, network: Rate(download: 2, upload: 7)))
+        let extremes = history.extremes
+        XCTAssertEqual([extremes.upload, extremes.download, extremes.traffic], [1...7, 2...10, 9...11])
+        XCTAssertEqual([extremes.read, extremes.written, extremes.cpu], [3...3, 4...4, nil])
+        history.forgetNetwork()
+        XCTAssertNil(history.extremes.traffic)
+    }
+
     func testLongRangesStillShowSleep() {
         var history = longHistory(interval: 1, count: 100)
         for second in 400..<500 { history.append(PanelSample(time: Double(second), cpu: 0)) }
@@ -188,6 +213,24 @@ final class PanelChartTests: XCTestCase {
         let chart = PanelChart(.disk, state([PanelSample(time: 1, disk: Rate(download: 500_000, upload: 800_000))]))
         XCTAssertEqual(chart.series.map(\.name), ["Liest", "Schreibt"])
         XCTAssertEqual(chart.series.map(\.shares), [[0.5], [0.8]])
+    }
+
+    func testExtremesHaveTheUnitsOfTheirCurves() {
+        var state = state([PanelSample(time: 1, network: Rate(download: 150_000, upload: 25_000), cpu: 0.08, videoMemory: 0.5, cpuTemperature: 50),
+                           PanelSample(time: 2, network: Rate(download: 25_000, upload: 50_000), cpu: 0.6, cpuTemperature: 92)])
+        func texts(_ device: PanelDevice) -> [String] {
+            PanelChart(device, state).series.map { series in series.extremes.map { "\(series.name) \($0.lowest.text) \($0.highest.text)" } ?? series.name }
+        }
+        XCTAssertEqual(texts(.network), ["Upload 200 kbit/s 400 kbit/s", "Download 200 kbit/s 1,2 Mbit/s"])
+        XCTAssertEqual(texts(.cpu), ["Auslastung 8 % 60 %", "Temperatur 50 °C 92 °C"])
+        XCTAssertEqual(PanelChart(.cpu, state).series[1].extremes?.highest.heat, .hot)
+        // Nothing was measured, and the size of the memory is unknown.
+        state.settings.videoMemoryUnit = .gigabytes
+        XCTAssertEqual(texts(.gpu), ["Auslastung", "VRAM"])
+        state.settings.videoMemoryUnit = .percent
+        XCTAssertEqual(texts(.gpu), ["Auslastung", "VRAM 50 % 50 %"])
+        state.settings.layout = .combined
+        XCTAssertEqual(texts(.network), ["Summe 600 kbit/s 1,4 Mbit/s"])
     }
 
     func testTheTemperatureHasAnAxisOfItsOwn() {

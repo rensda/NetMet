@@ -258,6 +258,23 @@ final class PanelSceneTests: XCTestCase {
         }
     }
 
+    /// The line with the lowest and highest values ends before the numbers of the right axis, however long it is.
+    func testExtremesFitAboveTheGrid() throws {
+        for (name, state) in Self.states() where state.page == nil {
+            let canvas = PanelCanvas(context: nil)
+            PanelScene(state: state, canvas: canvas).draw()
+            let item = canvas.items.first { $0.id == "extremes" }
+            if name == "network-empty" {
+                XCTAssertNil(item)
+                continue
+            }
+            let frame = try XCTUnwrap(item, name).frame
+            let grid = try XCTUnwrap(PanelScene.grid(state))
+            XCTAssertLessThanOrEqual(frame.maxX, grid.maxX, name)
+            XCTAssertLessThan(frame.maxY, grid.minY, name)
+        }
+    }
+
     func testGroupsStayInsideTheirCells() {
         for (name, state) in Self.states() where state.page != nil {
             let canvas = PanelCanvas(context: nil)
