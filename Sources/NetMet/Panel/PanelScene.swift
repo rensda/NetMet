@@ -351,7 +351,7 @@ struct PanelScene {
         var spoken: [String] = []
         for series in chart.series {
             guard let extremes = series.extremes else { continue }
-            parts.append((series.label, PanelColor.dim, false, parts.isEmpty ? 0 : 20))
+            parts.append((series.name, PanelColor.dim, false, parts.isEmpty ? 0 : 20))
             for (name, value) in [("Min", extremes.lowest), ("Max", extremes.highest)] {
                 parts.append((name, PanelColor.dim, false, 8))
                 parts.append((value.text, PanelColor.text(value.heat), true, 4))

@@ -783,8 +783,8 @@ fn bounds_of(facts: &Facts, device: Device, name: &str, gpu: Option<Id>) -> Boun
 fn extremes(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, chart: &Chart, gpu: Option<Id>) {
     const BETWEEN_CURVES: f32 = 20.0;
     let colors = b.colors;
-    // Every text with its color and the space in front of it.
-    let mut texts: Vec<(f32, String, u32)> = Vec::new();
+    // The space in front of a text, the text, whether it is bold, and its color.
+    let mut texts: Vec<(f32, String, bool, u32)> = Vec::new();
     let mut spoken = Vec::new();
     for series in &chart.series {
         let name = series.name;
@@ -793,18 +793,19 @@ fn extremes(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, chart: 
         let (Some(low), Some(high)) = (text(lowest), text(highest)) else { continue };
         let color = |value| colors.heat(if name == "Temperatur" { Heat::new(value) } else { Heat::Normal });
         spoken.push(format!("{name}: Minimum {low}, Maximum {high}"));
-        texts.push((if texts.is_empty() { 0.0 } else { BETWEEN_CURVES }, name.into(), colors.dim));
-        texts.push((8.0, "Min".into(), colors.dim));
-        texts.push((4.0, low, color(lowest)));
-        texts.push((8.0, "Max".into(), colors.dim));
-        texts.push((4.0, high, color(highest)));
+        texts.push((if texts.is_empty() { 0.0 } else { BETWEEN_CURVES }, name.into(), false, colors.dim));
+        texts.push((8.0, "Min".into(), false, colors.dim));
+        texts.push((4.0, low, true, color(lowest)));
+        texts.push((8.0, "Max".into(), false, colors.dim));
+        texts.push((4.0, high, true, color(highest)));
     }
     if texts.is_empty() {
         return;
     }
     let left = plot.area.left + 10.0;
     let space = plot.area.right - left;
-    let width = |b: &Builder, size: f32| texts.iter().map(|(gap, text, _)| gap * size / SMALL + b.width(text, size, false)).sum::<f32>();
+    let width =
+        |b: &Builder, size: f32| texts.iter().map(|(gap, text, bold, _)| gap * size / SMALL + b.width(text, size, *bold)).sum::<f32>();
     // Rates in a fixed unit can be very long. Then everything gets smaller.
     let mut size = SMALL;
     while size > 1.0 && width(b, size) > space {
@@ -812,8 +813,8 @@ fn extremes(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, chart: 
     }
     let line = plot.area.top - 14.0;
     let mut right = left;
-    for (gap, text, color) in &texts {
-        right = b.text(text, size, false, (right + gap * size / SMALL, line), *color);
+    for (gap, text, bold, color) in &texts {
+        right = b.text(text, size, *bold, (right + gap * size / SMALL, line), *color);
     }
     b.info("extremes", &spoken.join("; "), Area { left, top: line - 11.0, right, bottom: line + 4.0 });
 }
