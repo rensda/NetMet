@@ -94,7 +94,8 @@ final class PanelHistoryTests: XCTestCase {
 
     func testEveryCoreHasItsOwnMean() {
         var history = PanelHistory(range: .sixty)
-        for (index, cores) in [[], [0.5, 1], [1], [0.25]].enumerated() { history.append(PanelSample(time: Double(index), cores: cores)) }
+        let samples: [[Float]] = [[], [0.5, 1], [1], [0.25]]
+        for (index, cores) in samples.enumerated() { history.append(PanelSample(time: Double(index), cores: cores)) }
         XCTAssertEqual(history.shown(in: .fifteen).samples.map(\.cores), [[0.75, 1], [0.25]])
     }
 
