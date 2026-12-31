@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private var meter = RateMeter()
     private var diskMeter = RateMeter()
     private var cpuMeter = CPUMeter()
+    private var coreMeter = CoreMeter()
     private let memoryReader = MemoryReader()
     private let gpuReader = GPUReader()
     private let temperatureReader = TemperatureReader()
@@ -238,6 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         readings.power = powerReader.read()
         readings.recordLoads()
         sample.cpu = readings.cpu
+        sample.cores = coreMeter.update()
         sample.memory = readings.memory?.share
         sample.gpu = readings.gpu?.load
         sample.videoMemory = readings.gpu?.memory?.share

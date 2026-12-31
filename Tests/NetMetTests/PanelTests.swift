@@ -7,6 +7,14 @@ import XCTest
 /// Draws every page of the panel in light and dark mode. Saves the pictures if NETMET_PANEL_FOLDER is set.
 @MainActor
 final class PanelSceneTests: XCTestCase {
+    /// Some cores have much more to do than others.
+    private static func cores(_ count: Int, _ second: Int, load: Double) -> [Float] {
+        (0..<count).map { core in
+            let wave = 0.5 + 0.5 * sin(Double(second) / (3 + Double(core % 5)) + Double(core * core))
+            return Float(min(1, max(0, load * (core % 4 == 0 ? 3 : 0.7) * wave + (core == 5 ? 0.6 * wave : 0.01))))
+        }
+    }
+
     /// The same made up values as in the drafts of the panel.
     static func demo() -> PanelState {
         func random(_ index: Int, _ seed: Int) -> Double {
@@ -40,7 +48,7 @@ final class PanelSceneTests: XCTestCase {
                 time: Double(second),
                 network: isLast ? Rate(download: 150_000, upload: 8_750) : Rate(download: down(second) * 250_000, upload: up(second) * 187_500),
                 disk: isLast ? Rate(download: 0, upload: 800_000) : Rate(download: max(0, up(second) - 0.12) * 900_000, upload: disk(second) * 1_000_000),
-                cpu: isLast ? 0.08 : cpu(second) - 0.03, memory: isLast ? 0.43 : memory(second),
+                cpu: isLast ? 0.08 : cpu(second) - 0.03, cores: cores(12, second, load: isLast ? 0.08 : cpu(second) - 0.03), memory: isLast ? 0.43 : memory(second),
                 gpu: isLast ? 0.01 : max(0.01, gpu(second) * 1.1 - 0.02), videoMemory: 0.16 + 0.05 * bump(second, 35, 38, 46),
                 cpuTemperature: isLast ? 54 : 47 + 1.2 * sin(Double(second) / 7) + 6 * bump(second, 18, 24, 40), gpuTemperature: 45 + 6 * bump(second, 36, 42, 56),
                 power: isLast ? 8.4 : 6 + 14 * cpu(second)))
@@ -68,6 +76,7 @@ final class PanelSceneTests: XCTestCase {
         state.settings.videoMemoryUnit = .gigabytes
         state.settings.refreshRate = .one
         state.settings.timeRange = .one
+        state.settings.cpuView = .total
         state.settings.sections = Set(Section.allCases).subtracting([.power])
         state.adapters = [PanelSource(id: "en0", name: "WLAN", detail: "en0"), PanelSource(id: "en5", name: "Thunderbolt Ethernet", detail: "en5")]
         state.disks = [PanelSource(id: "1", name: "APPLE SSD AP0512Z", detail: "Macintosh HD"), PanelSource(id: "2", name: "Samsung PSSD T7", detail: "Backup")]
@@ -125,6 +134,31 @@ final class PanelSceneTests: XCTestCase {
                 if range == .fifteen { state.list = .timeRange }
                 if range == .sixty { state.mouse = NSPoint(x: 300, y: 300) }
             }
+        }
+        add("cpu-cores") {
+            $0.device = .cpu
+            $0.settings.cpuView = .cores
+        }
+        // In the third chart of the second row.
+        add("cpu-cores-readout") {
+            $0.device = .cpu
+            $0.settings.cpuView = .cores
+            $0.mouse = NSPoint(x: 400, y: 300)
+        }
+        for count in [8, 14, 32, 64, 128] {
+            add("cpu-cores-\(count)") { state in
+                state.device = .cpu
+                state.settings.cpuView = .cores
+                state.history = PanelHistory()
+                for second in 0...60 { state.history.append(PanelSample(time: Double(second), cpu: 0.2, cores: cores(count, second, load: count == 32 ? 2 : 0.3))) }
+                if count == 128 { state.mouse = NSPoint(x: 300, y: 300) }
+            }
+        }
+        add("cpu-cores-missing") { state in
+            state.device = .cpu
+            state.settings.cpuView = .cores
+            state.history = PanelHistory()
+            state.history.append(PanelSample(time: 0))
         }
         add("network-drag") {
             $0.order = $0.order(moving: .cpu, to: 0)
@@ -305,8 +339,31 @@ final class PanelSceneTests: XCTestCase {
         expected.formUnion(VideoMemoryUnit.allCases.map { PanelChoice.videoMemoryUnit($0).id })
         expected.formUnion(TimeRange.allCases.map { PanelChoice.timeRange($0).id })
         expected.formUnion(RefreshRate.allCases.map { PanelChoice.refreshRate($0).id })
+        expected.formUnion(CPUView.allCases.map { PanelChoice.cpuView($0).id })
         XCTAssertEqual(choices, expected)
         XCTAssertEqual(sections, Set(Section.allCases.map(\.rawValue)))
+    }
+
+    func testTheMouseReadsACore() throws {
+        var state = Self.demo()
+        state.device = .cpu
+        state.settings.cpuView = .cores
+        func scene() -> PanelCanvas {
+            let canvas = PanelCanvas(context: nil)
+            PanelScene(state: state, canvas: canvas).draw()
+            return canvas
+        }
+        XCTAssertEqual(scene().items.filter { $0.id.hasPrefix("core.") }.map(\.label), (1...12).map { "Kern \($0)" })
+        XCTAssertTrue(scene().runs.contains { $0.text == "jeweils 0 bis 100 %" })
+        XCTAssertFalse(scene().items.contains { $0.id == "chart" })
+        // The middle of the chart is half a minute ago.
+        let chart = PanelCores(count: 12).chart(6)
+        let mouse = NSPoint(x: chart.midX + 1, y: 1 + PanelScene.tabHeight + chart.midY)
+        XCTAssertEqual(PanelScene.grid(state)?.contains(mouse), true)
+        state.mouse = mouse
+        let value = PercentFormatter.string(Double(state.history.samples[30].cores[6]))
+        XCTAssertTrue(scene().runs.contains { $0.text == "Kern 7, vor 30 s: \(value)" }, "\(scene().runs.map(\.text))")
+        XCTAssertEqual(scene().items.first { $0.id == "core.7" }?.value, value)
     }
 
     func testTheLastValueOfTheDisplayStaysOn() {

@@ -358,6 +358,21 @@ enum VideoMemoryUnit: String, MenuChoice {
     }
 }
 
+/// What the panel shows of the CPU over time.
+enum CPUView: String, MenuChoice {
+    case total, cores
+
+    static let defaultsKey = "cpuView"
+    static let standard = total
+
+    var title: String {
+        switch self {
+        case .total: "Gesamt"
+        case .cores: "Kerne"
+        }
+    }
+}
+
 /// What the menu bar shows. At least one stays on, or there would be nothing left to click.
 enum Section: String, CaseIterable {
     case network, disk, cpu, memory, gpu, videoMemory, cpuTemperature, gpuTemperature, power

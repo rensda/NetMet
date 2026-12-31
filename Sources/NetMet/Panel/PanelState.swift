@@ -91,6 +91,7 @@ enum PanelChoice: Equatable {
     case design(Design), icons(IconSet), layout(Layout), graph(GraphStyle), colors(ColorScheme)
     case font(FontStyle), size(FontSize), weight(FontWeight)
     case bandwidthUnit(BandwidthUnit), temperatureUnit(TemperatureUnit), videoMemoryUnit(VideoMemoryUnit), refreshRate(RefreshRate), timeRange(TimeRange)
+    case cpuView(CPUView)
 
     private var value: any MenuChoice {
         switch self {
@@ -107,6 +108,7 @@ enum PanelChoice: Equatable {
         case .videoMemoryUnit(let value): value
         case .refreshRate(let value): value
         case .timeRange(let value): value
+        case .cpuView(let value): value
         }
     }
 
@@ -158,6 +160,7 @@ struct PanelSettings: Equatable {
     var videoMemoryUnit = VideoMemoryUnit.current
     var refreshRate = RefreshRate.current
     var timeRange = TimeRange.current
+    var cpuView = CPUView.current
     var sections = Section.visible()
 
     func contains(_ choice: PanelChoice) -> Bool {
@@ -176,6 +179,7 @@ struct PanelSettings: Equatable {
         case .videoMemoryUnit(let value): value == videoMemoryUnit
         case .refreshRate(let value): value == refreshRate
         case .timeRange(let value): value == timeRange
+        case .cpuView(let value): value == cpuView
         }
     }
 }
@@ -318,6 +322,9 @@ extension PanelState {
         guard let index = devices.firstIndex(of: device) else { return order }
         return order.moving(from: index, to: place, in: devices.map { [$0.segment] })
     }
+
+    /// Whether the cores take the place of the big chart.
+    var showsCores: Bool { page == nil && device == .cpu && settings.cpuView == .cores }
 
     // MARK: Values
 
