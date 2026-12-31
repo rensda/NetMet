@@ -726,6 +726,76 @@ fn the_reading_mark_tells_minutes_in_long_ranges() {
     assert!(has(plot.right, "jetzt"));
 }
 
+/// The texts of the line above the chart, with their colors.
+fn extremes_line(scene: &Scene) -> Vec<(String, u32)> {
+    let line = scene.plot.unwrap().top - 14.0;
+    let left = scene.plot.unwrap().left;
+    let texts = scene.marks.iter().filter_map(|mark| match mark {
+        Mark::Text { text, place, color, .. } if place.1 == line && (left..left + 500.0).contains(&place.0) => Some((text.clone(), *color)),
+        _ => None,
+    });
+    texts.collect()
+}
+
+#[test]
+fn the_extremes_stand_above_the_chart() {
+    let mut fixture = Fixture::new();
+    let mut history = History::default();
+    let rate = |download, upload| Some(Rate { download, upload });
+    for (time, network, share, celsius) in [(0.0, rate(125_000.0, 1_250.0), 0.05, 54.0), (1.0, rate(12_500.0, 25_000.0), 0.6, 91.0)] {
+        let gpus = vec![GpuSample { id: GPU, load: Some(share), memory: Some(0.25), temperature: None }];
+        history.push(Sample { time, network, cpu: Some(share), cpu_temperature: Some(celsius), gpus, ..Default::default() });
+    }
+    fixture.history = history.excerpt(TimeRange::One);
+    let line = |fixture: &Fixture, device| {
+        let texts = extremes_line(&fixture.scene(&on(Page::Device(device))));
+        texts.into_iter().map(|text| text.0).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(line(&fixture, Device::Network), "Upload Min 10 kbit/s Max 200 kbit/s Download Min 100 kbit/s Max 1,0 Mbit/s");
+    assert_eq!(line(&fixture, Device::Cpu), "Auslastung Min 5 % Max 60 % Temperatur Min 54 °C Max 91 °C");
+    assert_eq!(line(&fixture, Device::Gpu), "Auslastung Min 5 % Max 60 % VRAM Min 3,0 GB Max 3,0 GB");
+    let scene = fixture.scene(&on(Page::Device(Device::Cpu)));
+    let spoken = "Auslastung: Minimum 5 %, Maximum 60 %; Temperatur: Minimum 54 °C, Maximum 91 °C";
+    assert_eq!(scene.find("extremes").unwrap().name, spoken);
+    // Only the high temperature stands out.
+    let texts = extremes_line(&scene);
+    let color = |wanted: &str| texts.iter().find(|text| text.0 == wanted).unwrap().1;
+    assert!(color("60 %") == color("54 °C") && color("91 °C") != color("54 °C"));
+
+    fixture.look.layout = Layout::Combined;
+    fixture.look.temperature = TemperatureUnit::Fahrenheit;
+    fixture.look.video_memory = VideoMemoryUnit::Percent;
+    assert_eq!(line(&fixture, Device::Network), "Summe Min 300 kbit/s Max 1,0 Mbit/s");
+    assert!(line(&fixture, Device::Cpu).ends_with("Temperatur Min 129 °F Max 196 °F"));
+    assert!(line(&fixture, Device::Gpu).ends_with("VRAM Min 25 % Max 25 %"));
+    // Nothing was measured there.
+    for device in [Device::Disk, Device::Memory] {
+        assert_eq!(line(&fixture, device), "");
+        assert!(!has(&fixture.scene(&on(Page::Device(device))), "extremes"));
+    }
+}
+
+#[test]
+fn the_extremes_always_fit() {
+    let mut fixture = Fixture::new();
+    let mut history = History::default();
+    for (time, bytes) in [(0.0, 1_100_000_000.0), (1.0, 1_250_000_000.0)] {
+        history.push(Sample { time, network: Some(Rate { download: bytes, upload: bytes }), ..Default::default() });
+    }
+    for history in [fixture.history, history.excerpt(TimeRange::One)] {
+        fixture.history = history;
+        for unit in [BandwidthUnit::Automatic, BandwidthUnit::Kilobits] {
+            fixture.look.bandwidth = unit;
+            for device in fixture.devices() {
+                let scene = fixture.scene(&on(Page::Device(device)));
+                let Some(element) = scene.find("extremes") else { continue };
+                let plot = scene.plot.unwrap();
+                assert!(element.area.right <= plot.right && element.area.bottom < plot.top, "{device:?} {unit:?}: {:?}", element.area);
+            }
+        }
+    }
+}
+
 #[test]
 fn long_names_come_as_a_hint() {
     let mut fixture = Fixture::new();
@@ -828,6 +898,17 @@ fn every_page_can_be_drawn() {
         }
     };
     scenes.push((Box::new(crowded), on(Page::Device(Device::Network))));
+
+    let fast = |fixture: &mut Fixture| {
+        let mut history = History::default();
+        for second in 0..=60 {
+            let bytes = 1.25e9 * (0.8 + 0.2 * (f64::from(second) / 5.0).sin());
+            history.push(Sample { time: f64::from(second), network: Some(Rate { download: bytes, upload: bytes }), ..Default::default() });
+        }
+        fixture.history = history.excerpt(TimeRange::One);
+        fixture.look.bandwidth = BandwidthUnit::Kilobits;
+    };
+    scenes.push((Box::new(fast), on(Page::Device(Device::Network))));
 
     let hour = |fixture: &mut Fixture| *fixture = Fixture { dark: fixture.dark, ..Fixture::new().with_range(TimeRange::Sixty) };
     let list = State { list: Some(List::Range), hover: Some("range:30".into()), ..on(Page::Device(Device::Network)) };

@@ -55,13 +55,7 @@ impl Sample {
             return (*only).clone();
         }
         let of = |value: fn(&Sample) -> Option<f64>| mean(samples.iter().map(|sample| value(sample)));
-        let mut ids: Vec<Id> = Vec::new();
-        for gpu in samples.iter().flat_map(|sample| &sample.gpus) {
-            if !ids.contains(&gpu.id) {
-                ids.push(gpu.id);
-            }
-        }
-        let gpus = ids.into_iter().map(|id| {
+        let gpus = gpu_ids(samples).into_iter().map(|id| {
             let of = |value: fn(&GpuSample) -> Option<f64>| {
                 mean(samples.iter().flat_map(|sample| &sample.gpus).filter(|gpu| gpu.id == id).map(value))
             };
@@ -80,6 +74,75 @@ impl Sample {
     }
 }
 
+/// The lowest and the highest one of some values.
+pub type Bounds = Option<(f64, f64)>;
+
+fn bounds(values: impl Iterator<Item = Option<f64>>) -> Bounds {
+    values.flatten().filter(|value| value.is_finite()).fold(None, |bounds, value| {
+        let (lowest, highest) = bounds.unwrap_or((value, value));
+        Some((lowest.min(value), highest.max(value)))
+    })
+}
+
+/// The lowest and highest single readings of a range. Averages would hide short peaks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Extremes {
+    pub upload: Bounds,
+    pub download: Bounds,
+    /// Both directions together. Their extremes can be at different times, so it is not the sum of those.
+    pub traffic: Bounds,
+    pub read: Bounds,
+    pub written: Bounds,
+    pub cpu: Bounds,
+    pub cpu_temperature: Bounds,
+    pub memory: Bounds,
+    pub gpus: Vec<GpuExtremes>,
+    pub power: Bounds,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuExtremes {
+    pub id: Id,
+    pub load: Bounds,
+    pub memory: Bounds,
+    pub temperature: Bounds,
+}
+
+/// Every graphics card in the samples, once.
+fn gpu_ids(samples: &[&Sample]) -> Vec<Id> {
+    let mut ids: Vec<Id> = Vec::new();
+    for gpu in samples.iter().flat_map(|sample| &sample.gpus) {
+        if !ids.contains(&gpu.id) {
+            ids.push(gpu.id);
+        }
+    }
+    ids
+}
+
+impl Extremes {
+    fn new(samples: &[&Sample]) -> Self {
+        let of = |value: fn(&Sample) -> Option<f64>| bounds(samples.iter().map(|sample| value(sample)));
+        let gpus = gpu_ids(samples).into_iter().map(|id| {
+            let of = |value: fn(&GpuSample) -> Option<f64>| {
+                bounds(samples.iter().flat_map(|sample| &sample.gpus).filter(|gpu| gpu.id == id).map(value))
+            };
+            GpuExtremes { id, load: of(|gpu| gpu.load), memory: of(|gpu| gpu.memory), temperature: of(|gpu| gpu.temperature) }
+        });
+        Self {
+            upload: of(|sample| sample.network.map(|rate| rate.upload)),
+            download: of(|sample| sample.network.map(|rate| rate.download)),
+            traffic: of(|sample| sample.network.map(|rate| rate.total())),
+            read: of(|sample| sample.disk.map(|rate| rate.download)),
+            written: of(|sample| sample.disk.map(|rate| rate.upload)),
+            cpu: of(|sample| sample.cpu),
+            cpu_temperature: of(|sample| sample.cpu_temperature),
+            memory: of(|sample| sample.memory),
+            gpus: gpus.collect(),
+            power: of(|sample| sample.power),
+        }
+    }
+}
+
 /// What the panel shows of the history.
 pub struct Excerpt {
     /// Oldest first.
@@ -87,6 +150,8 @@ pub struct Excerpt {
     pub range: TimeRange,
     /// Points further apart than this, in seconds, are not connected.
     pub gap: f64,
+    /// Of the single readings, also where the samples are averages.
+    pub extremes: Extremes,
 }
 
 impl Excerpt {
@@ -121,14 +186,17 @@ impl History {
     pub fn excerpt(&self, range: TimeRange) -> Excerpt {
         let part = range.seconds() / POINTS;
         let is_exact = range == TimeRange::One;
-        let mut excerpt = Excerpt { samples: Vec::new(), range, gap: if is_exact { GAP } else { GAP.max(3.0 * part) } };
+        let mut excerpt =
+            Excerpt { samples: Vec::new(), range, gap: if is_exact { GAP } else { GAP.max(3.0 * part) }, extremes: Extremes::default() };
         let samples: Vec<&Sample> = self.samples.iter().collect();
         // The newest one always stands for itself, so that the curves end at the current values.
         let Some((newest, others)) = samples.split_last() else { return excerpt };
+        let start = newest.time - range.seconds();
+        excerpt.extremes = Extremes::new(&samples[samples.partition_point(|sample| sample.time < start)..]);
         excerpt.samples.push((*newest).clone());
         for group in others.chunk_by(|a, b| !is_exact && (a.time / part).floor() == (b.time / part).floor()).rev() {
             let sample = Sample::average(group);
-            let is_older = sample.time <= newest.time - range.seconds();
+            let is_older = sample.time <= start;
             excerpt.samples.push(sample);
             // The last one before the start is needed, so that the curves reach the left edge.
             if is_older {
@@ -221,6 +289,66 @@ mod tests {
         assert_eq!(first.gpus.iter().map(|gpu| (gpu.id, gpu.load)).collect::<Vec<_>>(), [((0, 1), Some(0.75)), ((0, 2), Some(1.0))]);
         assert_eq!((excerpt.samples[1].cpu, excerpt.samples[1].memory), (None, Some(0.3)));
         assert_eq!(excerpt.samples[2].cpu, Some(1.0));
+    }
+
+    #[test]
+    fn extremes_are_single_readings_of_the_range() {
+        let mut history = History::default();
+        for second in 0..=3600 {
+            // One second above and one below all others, both long averaged away, and one before the shorter ranges.
+            let cpu = match second {
+                100 => 0.9,
+                3000 => 0.8,
+                3100 => 0.1,
+                _ => 0.5,
+            };
+            history.push(Sample { time: f64::from(second), cpu: Some(cpu), ..Default::default() });
+        }
+        let of = |range| history.excerpt(range).extremes.cpu;
+        assert_eq!(of(TimeRange::Sixty), Some((0.1, 0.9)));
+        assert_eq!(of(TimeRange::Fifteen), Some((0.1, 0.8)));
+        assert_eq!(of(TimeRange::Five), Some((0.5, 0.5)));
+        let averages = history.excerpt(TimeRange::Sixty).samples;
+        assert!(averages.iter().all(|sample| sample.cpu.is_some_and(|cpu| cpu > 0.4 && cpu < 0.6)));
+    }
+
+    #[test]
+    fn extremes_leave_out_what_is_older_than_the_range() {
+        let mut history = History::default();
+        for (time, cpu) in [(0.0, 1.0), (10.0, 0.4), (70.0, 0.2)] {
+            history.push(Sample { time, cpu: Some(cpu), ..Default::default() });
+        }
+        assert_eq!(history.excerpt(TimeRange::One).extremes.cpu, Some((0.2, 0.4)));
+        history.push(Sample { time: 70.5, cpu: Some(0.3), ..Default::default() });
+        // The sample at 10 seconds is still there for the left edge of the curve.
+        let excerpt = history.excerpt(TimeRange::One);
+        assert_eq!((excerpt.samples[0].cpu, excerpt.extremes.cpu), (Some(0.4), Some((0.2, 0.3))));
+    }
+
+    #[test]
+    fn extremes_leave_out_what_is_missing() {
+        let gpu = |id, load| GpuSample { id: (0, id), load, ..Default::default() };
+        let mut history = History::default();
+        assert_eq!(history.excerpt(TimeRange::One).extremes, Extremes::default());
+        let rate = |download, upload| Some(Rate { download, upload });
+        history.push(Sample {
+            time: 0.0,
+            network: rate(9.0, 1.0),
+            cpu: Some(f64::NAN),
+            gpus: vec![gpu(1, Some(0.5))],
+            ..Default::default()
+        });
+        history.push(Sample { time: 1.0, cpu: Some(0.0), gpus: vec![gpu(1, None), gpu(2, Some(1.0))], ..Default::default() });
+        history.push(Sample { time: 2.0, network: rate(2.0, 5.0), gpus: vec![gpu(1, Some(0.1))], ..Default::default() });
+        let extremes = history.excerpt(TimeRange::One).extremes;
+        assert_eq!((extremes.download, extremes.upload), (Some((2.0, 9.0)), Some((1.0, 5.0))));
+        // Neither 3 nor 14.
+        assert_eq!(extremes.traffic, Some((7.0, 10.0)));
+        assert_eq!((extremes.cpu, extremes.memory, extremes.read), (Some((0.0, 0.0)), None, None));
+        assert_eq!(
+            extremes.gpus.iter().map(|gpu| (gpu.id, gpu.load)).collect::<Vec<_>>(),
+            [((0, 1), Some((0.1, 0.5))), ((0, 2), Some((1.0, 1.0)))]
+        );
     }
 
     #[test]
