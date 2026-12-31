@@ -14,7 +14,7 @@ public struct CPUMeter {
     }
 
     // mach_host_self() hands out a new reference on every call, so keep one.
-    private let host = mach_host_self()
+    static let host = mach_host_self()
     private var previous: Ticks?
     private var load: Double?
 
@@ -42,12 +42,42 @@ public struct CPUMeter {
         var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
         let result = withUnsafeMutablePointer(to: &info) { pointer in
             pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics(host, HOST_CPU_LOAD_INFO, $0, &count)
+                host_statistics(Self.host, HOST_CPU_LOAD_INFO, $0, &count)
             }
         }
         guard result == KERN_SUCCESS else { return nil }
         let (user, system, idle, nice) = info.cpu_ticks
         return Ticks(busy: user &+ system &+ nice, idle: idle)
+    }
+}
+
+/// Reads the load of every single core between two calls.
+public struct CoreMeter {
+    private var meters: [CPUMeter] = []
+
+    public init() {}
+
+    /// From 0 to 1, in the order of macOS. Empty until there are two readings.
+    public mutating func update() -> [Float] { update(Self.readTicks()) }
+
+    mutating func update(_ ticks: [CPUMeter.Ticks]) -> [Float] {
+        if meters.count != ticks.count { meters = ticks.map { _ in CPUMeter() } }
+        let loads = ticks.indices.map { meters[$0].update(ticks[$0]) }
+        // One without any ticks yet has done nothing.
+        return loads.contains { $0 != nil } ? loads.map { Float($0 ?? 0) } : []
+    }
+
+    private static func readTicks() -> [CPUMeter.Ticks] {
+        var cores: natural_t = 0
+        var info: processor_info_array_t?
+        var count: mach_msg_type_number_t = 0
+        guard host_processor_info(CPUMeter.host, PROCESSOR_CPU_LOAD_INFO, &cores, &info, &count) == KERN_SUCCESS, let info else { return [] }
+        // The memory belongs to the caller.
+        defer { vm_deallocate(mach_task_self_, vm_address_t(bitPattern: info), vm_size_t(count) * vm_size_t(MemoryLayout<integer_t>.stride)) }
+        return (0..<Int(cores)).map { core in
+            func ticks(_ state: Int32) -> UInt32 { UInt32(bitPattern: info[core * Int(CPU_STATE_MAX) + Int(state)]) }
+            return CPUMeter.Ticks(busy: ticks(CPU_STATE_USER) &+ ticks(CPU_STATE_SYSTEM) &+ ticks(CPU_STATE_NICE), idle: ticks(CPU_STATE_IDLE))
+        }
     }
 }
 

@@ -205,7 +205,7 @@ struct PanelScene {
     }
 
     /// Areas and lines, interrupted where values are missing.
-    private func draw(_ series: PanelChart.Series, color: NSColor, width: CGFloat, opacity: CGFloat, base: CGFloat, point: (Int, Double) -> NSPoint) {
+    func draw(_ series: PanelChart.Series, color: NSColor, width: CGFloat, opacity: CGFloat, base: CGFloat, point: (Int, Double) -> NSPoint) {
         for run in PanelChart.runs(series.shares, isAfterGap: state.history.isAfterGap) {
             let points = run.compactMap { index in series.shares[index].map { point(index, $0) } }
             guard let first = points.first, let last = points.last else { continue }
@@ -240,8 +240,10 @@ struct PanelScene {
         // Both light up 8 points beyond their ends, with 12 points in between.
         let rangeRight = start(rate.name, right: Self.width - Self.margin) - 28
         head(state.device.title, state.subtitle(of: state.device), limit: start(range.name, right: rangeRight) - 16)
+        if state.device == .cpu { cpuViews() }
         dropDown(.timeRange, range.name, right: rangeRight, y: 13, icon: .history)
         dropDown(.refreshRate, rate.name, right: Self.width - Self.margin, y: 13, icon: .timer)
+        if state.showsCores { return cores() }
         canvas.shifted(y: Self.headHeight) { plot() }
     }
 
@@ -266,6 +268,7 @@ struct PanelScene {
     /// Where the grid of the chart is, in the coordinates of the panel.
     static func grid(_ state: PanelState) -> NSRect? {
         guard state.page == nil else { return nil }
+        if state.showsCores { return PanelCores.frame.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
         return PanelPlot(hasRightAxis: PanelChart(state.device, state).right != nil).frame.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll + headHeight)
     }
 
@@ -384,6 +387,12 @@ struct PanelScene {
         canvas.text(text, x: x, baseline: y, font, PanelColor.dim, align: align)
     }
 
+    func text(age: Double) -> String {
+        guard state.history.range == .one else { return TimeRange.text(age: Int(age.rounded())) }
+        let seconds = PanelAxis.text(state.settings.refreshRate == .half ? (age * 2).rounded() / 2 : age.rounded(), locale: state.locale)
+        return seconds == "0" ? "jetzt" : "vor \(seconds) s"
+    }
+
     /// The values under the mouse.
     private func readout(_ chart: PanelChart, _ index: Int, plot: PanelPlot, color: NSColor) {
         let age = state.history.ages[index]
@@ -404,10 +413,7 @@ struct PanelScene {
         canvas.fill(frame, PanelColor.readout, radius: 6)
         canvas.border(frame, PanelColor.readoutBorder, radius: 6)
         let (left, right) = (frame.minX + 13, frame.maxX - 13)
-        let isHalf = state.settings.refreshRate == .half && state.history.range == .one
-        let seconds = PanelAxis.text(isHalf ? (age * 2).rounded() / 2 : age.rounded(), locale: state.locale)
-        let time = state.history.range != .one ? TimeRange.text(age: Int(age.rounded())) : seconds == "0" ? "jetzt" : "vor \(seconds) s"
-        canvas.text(time, x: left, baseline: PanelFont.baseline(PanelFont.small, top: frame.minY + 9, height: 16), PanelFont.small, PanelColor.dim)
+        canvas.text(text(age: age), x: left, baseline: PanelFont.baseline(PanelFont.small, top: frame.minY + 9, height: 16), PanelFont.small, PanelColor.dim)
         for (row, series) in series.enumerated() {
             let top = frame.minY + 27 + 20 * CGFloat(row)
             var name = left

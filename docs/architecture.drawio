@@ -25,7 +25,7 @@
         <mxCell id="mach" value="Mach-Kernel" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="src">
           <mxGeometry x="20" y="36" width="180" height="62" as="geometry"/>
         </mxCell>
-        <mxCell id="mach-text" value="host_statistics (CPU),&#xa;host_statistics64 (RAM)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="mach">
+        <mxCell id="mach-text" value="host_statistics(64),&#xa;host_processor_info" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="mach">
           <mxGeometry x="0" y="26" width="180" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="disk" value="Festplatten" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="src">
@@ -79,7 +79,7 @@
         <mxCell id="core" value="NetMetCore" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
           <mxGeometry x="20" y="116" width="840" height="66" as="geometry"/>
         </mxCell>
-        <mxCell id="core-text" value="Messen: NetworkCounters, AdapterNames, DiskCounters, DiskNames, CPUMeter, MemoryReader, GPUReader, TemperatureReader, PowerReader&#xa;Aufbereiten: RateMeter, RateHistory, RateFormatter, PercentFormatter, GigabyteFormatter, TemperatureFormatter, WattFormatter, Selection" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="core">
+        <mxCell id="core-text" value="Messen: NetworkCounters, AdapterNames, DiskCounters, DiskNames, CPU-/CoreMeter, MemoryReader, GPUReader, TemperatureReader, PowerReader&#xa;Aufbereiten: RateMeter, RateHistory, RateFormatter, PercentFormatter, GigabyteFormatter, TemperatureFormatter, WattFormatter, Selection" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="core">
           <mxGeometry x="0" y="28" width="840" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="look" value="Look" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=23;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">

@@ -174,12 +174,30 @@ final class SystemLoadTests: XCTestCase {
         XCTAssertEqual(meter.update(.init(busy: 0, idle: 0)), 0.25)
     }
 
+    func testEveryCoreHasItsOwnShare() {
+        var meter = CoreMeter()
+        XCTAssertEqual(meter.update([.init(busy: 0, idle: 0), .init(busy: 50, idle: 50)]), [])
+        XCTAssertEqual(meter.update([.init(busy: 25, idle: 75), .init(busy: 150, idle: 50)]), [0.25, 1])
+        XCTAssertEqual(meter.update([.init(busy: 50, idle: 100)]), [], "Another number of cores starts anew")
+        XCTAssertEqual(meter.update([.init(busy: 60, idle: 110)]), [0.5])
+        XCTAssertEqual(meter.update([.init(busy: 0, idle: 0), .init(busy: 5, idle: 5)]), [])
+        XCTAssertEqual(meter.update([.init(busy: 10, idle: 0), .init(busy: 5, idle: 5)]), [1, 0], "A core without new ticks keeps its place")
+        XCTAssertEqual(meter.update([]), [])
+    }
+
     func testLiveValuesArePlausible() throws {
         var meter = CPUMeter()
         _ = meter.update()
+        var coreMeter = CoreMeter()
+        _ = coreMeter.update()
         Thread.sleep(forTimeInterval: 0.5)
         let cpu = try XCTUnwrap(meter.update())
         XCTAssertTrue((0...1).contains(cpu))
+        let cores = coreMeter.update()
+        XCTAssertEqual(cores.count, ProcessInfo.processInfo.processorCount)
+        XCTAssertTrue(cores.allSatisfy { (0...1).contains($0) }, "\(cores)")
+        // Both readings are not from exactly the same moment.
+        XCTAssertEqual(Double(cores.reduce(0, +)) / Double(cores.count), cpu, accuracy: 0.15)
         let memory = try XCTUnwrap(MemoryReader().read())
         XCTAssertEqual(memory.total, ProcessInfo.processInfo.physicalMemory)
         XCTAssertTrue((0.05...1).contains(memory.share), "\(memory)")

@@ -10,7 +10,7 @@ use crate::draw::{Loads, Readings};
 use crate::gpu::{Gpu, Id};
 use crate::history::{Bounds, Excerpt, GpuSample, Sample};
 use crate::icons::{Icon, IconSet};
-use crate::look::{Choice, Colors, Design, Graph, Layout, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
+use crate::look::{Choice, Colors, CpuView, Design, Graph, Layout, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
 use crate::measure::{BandwidthUnit, Formatter, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
 use crate::overlay::MAX_TRANSPARENCY;
 use crate::sensors::{self, Service};
@@ -47,6 +47,9 @@ pub struct Facts<'a> {
     pub look: &'a Look,
     pub formatter: &'a Formatter,
     pub refresh: Refresh,
+    pub cpu_view: CpuView,
+    /// Whether the cores in Windows are threads.
+    pub has_threads: bool,
     pub adapters: &'a [Adapter],
     pub hidden_adapters: &'a look::List,
     pub disks: &'a [Disk],
@@ -569,6 +572,14 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32) {
     b.block(well, 0.0, colors.well);
     b.block(Area { top: well.bottom - 1.0, ..well }, 0.0, colors.border);
     chart_head(b, facts, device);
+    let mouse = b.state.mouse.filter(|_| b.state.list.is_none() && b.state.lifted.is_none() && b.state.pressed.is_none());
+    // A scrolled chart reaches below the tabs.
+    let mouse = mouse.filter(|mouse| b.scene.page.contains(*mouse)).map(|(x, y)| (x, y + scroll));
+    if device == Device::Cpu && facts.cpu_view == CpuView::Cores {
+        core_charts(b, facts, mouse);
+        columns(b, facts, device);
+        return;
+    }
 
     let gpu = facts.gpu(b.state).map(|gpu| gpu.id);
     let chart = Chart::new(facts, device, gpu);
@@ -604,12 +615,74 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32) {
             b.dot((raster.right, plot.y(*share, series.is_downwards)), 3.0, color, Some((2.0, colors.well)));
         }
     }
-    let mouse = b.state.mouse.filter(|_| b.state.list.is_none() && b.state.lifted.is_none() && b.state.pressed.is_none());
-    // A scrolled chart reaches below the tabs.
-    if let Some((x, y)) = mouse.filter(|mouse| b.scene.page.contains(*mouse)) {
-        reading_mark(b, facts, device, &plot, &chart, (x, y + scroll), gpu);
+    if let Some(mouse) = mouse {
+        reading_mark(b, facts, device, &plot, &chart, mouse, gpu);
     }
     columns(b, facts, device);
+}
+
+/// A small chart for every core.
+fn core_charts(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>) {
+    let colors = b.colors;
+    let history = facts.history;
+    let area = Area { left: LEFT, top: PAGE_TOP + 52.0, right: RIGHT, bottom: PAGE_TOP + 318.0 };
+    let (cells, text) = chart::cells(history.samples.last().map_or(0, |sample| sample.cores.len()), &area);
+    if cells.is_empty() {
+        const NOTHING: &str = "gerade kein Messwert";
+        b.centered(NOTHING, NORMAL, false, area, colors.dim);
+        b.info("cores", NOTHING, area);
+        return;
+    }
+    b.scene.plot = Some(area);
+    let plot = |cell: &Area| Plot { area: Area { top: cell.top + text, ..*cell }, is_mirrored: false, span: history.range.seconds() };
+    let kind = if facts.has_threads { "Thread" } else { "Kern" };
+    let load = |sample: &Sample, index: usize| sample.cores.get(index).map(|load| f64::from(*load));
+    let shown = |sample: &Sample, index| load(sample, index).map_or(MISSING.into(), percent);
+    // The core below the mouse and the measurement next to it.
+    let marked = mouse.and_then(|mouse| {
+        let index = cells.iter().position(|cell| plot(cell).area.contains(mouse))?;
+        Some((index, &history.samples[chart::nearest(history, &plot(&cells[index]), mouse.0)?]))
+    });
+
+    // The longest texts decide for all cells, so that nothing changes with the values.
+    let space = cells[0].width() - b.width("100 %", SMALL, true) - 6.0;
+    let fits_name = b.width(&format!("{kind} {}", cells.len()), SMALL, false) <= space;
+    let fits_number = b.width(&cells.len().to_string(), SMALL, false) <= space;
+    for (index, cell) in cells.iter().enumerate() {
+        let number = (index + 1).to_string();
+        let name = format!("{kind} {number}");
+        let value = shown(marked.map_or(&history.samples[history.samples.len() - 1], |marked| marked.1), index);
+        if text > 0.0 {
+            let line = baseline(cell.top, text, SMALL);
+            b.text_to(&value, SMALL, true, (cell.right, line), colors.text);
+            if fits_name || fits_number {
+                b.text(if fits_name { &name } else { &number }, SMALL, false, (cell.left, line), colors.dim);
+            }
+        }
+        let plot = plot(cell);
+        b.frame(plot.area, 0.0, 1.0, colors.grid);
+        b.block(Area::new(plot.area.left, plot.lines()[2], plot.area.width(), 1.0), 0.0, colors.grid);
+        b.scene.marks.push(Mark::Clip(plot.area));
+        let series = Series { width: 1.25, ..Series::new("", history, |sample| load(sample, index), 1.0) };
+        curve(b, &plot, &series, device_color(Device::Cpu, colors), plot.zero());
+        if let Some((_, sample)) = marked {
+            let x = plot.x(history.now() - sample.time).clamp(plot.area.left, plot.area.right - 1.0);
+            let line = Area { left: x, right: x + 1.0, ..plot.area };
+            b.scene.marks.push(Mark::Block { area: line, radius: 0.0, color: colors.text, alpha: 0.7 });
+        }
+        b.scene.marks.push(Mark::Unclip);
+        b.info(&format!("core:{number}"), &format!("{name}: {value}"), *cell);
+    }
+
+    let times = chart::times(history.range);
+    let line = area.bottom + 20.0;
+    b.text(&times[0], SMALL, false, (area.left, line), colors.dim);
+    b.text_to(&times[times.len() - 1], SMALL, false, (area.right, line), colors.dim);
+    let middle = marked.map_or("jeweils 0 bis 100 %".into(), |(index, sample)| {
+        let when = chart::age_text(history.now() - sample.time, history.range, facts.formatter);
+        format!("{kind} {}, {when}: {}", index + 1, shown(sample, index))
+    });
+    b.text(&middle, SMALL, false, (area.middle().0 - b.width(&middle, SMALL, false) / 2.0, line), colors.dim);
 }
 
 fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
@@ -619,6 +692,11 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
     let title = describe(device).1;
     let right = b.text(title, LARGE, true, (LEFT, line), colors.text);
     b.info("title", title, Area::new(LEFT, top, right - LEFT, 24.0));
+    if device == Device::Cpu {
+        let fields = fields("view", facts.cpu_view, &titles::<CpuView>(), Action::CpuView);
+        let widths = b.group_widths(&fields);
+        b.group(Area::new(right + 16.0, top, widths.iter().sum(), 26.0), "view", fields, &widths, true);
+    }
 
     let refresh = title_of(facts.refresh).0;
     let width = b.choice_width(refresh, true);

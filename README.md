@@ -37,6 +37,7 @@ Ein Klick auf die Anzeige öffnet den Leistungsmonitor. Ein Klick daneben oder E
 
 - **Oben** steht je Gerät ein Reiter mit aktuellem Wert und kleinem Verlauf.
 - **In der Mitte** zeigt ein Diagramm den Verlauf des gewählten Geräts. Wie weit er zurückreicht, steht darüber zur Auswahl: 1, 5, 15, 30 oder 60 Minuten. Das gilt auch für die kleinen Verläufe in den Reitern. Die Zeile über dem Diagramm nennt zu jeder Kurve den kleinsten und den größten Messwert in diesem Zeitraum. Steht die Maus im Diagramm, erscheinen die Werte zu diesem Zeitpunkt.
+- **Neben dem Titel „CPU“** lässt sich von „Gesamt“ auf „Kerne“ umschalten. Dann zeigt jeder Kern seine eigene Auslastung mit eigenem Verlauf im gewählten Zeitraum. Steht die Maus in einem der Verläufe, zeigen alle Kerne die Werte zu diesem Zeitpunkt. Kleinsten und größten Messwert nennt nur „Gesamt“.
 - **Darunter** stehen die genauen Werte und die Einstellungen des Geräts, zum Beispiel welche Netzwerkadapter und welche Laufwerke zählen. Neue Adapter und Laufwerke zählen automatisch mit.
 - **Unten** führen „Aussehen“, „Einheiten“, „Overlay“ und „System“ zu den übrigen Einstellungen. Ein zweiter Klick führt zurück zum Diagramm.
 
@@ -141,7 +142,7 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 
 **Bandbreite:** Der Verkehr der angehakten Adapter: WLAN, Ethernet und USB-Tethering, auch im lokalen Netz. Die Einheit ist wählbar. Bei „Automatisch“ (kbit/s, Mbit/s oder Gbit/s, auf Wunsch kB/s, MB/s oder GB/s) richtet sie sich nach dem höchsten Wert der letzten 10 Sekunden, bei getrennter Anzeige für Upload und Download einzeln. VPN-Verkehr wird nicht doppelt gezählt.
 
-**CPU:** Die Auslastung aller Kerne zusammen.
+**CPU:** Die Auslastung aller Kerne zusammen, im Leistungsmonitor auf Wunsch auch die jedes einzelnen Kerns. Die Kerne stehen dort in der Reihenfolge, in der macOS sie meldet.
 
 **RAM:** Belegter Speicher wie in der Aktivitätsanzeige, also ohne Dateicache.
 
@@ -159,7 +160,7 @@ Temperaturen, GPU-Werte und Watt kommen aus Schnittstellen, die Apple nicht doku
 
 Unter Windows gilt abweichend:
 
-- **CPU:** Die Auslastung aller Kerne nach `GetSystemTimes`, bei mehreren Prozessorgruppen (mehr als 64 logische Prozessoren) über alle Gruppen summiert. Der Task-Manager kann andere Werte zeigen.
+- **CPU:** Die Auslastung aller Kerne nach `GetSystemTimes`, bei mehreren Prozessorgruppen (mehr als 64 logische Prozessoren) über alle Gruppen summiert. Der Task-Manager kann andere Werte zeigen. Bearbeitet ein Kern zwei Threads zugleich (Hyper-Threading, SMT), steht bei „Kerne“ wie im Task-Manager jeder logische Prozessor für sich, beschriftet mit „Thread“ statt „Kern“.
 - **RAM:** „In Verwendung“ wie im Task-Manager.
 - **Festplatte:** Alle eingebauten und angeschlossenen Laufwerke, im Leistungsmonitor mit ihren Laufwerksbuchstaben. Ein Speicherplatz steht dort als ein Laufwerk. Eingebundene Images stehen dort nicht, denn sie liegen auf anderen Laufwerken. Die Auswahl gilt, solange Windows das Laufwerk als dasselbe Gerät erkennt; an einem anderen Anschluss kann es als neues zählen. Zählt Windows nicht mit, ist der Wert ausgeblendet.
 - **GPU:** Die Auslastung des am stärksten beschäftigten Teils der Grafikkarte.

@@ -12,6 +12,8 @@ struct PanelSample: Equatable {
     var disk: Rate?
     /// Shares from 0 to 1.
     var cpu: Double?
+    /// Of every single core. Empty if there was no value.
+    var cores: [Float] = []
     var memory: Double?
     var gpu: Double?
     var videoMemory: Double?
@@ -33,8 +35,12 @@ extension PanelSample {
             guard let download = mean({ rate($0)?.download }), let upload = mean({ rate($0)?.upload }) else { return nil }
             return Rate(download: download, upload: upload)
         }
+        let cores = (0..<(samples.map(\.cores.count).max() ?? 0)).map { core in
+            let loads = samples.compactMap { sample -> Float? in core < sample.cores.count ? sample.cores[core] : nil }
+            return loads.reduce(0, +) / Float(loads.count)
+        }
         self.init(time: samples.reduce(0) { $0 + $1.time } / Double(samples.count), interval: max(interval, samples.map(\.interval).max() ?? 0),
-                  network: meanRate { $0.network }, disk: meanRate { $0.disk }, cpu: mean { $0.cpu }, memory: mean { $0.memory }, gpu: mean { $0.gpu },
+                  network: meanRate { $0.network }, disk: meanRate { $0.disk }, cpu: mean { $0.cpu }, cores: cores, memory: mean { $0.memory }, gpu: mean { $0.gpu },
                   videoMemory: mean { $0.videoMemory }, cpuTemperature: mean { $0.cpuTemperature }, gpuTemperature: mean { $0.gpuTemperature }, power: mean { $0.power })
     }
 }

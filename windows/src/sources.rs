@@ -18,7 +18,10 @@ use windows::Win32::System::Ioctl::{
     IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
 };
 use windows::Win32::System::Power::{CallNtPowerInformation, SYSTEM_BATTERY_STATE, SystemBatteryState};
-use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::SystemInformation::{
+    GetLogicalProcessorInformationEx, GlobalMemoryStatusEx, MEMORYSTATUSEX, RelationProcessorCore,
+};
+use windows::Win32::System::SystemServices::LTP_PC_SMT;
 use windows::Win32::System::Threading::{GetActiveProcessorGroupCount, GetSystemTimes};
 use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE, SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION};
 use windows::core::{HSTRING, Owned};
@@ -191,13 +194,12 @@ fn ask<T>(device: HANDLE, code: u32, query: Option<&STORAGE_PROPERTY_QUERY>, ans
 
 /// Of all processors together.
 pub fn cpu_ticks() -> Option<Ticks> {
-    // SAFETY: Plain call.
-    let groups = unsafe { GetActiveProcessorGroupCount() };
     // With more than 64 processors, Windows splits them into groups, and GetSystemTimes only sees one of these.
-    if groups > 1
-        && let Some(ticks) = (0..groups).map(group_ticks).collect::<Option<Vec<_>>>()
+    // SAFETY: Plain call.
+    if unsafe { GetActiveProcessorGroupCount() } > 1
+        && let Some(ticks) = core_ticks()
     {
-        return Some(Ticks { busy: ticks.iter().map(|ticks| ticks.busy).sum(), idle: ticks.iter().map(|ticks| ticks.idle).sum() });
+        return Some(sum(&ticks));
     }
     let [mut idle, mut kernel, mut user] = [FILETIME::default(); 3];
     // SAFETY: All three pointers are valid.
@@ -207,7 +209,39 @@ pub fn cpu_ticks() -> Option<Ticks> {
     Some(Ticks { busy: (value(kernel) + value(user)).saturating_sub(value(idle)), idle: value(idle) })
 }
 
-fn group_ticks(group: u16) -> Option<Ticks> {
+fn sum(ticks: &[Ticks]) -> Ticks {
+    Ticks { busy: ticks.iter().map(|ticks| ticks.busy).sum(), idle: ticks.iter().map(|ticks| ticks.idle).sum() }
+}
+
+/// Of every logical processor.
+pub fn core_ticks() -> Option<Vec<Ticks>> {
+    // SAFETY: Plain call.
+    let groups = unsafe { GetActiveProcessorGroupCount() };
+    Some((0..groups).map(group_ticks).collect::<Option<Vec<_>>>()?.concat())
+}
+
+/// Whether a core runs more than one thread, so that Windows counts it several times.
+pub fn has_threads() -> bool {
+    let mut size = 0;
+    // SAFETY: Without a buffer, it only returns the size.
+    let _ = unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut size) };
+    let mut entries = vec![0u64; size.div_ceil(8) as usize];
+    // SAFETY: The buffer is valid, aligned and as long as `size` says.
+    if unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, Some(entries.as_mut_ptr().cast()), &mut size) }.is_err() {
+        return false;
+    }
+    // One entry for every core. Its size is in the upper half of the first number, and the second one starts with the flags.
+    let mut rest = &entries[..];
+    while let [head, flags, ..] = rest {
+        if flags & u64::from(LTP_PC_SMT) != 0 {
+            return true;
+        }
+        rest = rest.get((head >> 32) as usize / 8..).filter(|_| head >> 32 >= 8).unwrap_or_default();
+    }
+    false
+}
+
+fn group_ticks(group: u16) -> Option<Vec<Ticks>> {
     // Missing in the `windows` crate. The first buffer holds the number of the group.
     windows::core::link!("ntdll.dll" "system" fn NtQuerySystemInformationEx(class: i32, input: *const c_void, input_size: u32, output: *mut c_void, output_size: u32, length: *mut u32) -> NTSTATUS);
     const PROCESSOR_PERFORMANCE: i32 = 8;
@@ -227,10 +261,12 @@ fn group_ticks(group: u16) -> Option<Ticks> {
     };
     let count = length as usize / size_of::<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>();
     let processors = processors.get(..count).filter(|processors| status == NTSTATUS(0) && !processors.is_empty())?;
-    let sum = |value: fn(&SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION) -> i64| processors.iter().map(value).sum::<i64>() as u64;
-    let idle = sum(|processor| processor.IdleTime);
     // The kernel time includes the idle time.
-    Some(Ticks { busy: sum(|processor| processor.KernelTime + processor.UserTime).saturating_sub(idle), idle })
+    let ticks = processors.iter().map(|SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION { IdleTime, KernelTime, UserTime, .. }| Ticks {
+        busy: (KernelTime + UserTime - IdleTime).max(0) as u64,
+        idle: *IdleTime as u64,
+    });
+    Some(ticks.collect())
 }
 
 /// "Used" as in the Task Manager.
@@ -273,16 +309,23 @@ mod tests {
         }
     }
 
-    /// Only PCs with more than one group use `group_ticks`, but it has to work with a single one, too.
+    /// Only PCs with more than one group use their sum, but it has to be right with a single one, too.
     #[test]
     fn processor_groups_add_up() {
         // SAFETY: Plain call.
         if unsafe { GetActiveProcessorGroupCount() } != 1 {
             return;
         }
-        let (all, group) = (cpu_ticks().unwrap(), group_ticks(0).unwrap());
+        let (all, group) = (cpu_ticks().unwrap(), sum(&core_ticks().unwrap()));
         let share = (group.busy + group.idle) as f64 / (all.busy + all.idle) as f64;
         assert!((0.99..1.01).contains(&share), "{share}");
+    }
+
+    #[test]
+    fn every_logical_processor_counts() {
+        println!("threads: {}", has_threads());
+        let cores = core_ticks().unwrap();
+        assert_eq!(cores.len(), std::thread::available_parallelism().unwrap().get());
     }
 
     #[test]

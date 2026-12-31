@@ -134,6 +134,25 @@ impl CpuMeter {
     }
 }
 
+/// The load of every core between two readings.
+#[derive(Default)]
+pub struct CoreMeter(Vec<CpuMeter>);
+
+impl CoreMeter {
+    /// Shares from 0 to 1. Empty until there are two readings of the same cores.
+    pub fn update(&mut self, now: &[Ticks]) -> Vec<f32> {
+        if self.0.len() != now.len() {
+            self.0 = now.iter().map(|_| CpuMeter::default()).collect();
+        }
+        let loads: Vec<_> = self.0.iter_mut().zip(now).map(|(meter, now)| meter.update(*now)).collect();
+        if loads.iter().all(Option::is_none) {
+            return Vec::new();
+        }
+        // One without any ticks yet has done nothing.
+        loads.into_iter().map(|load| load.unwrap_or_default() as f32).collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Memory {
     /// In bytes.
@@ -437,6 +456,18 @@ mod tests {
         assert_eq!(meter.update(Ticks { busy: 100, idle: 100 }), None);
         assert_eq!(meter.update(Ticks { busy: 125, idle: 175 }), Some(0.25));
         assert_eq!(meter.update(Ticks { busy: 125, idle: 175 }), Some(0.25), "no new ticks keep the last value");
+    }
+
+    #[test]
+    fn every_core_has_its_own_share() {
+        let mut meter = CoreMeter::default();
+        let mut update = |ticks: &[(u64, u64)]| meter.update(&ticks.iter().map(|&(busy, idle)| Ticks { busy, idle }).collect::<Vec<_>>());
+        assert!(update(&[(100, 100), (0, 0), (5, 5)]).is_empty());
+        assert_eq!(update(&[(125, 175), (100, 0), (5, 5)]), [0.25, 1.0, 0.0]);
+        assert_eq!(update(&[(125, 175), (100, 100), (10, 5)]), [0.25, 0.0, 1.0], "no new ticks keep the last value");
+        assert!(update(&[(200, 200), (200, 200)]).is_empty(), "other cores start anew");
+        assert_eq!(update(&[(300, 200), (200, 300)]), [1.0, 0.0]);
+        assert!(update(&[]).is_empty());
     }
 
     #[test]

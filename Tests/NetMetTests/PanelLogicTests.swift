@@ -92,6 +92,24 @@ final class PanelHistoryTests: XCTestCase {
         ])
     }
 
+    func testEveryCoreHasItsOwnMean() {
+        var history = PanelHistory(range: .sixty)
+        let samples: [[Float]] = [[], [0.5, 1], [1], [0.25]]
+        for (index, cores) in samples.enumerated() { history.append(PanelSample(time: Double(index), cores: cores)) }
+        XCTAssertEqual(history.shown(in: .fifteen).samples.map(\.cores), [[0.75, 1], [0.25]])
+    }
+
+    func testCoresFillTheirPlace() {
+        for (count, columns) in [(1, 1), (8, 4), (10, 5), (12, 4), (14, 5), (16, 4), (24, 6), (32, 8)] { XCTAssertEqual(PanelCores(count: count).columns, columns, "\(count)") }
+        for count in 1...256 {
+            let layout = PanelCores(count: count)
+            for core in 0..<count {
+                XCTAssertTrue(PanelCores.frame.insetBy(dx: -0.01, dy: -0.01).contains(layout.cell(core)), "\(core) of \(count)")
+                XCTAssertGreaterThanOrEqual(min(layout.chart(core).width, layout.chart(core).height), 8, "\(core) of \(count)")
+            }
+        }
+    }
+
     func testFinishedMeansDoNotChange() {
         var history = longHistory(interval: 1, count: 2000)
         let before = history.shown(in: .thirty).samples
