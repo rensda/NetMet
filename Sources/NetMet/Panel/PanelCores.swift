@@ -77,12 +77,21 @@ extension PanelScene {
         }
         let shown = marked ?? samples.count - 1
 
+        // Without enough space only the number stays, then nothing. The longest texts decide, so that all cores look the same.
+        let space = layout.cell(0).width - PanelCanvas.width(state.percent(1).text, PanelFont.smallBold) - 6
+        let name = ["Kern ", ""].first { PanelCanvas.width("\($0)\(count)", PanelFont.small) <= space }
+
         var hint = "jeweils 0 bis 100 %"
         for core in 0..<count {
             let shares: [Double?] = samples.map { core < $0.cores.count ? Double($0.cores[core]) : nil }
             let value = state.percent(shares[shown])
             let chart = layout.chart(core)
-            if layout.hasText { text("Kern", core + 1, value.isMissing ? value.number : value.text, in: layout.cell(core)) }
+            if layout.hasText {
+                let cell = layout.cell(core)
+                let baseline = PanelFont.baseline(PanelFont.small, top: cell.minY, height: PanelCores.textHeight)
+                if let name { canvas.text("\(name)\(core + 1)", x: cell.minX, baseline: baseline, PanelFont.small, PanelColor.dim) }
+                canvas.text(value.isMissing ? value.number : value.text, x: cell.maxX, baseline: baseline, PanelFont.smallBold, PanelColor.text, align: .right)
+            }
             canvas.fill(NSRect(x: chart.minX, y: chart.midY.rounded(), width: chart.width, height: 1), PanelColor.grid)
             if let marked {
                 canvas.fill(NSRect(x: x(marked, in: chart) - 0.5, y: chart.minY, width: 1, height: chart.height), PanelColor.text.withAlphaComponent(0.7))
@@ -102,15 +111,5 @@ extension PanelScene {
         canvas.text(history.range.marks.first ?? "", x: frame.minX, baseline: baseline, PanelFont.small, PanelColor.dim)
         canvas.text(hint, x: frame.midX, baseline: baseline, PanelFont.small, hovered == nil ? PanelColor.dim : PanelColor.text, align: .center)
         canvas.text(history.range.marks.last ?? "", x: frame.maxX, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right)
-    }
-
-    /// The name goes first if there is not enough space, then the number.
-    private func text(_ name: String, _ number: Int, _ value: String, in cell: NSRect) {
-        let baseline = PanelFont.baseline(PanelFont.small, top: cell.minY, height: PanelCores.textHeight)
-        let space = cell.width - PanelCanvas.width(value, PanelFont.smallBold) - 6
-        if let title = ["\(name) \(number)", "\(number)"].first(where: { PanelCanvas.width($0, PanelFont.small) <= space }) {
-            canvas.text(title, x: cell.minX, baseline: baseline, PanelFont.small, PanelColor.dim)
-        }
-        canvas.text(value, x: cell.maxX, baseline: baseline, PanelFont.smallBold, PanelColor.text, align: .right)
     }
 }
