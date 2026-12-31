@@ -91,7 +91,7 @@ struct PanelHistory: Equatable {
     /// What this Mac has reported at least once.
     private(set) var reported: Set<Extra> = []
     /// Only if `samples` are means, which are lower than the highest reading. See `extremes`.
-    private var measured: PanelExtremes?
+    private(set) var measured: PanelExtremes?
 
     mutating func append(_ sample: PanelSample) {
         // The clock never runs backwards, but two refreshes can fall on the same moment.
