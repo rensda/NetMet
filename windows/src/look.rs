@@ -325,6 +325,18 @@ impl TimeRange {
     }
 }
 
+/// What the chart of the CPU shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CpuView {
+    Total,
+    Cores,
+}
+
+impl Choice for CpuView {
+    const KEY: &'static str = "cpuView";
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[(Self::Total, "total", "Gesamt"), (Self::Cores, "cores", "Kerne")];
+}
+
 impl Choice for BandwidthUnit {
     const KEY: &'static str = "bandwidthUnit";
     const ALL: &'static [(Self, &'static str, &'static str)] = &[

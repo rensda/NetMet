@@ -5,7 +5,7 @@ use super::*;
 use crate::draw::{Artist, Image, Readings, tests::look};
 use crate::gpu::Gpu;
 use crate::history::{Excerpt, GpuSample, History, Sample};
-use crate::look::{self, Choice, Colors, Design, Graph, Layout, Look, Refresh, Section, TimeRange, VideoMemoryUnit};
+use crate::look::{self, Choice, Colors, CpuView, Design, Graph, Layout, Look, Refresh, Section, TimeRange, VideoMemoryUnit};
 use crate::measure::{BandwidthUnit, ByteCounters, Formatter, Memory, Power, Rate, TemperatureUnit};
 use crate::sensors::{Sensors, Service};
 use crate::sources::{Adapter, Disk};
@@ -17,6 +17,8 @@ struct Fixture {
     history: Excerpt,
     look: Look,
     refresh: Refresh,
+    cpu_view: CpuView,
+    has_threads: bool,
     adapters: Vec<Adapter>,
     hidden_adapters: look::List,
     disks: Vec<Disk>,
@@ -55,6 +57,7 @@ impl Fixture {
                 network: Some(network),
                 disk: Some(disk),
                 cpu: Some(0.06 + 0.04 * noise + 0.4 * peak(23.0, 3.0)),
+                cores: Vec::new(),
                 cpu_temperature: Some(82.0 + 7.0 * (x / 60.0) + 3.0 * peak(24.0, 6.0)),
                 memory: Some(0.43 + 0.01 * (x / 9.0).sin()),
                 gpus: vec![GpuSample {
@@ -85,6 +88,8 @@ impl Fixture {
             history: history.excerpt(TimeRange::One),
             look: Look { design: Design::Tiles, ..look(Section::ALL.iter().map(|section| section.0).collect()) },
             refresh: Refresh::One,
+            cpu_view: CpuView::Total,
+            has_threads: false,
             adapters: vec![
                 adapter("Ethernet", "Intel(R) Ethernet Controller I226-V", true),
                 adapter("WLAN", "Intel(R) Wi-Fi 7 BE200 320MHz", true),
@@ -115,6 +120,7 @@ impl Fixture {
                 network: Some(rate),
                 disk: Some(rate),
                 cpu: Some(0.06 + 0.06 * noise + 0.5 * busy),
+                cores: Vec::new(),
                 cpu_temperature: Some(60.0 + 3.0 * (x / 300.0).sin() + 15.0 * busy),
                 memory: Some(0.43 + 0.05 * (x / 500.0).sin()),
                 gpus: vec![GpuSample {
@@ -130,6 +136,21 @@ impl Fixture {
         self
     }
 
+    /// Shows this many cores, each with a busy phase at another time.
+    fn with_cores(mut self, count: usize) -> Self {
+        let span = self.history.range.seconds();
+        for sample in &mut self.history.samples {
+            let load = |index: usize| {
+                let x = sample.time / span * 60.0 + index as f64 * 17.0;
+                let noise = 0.5 + 0.5 * (x * 1.9).sin() * (x * 0.7).cos();
+                (0.03 + 0.09 * noise + 0.88 * (-((x % 60.0 - 30.0) / 5.0).powi(2)).exp()) as f32
+            };
+            sample.cores = (0..count).map(load).collect();
+        }
+        self.cpu_view = CpuView::Cores;
+        self
+    }
+
     fn facts(&self) -> Facts<'_> {
         thread_local! {
             static GERMAN: &'static Formatter = Box::leak(Box::new(Formatter { decimal: ",".into() }));
@@ -140,6 +161,8 @@ impl Fixture {
             look: &self.look,
             formatter: GERMAN.with(|formatter| *formatter),
             refresh: self.refresh,
+            cpu_view: self.cpu_view,
+            has_threads: self.has_threads,
             adapters: &self.adapters,
             hidden_adapters: &self.hidden_adapters,
             disks: &self.disks,
@@ -264,6 +287,7 @@ fn every_setting_can_be_reached() {
             all::<Weight>("weight"),
             all::<Refresh>("refresh"),
             all::<TimeRange>("range"),
+            all::<CpuView>("view"),
         ]
         .concat(),
     );
@@ -726,6 +750,97 @@ fn the_reading_mark_tells_minutes_in_long_ranges() {
     assert!(has(plot.right, "jetzt"));
 }
 
+fn texts(scene: &Scene) -> Vec<&str> {
+    scene.marks.iter().filter_map(|mark| if let Mark::Text { text, .. } = mark { Some(text.as_str()) } else { None }).collect()
+}
+
+fn cores(scene: &Scene) -> Vec<&Element> {
+    scene.elements.iter().filter(|element| element.key.starts_with("core:")).collect()
+}
+
+#[test]
+fn the_cpu_can_show_its_cores() {
+    let mut fixture = Fixture::new().with_cores(8);
+    fixture.cpu_view = CpuView::Total;
+    let mut state = on(Page::Device(Device::Cpu));
+    let total = fixture.scene(&state);
+    let (title, first, last) = (total.find("title").unwrap(), total.find("view:total").unwrap(), total.find("view:cores").unwrap());
+    assert_eq!((first.area.left - title.area.right, first.area.middle().1), (16.0, total.find("range").unwrap().area.middle().1));
+    assert!(first.on && !last.on && last.area.right < total.find("range").unwrap().area.left);
+    assert!(cores(&total).is_empty());
+    let effect = click(&fixture, &mut state, "view:cores");
+    assert!(matches!(effect, Effect::Perform(Action::CpuView(CpuView::Cores))), "{effect:?}");
+    fixture.cpu_view = CpuView::Cores;
+    let scene = fixture.scene(&state);
+    assert!(scene.find("view:cores").unwrap().on && has(&scene, "value:Auslastung"));
+    assert_eq!(cores(&scene).len(), 8);
+    assert!(!has(&fixture.scene(&on(Page::Device(Device::Gpu))), "view:cores"), "only the CPU has this choice");
+}
+
+#[test]
+fn every_core_has_a_chart() {
+    let state = on(Page::Device(Device::Cpu));
+    let mut fixture = Fixture::new().with_cores(8);
+    fixture.history.samples.last_mut().unwrap().cores[2] = 0.45;
+    let scene = fixture.scene(&state);
+    assert_eq!(scene.plot, Some(Area { left: 21.0, top: 153.0, right: 619.0, bottom: 419.0 }));
+    assert_eq!((cores(&scene)[2].name.as_str(), cores(&scene)[2].role), ("Kern 3: 45 %", Role::Text));
+    let shown = texts(&scene);
+    for text in ["Kern 1", "Kern 8", "45 %", "vor 60 s", "jetzt", "jeweils 0 bis 100 %"] {
+        assert_eq!(shown.iter().filter(|other| **other == text).count(), 1, "{text}");
+    }
+
+    let mut fixture = Fixture::new().with_cores(16);
+    fixture.has_threads = true;
+    let scene = fixture.scene(&state);
+    assert!(cores(&scene).len() == 16 && cores(&scene)[15].name.starts_with("Thread 16: "));
+    assert!(texts(&scene).contains(&"Thread 16"));
+
+    // No room for the names, and later for no text at all. All cells have the same form, also where the name would fit.
+    let mut fixture = Fixture::new().with_cores(32);
+    fixture.history.samples.last_mut().unwrap().cores[0] = 0.05;
+    let scene = fixture.scene(&state);
+    assert!(["1", "32", "5 %"].iter().all(|text| texts(&scene).contains(text)));
+    assert!(!texts(&scene).iter().any(|text| text.starts_with("Kern ")));
+    let scene = Fixture::new().with_cores(128).scene(&state);
+    assert_eq!(cores(&scene).len(), 128);
+    assert!(!texts(&scene).contains(&"128") && cores(&scene)[127].name.starts_with("Kern 128: "));
+
+    let scene = Fixture::new().with_cores(0).scene(&state);
+    assert!(cores(&scene).is_empty() && scene.plot.is_none());
+    assert_eq!(scene.find("cores").unwrap().name, "gerade kein Messwert");
+    assert!(texts(&scene).contains(&"gerade kein Messwert") && !texts(&scene).contains(&"jeweils 0 bis 100 %"));
+}
+
+#[test]
+fn the_mouse_reads_all_cores_at_one_moment() {
+    let mut fixture = Fixture::new().with_cores(8);
+    for (index, load) in fixture.history.samples[48].cores.iter_mut().enumerate() {
+        *load = 0.43 + index as f32 / 100.0;
+    }
+    let mut state = on(Page::Device(Device::Cpu));
+    let lines = |scene: &Scene| scene.marks.iter().filter(|mark| matches!(mark, Mark::Block { alpha: 0.7, .. })).count();
+    // On a high and on a low panel that is scrolled.
+    for (height, scroll) in [(HEIGHT, 0.0), (400.0, 100.0)] {
+        state.page_scroll = scroll;
+        let layout = |state: &State| scene(&fixture.facts(), state, height, &|text, size, _| text.chars().count() as f32 * size * 0.5);
+        let before = layout(&state);
+        let cell = cores(&before)[2].area;
+        let point = (cell.right - 12.0 * cell.width() / 60.0, cell.bottom - 20.0);
+        let effect = state.move_mouse(point, &before, &fixture.devices(), &Order::default(), 4.0);
+        assert!(matches!(effect, Effect::Draw), "{effect:?}");
+        let scene = layout(&state);
+        assert_eq!(lines(&scene), 8);
+        assert!(texts(&scene).contains(&"Kern 3, vor 12 s: 45 %"), "{:?}", texts(&scene));
+        assert_eq!(cores(&scene).iter().map(|core| core.name.as_str()).collect::<Vec<_>>()[..2], ["Kern 1: 43 %", "Kern 2: 44 %"]);
+        state.mouse = Some((cell.right - 0.5, point.1));
+        assert!(texts(&layout(&state)).iter().any(|text| text.starts_with("Kern 3, jetzt: ")));
+        // The text above a chart does not belong to it.
+        state.mouse = Some((point.0, cell.top + 5.0));
+        assert_eq!(lines(&layout(&state)), 0);
+    }
+}
+
 #[test]
 fn long_names_come_as_a_hint() {
     let mut fixture = Fixture::new();
@@ -834,6 +949,17 @@ fn every_page_can_be_drawn() {
     scenes.push((Box::new(hour), list));
     let quarter = |fixture: &mut Fixture| *fixture = Fixture { dark: fixture.dark, ..Fixture::new().with_range(TimeRange::Fifteen) };
     scenes.push((Box::new(quarter), State { mouse: Some((300.0, 300.0)), ..on(Page::Device(Device::Cpu)) }));
+
+    let cores = |fixture: &mut Fixture| *fixture = Fixture { dark: fixture.dark, ..Fixture::new().with_cores(10) };
+    scenes.push((Box::new(cores), State { mouse: Some((300.0, 220.0)), ..on(Page::Device(Device::Cpu)) }));
+    let threads = |fixture: &mut Fixture| {
+        *fixture = Fixture { dark: fixture.dark, has_threads: true, ..Fixture::new().with_range(TimeRange::Fifteen).with_cores(32) }
+    };
+    scenes.push((Box::new(threads), on(Page::Device(Device::Cpu))));
+    let many = |fixture: &mut Fixture| *fixture = Fixture { dark: fixture.dark, ..Fixture::new().with_cores(128) };
+    scenes.push((Box::new(many), on(Page::Device(Device::Cpu))));
+    let unknown = |fixture: &mut Fixture| fixture.cpu_view = CpuView::Cores;
+    scenes.push((Box::new(unknown), on(Page::Device(Device::Cpu))));
 
     let scale = std::env::var("NETMET_PANEL_SCALE").map_or(1.0, |scale| scale.parse().unwrap());
     let (width, height) = ((WIDTH * scale) as usize, (HEIGHT * scale) as usize);

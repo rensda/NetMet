@@ -235,11 +235,15 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// As wide as the bold texts, so that nothing moves with the choice.
+    pub fn group_widths(&self, fields: &[Field]) -> Vec<f32> {
+        fields.iter().map(|field| (self.width(&field.title, SMALL, true) + 20.0).ceil().max(40.0)).collect()
+    }
+
     /// A name on the left and a small group on the right, in a line 32 high.
     pub fn group_row(&mut self, row: Area, name: &str, group: &'static str, fields: Vec<Field>) {
         self.text(name, NORMAL, false, (row.left, baseline(row.top, 32.0, NORMAL)), self.colors.text);
-        // As wide as the bold text, so that nothing moves with the choice.
-        let widths: Vec<_> = fields.iter().map(|field| (self.width(&field.title, SMALL, true) + 20.0).ceil().max(40.0)).collect();
+        let widths = self.group_widths(&fields);
         let width = widths.iter().sum();
         self.group(Area::new(row.right - width, row.top + 3.0, width, 26.0), group, fields, &widths, true);
     }

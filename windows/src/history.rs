@@ -22,6 +22,8 @@ pub struct Sample {
     pub network: Option<Rate>,
     pub disk: Option<Rate>,
     pub cpu: Option<f64>,
+    /// Loads in the order of Windows, empty if unknown. An hour has thousands of them, so they are small.
+    pub cores: Vec<f32>,
     pub cpu_temperature: Option<f64>,
     pub memory: Option<f64>,
     pub gpus: Vec<GpuSample>,
@@ -67,11 +69,14 @@ impl Sample {
             };
             GpuSample { id, load: of(|gpu| gpu.load), memory: of(|gpu| gpu.memory), temperature: of(|gpu| gpu.temperature) }
         });
+        let core = |index: usize| mean(samples.iter().map(|sample| sample.cores.get(index).map(|load| f64::from(*load))));
+        let count = samples.iter().map(|sample| sample.cores.len()).max().unwrap_or(0);
         Sample {
             time: of(|sample| Some(sample.time)).unwrap_or_default(),
             network: mean_rate(samples.iter().map(|sample| sample.network)),
             disk: mean_rate(samples.iter().map(|sample| sample.disk)),
             cpu: of(|sample| sample.cpu),
+            cores: (0..count).filter_map(core).map(|load| load as f32).collect(),
             cpu_temperature: of(|sample| sample.cpu_temperature),
             memory: of(|sample| sample.memory),
             gpus: gpus.collect(),
@@ -221,6 +226,18 @@ mod tests {
         assert_eq!(first.gpus.iter().map(|gpu| (gpu.id, gpu.load)).collect::<Vec<_>>(), [((0, 1), Some(0.75)), ((0, 2), Some(1.0))]);
         assert_eq!((excerpt.samples[1].cpu, excerpt.samples[1].memory), (None, Some(0.3)));
         assert_eq!(excerpt.samples[2].cpu, Some(1.0));
+    }
+
+    #[test]
+    fn averages_of_cores_count_only_those_that_were_there() {
+        let mut history = History::default();
+        let samples: [&[f32]; 5] = [&[0.25, 1.0], &[], &[0.75, 0.5, 0.125], &[], &[0.5]];
+        samples.into_iter().enumerate().for_each(|(time, cores)| {
+            history.push(Sample { time: time as f64, cores: cores.into(), ..Default::default() });
+        });
+        let cores = |range| history.excerpt(range).samples.into_iter().map(|sample| sample.cores).collect::<Vec<_>>();
+        assert_eq!(cores(TimeRange::Fifteen), [vec![0.5, 0.75, 0.125], vec![], vec![0.5]]);
+        assert_eq!(cores(TimeRange::One), samples);
     }
 
     #[test]

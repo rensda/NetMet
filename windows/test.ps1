@@ -550,6 +550,18 @@ try {
     WaitFor 'The charts show one minute again' 5 { (Value $settings timeRange) -eq '1' }
     ClosePanel
 
+    Step 'Cores of the CPU'
+    OpenPanel tab:cpu
+    Assert (IsOn (Item view:total)) 'At first the chart shows the whole CPU'
+    ClickItem view:cores
+    WaitFor 'NetMet remembers the view' 5 { (Value $settings cpuView) -eq 'cores' }
+    WaitFor 'Every core has its load' 5 { (Item core:1) -and (Item core:1).Current.Name -match '^(Kern|Thread) 1: \d+ %$' }
+    Assert (Item "core:$([Environment]::ProcessorCount)") 'The last core has a chart as well'
+    PanelScreenshot panel-cores
+    ClickItem view:total
+    WaitFor 'The chart shows the whole CPU again' 5 { (Value $settings cpuView) -eq 'total' -and -not (Item core:1) }
+    ClosePanel
+
     Step 'Order of the segments'
     Assert ($null -eq (Value $settings segmentOrder)) 'The order is the standard one'
     $place = Bounds (Display)

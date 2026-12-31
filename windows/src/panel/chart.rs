@@ -205,6 +205,30 @@ pub fn nearest(history: &Excerpt, plot: &Plot, x: f32) -> Option<usize> {
     (0..history.samples.len()).filter(ages).min_by(|a, b| distance(a).total_cmp(&distance(b)))
 }
 
+/// The places of the small charts for `count` cores, line by line, and how much of their height is for a text above. Their
+/// shape is close to 1.8 to 1, with few empty places. None if there is no core.
+pub fn cells(count: usize, area: &Area) -> (Vec<Area>, f32) {
+    const SMALLEST: f32 = 8.0;
+    let (gap_x, gap_y, text) = if count <= 64 { (10.0, 8.0, 16.0) } else { (4.0, 4.0, 0.0) };
+    let size = |columns: usize| {
+        let (columns, rows) = (columns as f32, count.div_ceil(columns) as f32);
+        ((area.width() - gap_x * (columns - 1.0)) / columns, (area.height() - gap_y * (rows - 1.0)) / rows)
+    };
+    let fits = |columns: &usize| size(*columns).0 >= SMALLEST && size(*columns).1 - text >= SMALLEST;
+    let flaw = |columns: usize| {
+        let (width, height) = size(columns);
+        let empty = columns * count.div_ceil(columns) - count;
+        (width / (height - text) / 1.8).ln().abs() + empty as f32 / columns as f32
+    };
+    let best = (1..=count).filter(fits).min_by(|a, b| flaw(*a).total_cmp(&flaw(*b)));
+    let place = |index: usize, columns: usize| {
+        let (width, height) = size(columns);
+        let (column, row) = ((index % columns) as f32, (index / columns) as f32);
+        Area::new(area.left + column * (width + gap_x), area.top + row * (height + gap_y), width, height)
+    };
+    (best.map_or(Vec::new(), |columns| (0..count).map(|index| place(index, columns)).collect()), text)
+}
+
 /// How high small letters reach above their baseline, and how low below it, with a little space.
 const ABOVE: f32 = 11.0;
 const BELOW: f32 = 4.0;
@@ -373,6 +397,32 @@ mod tests {
             assert_eq!(runs.len(), count, "{range:?}");
             assert_eq!((runs[0][0].0, runs[count - 1].last().unwrap().0), (52.0, 652.0), "{range:?}");
         }
+    }
+
+    #[test]
+    fn cells_fill_the_area() {
+        let area = Area { left: 21.0, top: 153.0, right: 619.0, bottom: 419.0 };
+        let grid = |count| {
+            let (cells, _) = cells(count, &area);
+            let columns = cells.iter().filter(|cell| cell.top == area.top).count();
+            (columns, count.div_ceil(columns))
+        };
+        for (count, expected) in
+            [(1, (1, 1)), (8, (4, 2)), (10, (5, 2)), (12, (4, 3)), (14, (5, 3)), (16, (4, 4)), (24, (6, 4)), (32, (8, 4))]
+        {
+            assert_eq!(grid(count), expected, "{count}");
+        }
+        for count in 1..=512 {
+            let (cells, text) = cells(count, &area);
+            assert_eq!((cells.len(), text), (count, if count <= 64 { 16.0 } else { 0.0 }));
+            assert!(cells.iter().all(|cell| cell.width() >= 8.0 && cell.height() - text >= 8.0), "{count}");
+            let edge = |value: fn(&Area) -> f32| cells.iter().map(value).fold(0.0, f32::max);
+            assert!(
+                (edge(|cell| cell.right) - area.right).abs() < 0.01 && (edge(|cell| cell.bottom) - area.bottom).abs() < 0.01,
+                "{count}"
+            );
+        }
+        assert!(cells(0, &area).0.is_empty());
     }
 
     #[test]

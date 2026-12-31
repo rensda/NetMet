@@ -24,8 +24,8 @@ use draw::{Artist, Loads, Readings};
 use gpu::GpuReader;
 use history::{GpuSample, History, Sample};
 use icons::IconSet;
-use look::{Choice, Colors, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
-use measure::{BandwidthUnit, CpuMeter, Formatter, Power, RateHistory, RateMeter, TemperatureUnit};
+use look::{Choice, Colors, CpuView, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
+use measure::{BandwidthUnit, CoreMeter, CpuMeter, Formatter, Power, RateHistory, RateMeter, TemperatureUnit};
 use overlay::Overlay;
 use panel::Panel;
 use segments::{Drag, Order, Slot};
@@ -74,6 +74,7 @@ struct App {
     refresh: Refresh,
     /// How far the curves of the panel look back.
     time_range: TimeRange,
+    cpu_view: CpuView,
     hidden_adapters: List,
     hidden_disks: List,
     dark: bool,
@@ -83,6 +84,9 @@ struct App {
     rate_meter: RateMeter,
     disk_meter: RateMeter,
     cpu_meter: CpuMeter,
+    core_meter: CoreMeter,
+    /// Whether the cores in Windows are threads, several for each real core.
+    has_threads: bool,
     gpu_reader: GpuReader,
     readings: Readings,
     /// The last hour of every device, also of those that the taskbar does not show.
@@ -116,6 +120,7 @@ enum Action {
     Weight(Weight),
     Refresh(Refresh),
     TimeRange(TimeRange),
+    CpuView(CpuView),
     Overlay,
     TemperatureUnit(TemperatureUnit),
     VideoMemoryUnit(VideoMemoryUnit),
@@ -180,6 +185,7 @@ fn main() -> Result<()> {
             hotkey: Hotkey::load(window),
             refresh,
             time_range: TimeRange::load(),
+            cpu_view: CpuView::load(),
             hidden_adapters: List::load(HIDDEN_ADAPTERS),
             hidden_disks: List::load(HIDDEN_DISKS),
             dark: taskbar_is_dark(),
@@ -189,6 +195,8 @@ fn main() -> Result<()> {
             rate_meter: RateMeter::default(),
             disk_meter: RateMeter::default(),
             cpu_meter: CpuMeter::default(),
+            core_meter: CoreMeter::default(),
+            has_threads: sources::has_threads(),
             gpu_reader: GpuReader::default(),
             readings: Readings {
                 history: RateHistory::new(refresh.seconds()),
@@ -388,6 +396,7 @@ impl App {
         self.readings.has_disk = !self.disks.is_empty();
         self.readings.disk.push(self.disk_meter.update(counters, time, |id| !self.hidden_disks.contains(id)));
         self.readings.cpu = sources::cpu_ticks().and_then(|ticks| self.cpu_meter.update(ticks));
+        let cores = sources::core_ticks().map_or(Vec::new(), |ticks| self.core_meter.update(&ticks));
         self.readings.memory = sources::memory();
         self.readings.power = sources::power();
         let before = std::mem::replace(&mut self.readings.gpus, self.gpu_reader.read(time));
@@ -402,7 +411,7 @@ impl App {
         }
         self.readings.remember_loads();
         self.readings.sensors = sensors::read();
-        self.remember(time);
+        self.remember(time, cores);
         self.draw();
         self.look_for_panel();
         self.draw_panel();
@@ -417,7 +426,7 @@ impl App {
     }
 
     /// Adds the newest values to the last hour that the panel shows.
-    fn remember(&mut self, time: f64) {
+    fn remember(&mut self, time: f64, cores: Vec<f32>) {
         let Readings { history, disk, cpu, memory, gpus, sensors, power, .. } = &self.readings;
         let gpus = gpus.iter().map(|gpu| GpuSample {
             id: gpu.id,
@@ -434,6 +443,7 @@ impl App {
             network: (is_connected && !is_first).then(|| history.last()),
             disk: (has_disk && !is_first).then(|| disk.last()),
             cpu: *cpu,
+            cores,
             cpu_temperature: sensors.as_ref().and_then(|sensors| sensors.cpu),
             memory: memory.map(|memory| memory.share()),
             gpus: gpus.collect(),
@@ -592,6 +602,7 @@ impl App {
                 }
             }
             Action::TimeRange(choice) => choose(&mut self.time_range, choice),
+            Action::CpuView(choice) => choose(&mut self.cpu_view, choice),
             Action::Overlay => self.overlay.toggle(),
             Action::TemperatureUnit(choice) => choose(&mut self.look.temperature, choice),
             Action::VideoMemoryUnit(choice) => choose(&mut self.look.video_memory, choice),
