@@ -96,6 +96,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         watchVolumes()
     }
 
+    /// An update can lose the registration, so the next build could not tell whether the user has removed the login item.
+    /// Without the app, for example in the Trash, its status says nothing.
+    func applicationWillTerminate(_ notification: Notification) {
+        guard wantsLoginItem, FileManager.default.fileExists(atPath: Bundle.main.bundlePath), loginItemStep == .giveUp else { return }
+        UserDefaults.standard.set(false, forKey: Self.startAtLoginKey)
+    }
+
     /// With little space next to the notch, macOS hides the menu bar item. Opening
     /// NetMet again shows the panel anyway, so that parts of it can be switched off.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -398,12 +405,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     /// lost in an update. What the user chose in System Settings is left alone.
     /// Copies outside an Applications folder usually get moved or deleted.
     private func registerLoginItemIfWanted() {
-        let wanted = UserDefaults.standard.object(forKey: Self.startAtLoginKey) as? Bool ?? true
-        let folder = Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent
-        guard wanted, folder == "Applications" else { return }
-        let step = LoginItemStep(status: SMAppService.mainApp.status, build: Self.build,
-                                 registeredBuild: UserDefaults.standard.string(forKey: Self.loginItemBuildKey))
-        switch step {
+        guard wantsLoginItem else { return }
+        switch loginItemStep {
         case .leave:
             break
         case .remember:
@@ -418,6 +421,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
                 NSLog("Could not register the login item: %@", error.localizedDescription)
             }
         }
+    }
+
+    private var wantsLoginItem: Bool {
+        let folder = Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent
+        return UserDefaults.standard.object(forKey: Self.startAtLoginKey) as? Bool ?? true && folder == "Applications"
+    }
+
+    private var loginItemStep: LoginItemStep {
+        LoginItemStep(status: SMAppService.mainApp.status, build: Self.build,
+                      registeredBuild: UserDefaults.standard.string(forKey: Self.loginItemBuildKey))
     }
 
     private static var build: String? {

@@ -139,6 +139,12 @@ fn text(answer: &[u8], offset: u32) -> String {
     String::from_utf8_lossy(text.split(|byte| *byte == 0).next().unwrap_or_default()).trim().into()
 }
 
+/// One bit for each drive letter in use.
+pub fn present_letters() -> u32 {
+    // SAFETY: Plain call.
+    unsafe { GetLogicalDrives() }
+}
+
 /// The drive letters of each disk, by its number.
 pub fn drive_letters() -> Vec<(u32, char)> {
     /// VOLUME_DISK_EXTENTS with room for more than one disk.
@@ -148,8 +154,7 @@ pub fn drive_letters() -> Vec<(u32, char)> {
         count: u32,
         list: [DISK_EXTENT; 32],
     }
-    // SAFETY: Plain call.
-    let present = unsafe { GetLogicalDrives() };
+    let present = present_letters();
     let mut letters = Vec::new();
     for letter in ('A'..='Z').enumerate().filter(|(bit, _)| present >> bit & 1 == 1).map(|(_, letter)| letter) {
         // SAFETY: The name is valid. A network drive is left alone because it can take long to answer.

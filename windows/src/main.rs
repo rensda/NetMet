@@ -79,6 +79,7 @@ struct App {
     hidden_disks: List,
     dark: bool,
     can_update: bool,
+    next_update_check: f64,
     start: Instant,
     last_refresh: f64,
     rate_meter: RateMeter,
@@ -190,6 +191,7 @@ fn main() -> Result<()> {
             hidden_disks: List::load(HIDDEN_DISKS),
             dark: taskbar_is_dark(),
             can_update: update::start(),
+            next_update_check: 0.0,
             start: Instant::now(),
             last_refresh: 0.0,
             rate_meter: RateMeter::default(),
@@ -382,6 +384,10 @@ impl App {
 
     fn measure(&mut self) {
         let time = self.start.elapsed().as_secs_f64();
+        if self.can_update && time >= self.next_update_check {
+            self.next_update_check = time + update::CHECK_INTERVAL;
+            update::check_if_due();
+        }
         self.adapters = sources::adapters();
         let counters = self.adapters.iter().map(|adapter| (adapter.id.clone(), adapter.counters)).collect();
         let rate = self.rate_meter.update(counters, time, |id| !self.hidden_adapters.contains(id));

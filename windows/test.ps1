@@ -891,15 +891,19 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     $log = "$Output\server.log"
     # Sends a name for the installer that leads out of the folder for downloads.
     Set-Content "$Output\server.py" @'
-import http.server, sys
+import http.server, os, sys
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.endswith('.xml') and os.path.exists(sys.argv[2]):
+            return self.send_error(503)
+        super().do_GET()
     def end_headers(self):
         if self.path == '/NetMet.msi':
             self.send_header('Content-Disposition', 'attachment; filename=..\\planted.msi')
         super().end_headers()
 http.server.ThreadingHTTPServer(('127.0.0.1', 8123), lambda *a: Handler(*a, directory=sys.argv[1])).serve_forever()
 '@
-    $server = Start-Process python -PassThru -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput "$Output\server.txt" -ArgumentList '-u', "`"$Output\server.py`"", "`"$((Resolve-Path "$UpdateFiles\site").Path)`""
+    $server = Start-Process python -PassThru -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput "$Output\server.txt" -ArgumentList '-u', "`"$Output\server.py`"", "`"$((Resolve-Path "$UpdateFiles\site").Path)`"", "`"$Output\broken`""
     WaitFor 'The update server answers' 30 {
         try { (Invoke-WebRequest http://127.0.0.1:8123/appcast-windows.xml -UseBasicParsing).StatusCode -eq 200 } catch { $false }
     }
@@ -957,6 +961,19 @@ http.server.ThreadingHTTPServer(('127.0.0.1', 8123), lambda *a: Handler(*a, dire
     Screenshot update-with-link
     Assert (-not (Test-Path "$Output\linked.txt")) 'NetMet does not open the link'
     Assert (Running) 'NetMet still runs after an update without a download'
+
+    Step 'Updates after a failed check'
+    CloseNetMet
+    Set-Content "$Output\broken" 'The server answers with an error as long as this file exists.'
+    Remove-ItemProperty "$settings\WinSparkle" LastCheckTime
+    function FailedRequests { @(Select-String -Path $log -Pattern 'GET /appcast-windows\.xml HTTP/[\d.]+" 503').Count }
+    $before = FailedRequests
+    Start-Process $exe
+    # One with a window and one in the background. The next one comes from the repetition.
+    WaitFor 'NetMet repeats a check that failed' 90 { (FailedRequests) -ge $before + 3 }
+    Remove-Item "$Output\broken"
+    WaitFor 'A check worked' 60 { Value "$settings\WinSparkle" LastCheckTime }
+    Assert (Running) 'NetMet still runs after failed checks'
 
     Step 'Uninstall the updated version'
     Uninstall uninstall-1.0.1
