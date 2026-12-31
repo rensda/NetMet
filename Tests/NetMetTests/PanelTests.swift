@@ -311,6 +311,8 @@ final class PanelSceneTests: XCTestCase {
             for run in canvas.runs {
                 // Only the adapter with the very long name may be shortened.
                 if run.isShortened { XCTAssertTrue(run.text.hasPrefix("Belkin"), "\(name): \(run.text)") }
+                // A list that is scrolled out of a low panel.
+                if run.clip.isNull { continue }
                 XCTAssertGreaterThanOrEqual(run.frame.minX, max(whole.minX, run.clip.minX), "\(name): \(run.text)")
                 XCTAssertLessThanOrEqual(run.frame.maxX, min(whole.maxX, run.clip.maxX), "\(name): \(run.text)")
                 if run.clip == .infinite { XCTAssertTrue(whole.contains(run.frame), "\(name): \(run.text) at \(run.frame)") }
@@ -347,7 +349,7 @@ final class PanelSceneTests: XCTestCase {
             let canvas = PanelCanvas(context: nil)
             PanelScene(state: state, canvas: canvas).draw()
             for item in canvas.items where item.role == .choice && item.group != "Design" {
-                for run in canvas.runs where item.frame.contains(NSPoint(x: run.frame.midX, y: run.frame.midY)) {
+                for run in canvas.runs where item.frame.intersection(item.clip).contains(NSPoint(x: run.frame.midX, y: run.frame.midY)) {
                     XCTAssertGreaterThanOrEqual(run.frame.minX, item.frame.minX + 3, "\(name): \(run.text)")
                     XCTAssertLessThanOrEqual(run.frame.maxX, item.frame.maxX - 3, "\(name): \(run.text)")
                 }
