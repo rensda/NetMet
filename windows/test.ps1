@@ -543,6 +543,7 @@ try {
     ClickItem range:15
     WaitFor 'NetMet remembers the time range' 5 { (Value $settings timeRange) -eq '15' }
     WaitFor 'The panel names the time range' 5 { (Item range).Current.Name -eq 'Zeitraum: 15 Minuten' }
+    WaitFor 'The lowest and highest values stand above the chart' 5 { (Item extremes).Current.Name -match '^Auslastung: Minimum \d+ %, Maximum \d+ %' }
     ClickItem range
     WaitFor 'The list shows the chosen time range' 5 { (Item range:15) -and (IsOn (Item range:15)) -and -not (IsOn (Item range:1)) }
     PanelScreenshot panel-range
