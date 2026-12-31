@@ -9,6 +9,12 @@ final class PanelView: NSView {
     /// Everything that has an effect outside of the panel, and also when another part of the panel is visible.
     var onAction: (PanelAction) -> Void = { _ in }
     var onClose: () -> Void = {}
+    /// The mouse drags the edges of the window to this place.
+    var onResize: (NSRect) -> Void = { _ in }
+    /// The mouse has let go of them. Gets the size from before.
+    var onResized: (NSSize) -> Void = { _ in }
+    /// On the screen. Unlike the place in an event, it does not depend on where the window is at that moment.
+    var mouseLocation: @MainActor () -> NSPoint = { NSEvent.mouseLocation }
     /// While there is one, it gets all keys. A click ends it, and so does everything else that hides its row.
     private(set) var recording: ShortcutRecording? {
         didSet {
@@ -25,6 +31,8 @@ final class PanelView: NSView {
     private var cachedItems: [PanelItem]?
     /// A pressed tab, which may get dragged.
     private var grip: (device: PanelDevice, mouse: NSPoint, left: CGFloat, order: SegmentOrder)?
+    /// While the mouse holds the edges of the window.
+    private var resizing: PanelResize?
     /// The tabs that slide to their place, and where they started.
     private var slides: [PanelDevice: (from: CGFloat, start: TimeInterval)] = [:]
     private var animation: Timer?
@@ -51,9 +59,9 @@ final class PanelView: NSView {
         change(&state)
         // The selected tab can disappear, and lists can get shorter.
         if !state.devices.contains(state.device) { state.device = state.devices.first ?? .network }
-        let sources = state.device == .network ? state.adapters : state.disks
-        state.sourceScroll = max(0, min(state.sourceScroll, PanelScene.sourceScrollLimit(count: sources.count)))
-        state.scroll = max(0, min(state.scroll, PanelScene.scrollLimit(height: state.height)))
+        let layout = state.layout
+        state.sourceScroll = max(0, min(state.sourceScroll, layout.sourceScrollLimit))
+        state.scroll = max(0, min(state.scroll, layout.scrollLimit))
         cachedItems = nil
         needsDisplay = true
     }
@@ -64,9 +72,23 @@ final class PanelView: NSView {
         updateToolTips()
     }
 
+    /// Call when the window has got another size.
+    func fit(_ size: NSSize, isMaximized: Bool) {
+        update { state in
+            state.size = size
+            state.isMaximized = isMaximized
+            state.mouse = nil
+        }
+        updateLabels()
+        // VoiceOver holds on to them, and they are somewhere else now.
+        for item in items { elements[item.id]?.show(item) }
+        NSAccessibility.post(element: self, notification: .layoutChanged)
+    }
+
     /// Back to the chart, as if the panel had never been used.
     func reset() {
         endDrag(isCancelled: true)
+        resizing = nil
         recording = nil
         update { state in
             state.page = nil
@@ -90,8 +112,12 @@ final class PanelView: NSView {
         return canvas.items
     }
 
+    /// They win over everything that lies below.
+    private func edges(at point: NSPoint) -> PanelEdges { state.isMaximized ? [] : PanelEdges.at(point, in: state.size) }
+
     private func item(at point: NSPoint) -> PanelItem? {
-        items.last { $0.canFocus && $0.frame.contains(point) && $0.clip.contains(point) && (state.list == nil || $0.role == .menuItem) }
+        guard edges(at: point).isEmpty else { return nil }
+        return items.last { $0.canFocus && $0.frame.contains(point) && $0.clip.contains(point) && (state.list == nil || $0.role == .menuItem) }
     }
 
     private func item(_ id: String?) -> PanelItem? { id.flatMap { id in items.last { $0.id == id } } }
@@ -142,6 +168,8 @@ final class PanelView: NSView {
                 if state.list != nil { state.hovered = nil }
                 state.list = nil
             }
+        case .toggleMaximized:
+            resizing = nil
         default:
             break
         }
@@ -169,7 +197,7 @@ final class PanelView: NSView {
         }
     }
 
-    private var visibleBody: NSRect { PanelScene.body(height: state.height).offsetBy(dx: 1, dy: 1) }
+    private var visibleBody: NSRect { state.layout.body.offsetBy(dx: 1, dy: 1) }
 
     override func mouseMoved(with event: NSEvent) { hover(point(event)) }
     override func mouseEntered(with event: NSEvent) { hover(point(event)) }
@@ -178,6 +206,8 @@ final class PanelView: NSView {
     override func mouseDown(with event: NSEvent) {
         let point = point(event)
         recording = nil
+        let edges = edges(at: point)
+        if !edges.isEmpty, let window { return startResizing(edges, of: window) }
         let hit = item(at: point)
         if state.list != nil, hit == nil {
             update { state in
@@ -197,6 +227,7 @@ final class PanelView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let resizing { return resize(resizing) }
         let point = point(event)
         if let slider = item(state.pressed), slider.role == .slider { return slide(to: point, in: slider.frame) }
         guard let grip else { return hover(point) }
@@ -205,13 +236,44 @@ final class PanelView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let resizing {
+            resize(resizing)
+            self.resizing = nil
+            return onResized(resizing.frame.size)
+        }
         let point = point(event)
+        let place = window?.frame
         let pressed = state.pressed
         let wasDragged = state.drag != nil
         endDrag(isCancelled: false)
         update { $0.pressed = nil }
         if !wasDragged, let item = item(at: point), item.id == pressed, item.role != .slider, let action = item.action { perform(action) }
-        hover(point)
+        // Maximized or restored, the window is somewhere else now.
+        hover(window?.frame == place ? point : nil)
+    }
+
+    private func startResizing(_ edges: PanelEdges, of window: NSWindow) {
+        resizing = PanelResize(edges: edges, frame: window.frame, mouse: mouseLocation())
+        update { state in
+            state.list = nil
+            state.hovered = nil
+            state.pressed = nil
+            state.mouse = nil
+            state.showsFocus = false
+        }
+        updateToolTips()
+    }
+
+    private func resize(_ resizing: PanelResize) {
+        // The mouse can be faster than the window, and then it is over something else for a moment.
+        resizing.edges.cursor.set()
+        let frame = resizing.frame(mouse: mouseLocation())
+        if frame != window?.frame { onResize(frame) }
+    }
+
+    override func resetCursorRects() {
+        guard !state.isMaximized else { return }
+        for (edges, frame) in PanelEdges.zones(in: state.size) { addCursorRect(frame, cursor: edges.cursor) }
     }
 
     private func slide(to point: NSPoint, in frame: NSRect) {
@@ -227,12 +289,12 @@ final class PanelView: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         let point = point(event)
-        guard state.list == nil, state.drag == nil, event.scrollingDeltaY != 0 else { return }
+        guard state.list == nil, state.drag == nil, resizing == nil, event.scrollingDeltaY != 0 else { return }
         // A wheel moves one row for every notch.
         let distance = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : (event.scrollingDeltaY > 0 ? 1 : -1) * PanelScene.rowHeight
         if let list = PanelScene.sourceList(state), list.contains(point) {
             update { $0.sourceScroll -= distance }
-        } else if state.height < PanelScene.size.height {
+        } else if state.layout.scrollLimit > 0 {
             update { $0.scroll -= distance }
         } else {
             return
@@ -246,14 +308,14 @@ final class PanelView: NSView {
     private func drag(_ device: PanelDevice, to left: CGFloat) {
         let devices = state.devices
         guard let index = devices.firstIndex(of: device) else { return }
-        let width = PanelScene.tabFrame(index, of: devices.count).width
-        let left = min(max(left, 0), PanelScene.width - width)
+        let layout = state.layout
+        let left = min(max(left, 0), layout.width - layout.tabFrame(index, of: devices.count).width)
         update { state in
             state.drag = PanelDrag(device: device, left: left)
             state.hovered = nil
             state.mouse = nil
         }
-        let target = PanelDrag.target(left: left, count: devices.count, width: PanelScene.width)
+        let target = PanelDrag.target(left: left, count: devices.count, width: layout.width)
         guard target != index else { return }
         reorder(state.order(moving: device, to: target))
         onAction(.setOrder(state.order, isFinal: false))
@@ -275,14 +337,14 @@ final class PanelView: NSView {
         var before: [PanelDevice: CGFloat] = [:]
         let old = state.devices
         for (index, device) in old.enumerated() {
-            before[device] = lifted[device] ?? state.tabPositions[device] ?? PanelScene.tabFrame(index, of: old.count).minX
+            before[device] = lifted[device] ?? state.tabPositions[device] ?? state.layout.tabFrame(index, of: old.count).minX
         }
         update { $0.order = order }
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let new = state.devices
         for (index, device) in new.enumerated() {
-            guard let from = before[device], from != PanelScene.tabFrame(index, of: new.count).minX else { continue }
+            guard let from = before[device], from != state.layout.tabFrame(index, of: new.count).minX else { continue }
             slides[device] = (from, now)
         }
         guard !slides.isEmpty, animation == nil else { return }
@@ -303,7 +365,7 @@ final class PanelView: NSView {
                 continue
             }
             let rest = CGFloat(pow(1 - progress, 3))
-            let end = PanelScene.tabFrame(index, of: devices.count).minX
+            let end = state.layout.tabFrame(index, of: devices.count).minX
             positions[device] = end + (slide.from - end) * rest
         }
         update { $0.tabPositions = positions }
@@ -367,7 +429,7 @@ final class PanelView: NSView {
             if !event.isARepeat { cancel() }
             return
         }
-        guard state.drag == nil else { return }
+        guard state.drag == nil, resizing == nil else { return }
         // Held down, they would switch on and off all the time.
         if event.isARepeat, [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter].contains(code) { return }
         if state.list != nil { return pressInList(code) }
@@ -391,7 +453,10 @@ final class PanelView: NSView {
 
     /// Ends the innermost thing first.
     private func cancel() {
-        if state.drag != nil {
+        if let resizing {
+            self.resizing = nil
+            onResize(resizing.frame)
+        } else if state.drag != nil {
             endDrag(isCancelled: true)
             update { $0.pressed = nil }
         } else if state.list != nil {

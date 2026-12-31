@@ -142,7 +142,7 @@ enum PanelAction: Equatable {
     case toggleOverlay, setTransparency(Double), chooseShortcut, endRecording
     /// `isFinal` is false while the mouse still holds the tab.
     case setOrder(SegmentOrder, isFinal: Bool), resetOrder
-    case toggleLoginItem, update, quit
+    case toggleLoginItem, update, toggleMaximized, quit
 }
 
 /// The settings that the panel shows.
@@ -285,8 +285,12 @@ struct PanelState {
 
     // MARK: From the panel itself
 
-    /// Less than the whole height if the screen is too small.
-    var height = PanelScene.size.height
+    /// As large as the user wants it, or as the screen allows.
+    var size = PanelScene.size
+    /// Fills the screen. Then no edge can be dragged.
+    var isMaximized = false
+    /// The corner with the visible grip.
+    var grip: PanelEdges = [.bottom, .right]
     var device = PanelDevice.network
     /// Nil as long as the chart is visible.
     var page: PanelPage?
@@ -325,6 +329,15 @@ extension PanelState {
 
     /// Whether the cores take the place of the big chart.
     var showsCores: Bool { page == nil && device == .cpu && settings.cpuView == .cores }
+
+    var layout: PanelLayout {
+        let sources = switch device {
+        case .network: adapters.count
+        case .disk: disks.count
+        default: 0
+        }
+        return PanelLayout(size: size, sources: sources)
+    }
 
     // MARK: Values
 

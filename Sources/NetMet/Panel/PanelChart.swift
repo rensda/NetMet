@@ -186,20 +186,24 @@ struct PanelChart {
 struct PanelPlot {
     static let left: CGFloat = 52
     static let top: CGFloat = 26
-    static let bottom: CGFloat = 274
     static let labelX: CGFloat = 62
 
     let right: CGFloat
+    let bottom: CGFloat
 
     /// From the left edge of the grid to the right one.
     let seconds: Double
 
-    init(hasRightAxis: Bool, range: TimeRange = .one) {
-        right = hasRightAxis ? 584 : 618
+    init(hasRightAxis: Bool, range: TimeRange = .one, layout: PanelLayout = .standard) {
+        right = layout.width - (hasRightAxis ? 54 : 20)
+        bottom = 274 + layout.chartExtra
         seconds = range.seconds
     }
 
-    var frame: NSRect { NSRect(x: Self.left, y: Self.top, width: right - Self.left, height: Self.bottom - Self.top) }
+    var frame: NSRect { NSRect(x: Self.left, y: Self.top, width: right - Self.left, height: bottom - Self.top) }
+
+    /// The horizontal lines of the grid from top to bottom, on whole points.
+    var lines: [CGFloat] { (0...4).map { (Self.top + CGFloat($0) * (bottom - Self.top) / 4).rounded() } }
 
     func x(age: Double) -> CGFloat {
         right - CGFloat(age / seconds) * (right - Self.left)
@@ -207,11 +211,11 @@ struct PanelPlot {
 
     func y(_ share: Double, _ side: PanelChart.Side) -> CGFloat {
         let share = CGFloat(min(max(share, 0), 1))
-        let middle = (Self.top + Self.bottom) / 2
+        let middle = (Self.top + bottom) / 2
         return switch side {
-        case .whole: Self.bottom - share * (Self.bottom - Self.top)
+        case .whole: bottom - share * (bottom - Self.top)
         case .upper: middle - share * (middle - Self.top)
-        case .lower: middle + share * (Self.bottom - middle)
+        case .lower: middle + share * (bottom - middle)
         }
     }
 
@@ -224,7 +228,7 @@ struct PanelPlot {
     /// `previous` ones stay as long as they are good enough, so that the names do not jump with every sample.
     func labels(for chart: PanelChart, ages: [Double], widths: [CGFloat], previous: [CGFloat]?) -> [CGFloat] {
         // Mirrored curves leave the outer corners to their names.
-        if chart.isMirrored { return chart.series.map { $0.side == .upper ? Self.top + 20 : Self.bottom - 12 } }
+        if chart.isMirrored { return chart.series.map { $0.side == .upper ? Self.top + 20 : bottom - 12 } }
 
         /// The height that a curve takes up behind a name.
         func span(_ series: PanelChart.Series, width: CGFloat) -> (top: CGFloat, bottom: CGFloat)? {
@@ -235,10 +239,11 @@ struct PanelPlot {
             return (top, bottom)
         }
 
+        let lines = lines
         var placed: [CGFloat] = []
         for (index, series) in chart.series.enumerated() {
             let width = widths[index]
-            var own = (top: Self.bottom, bottom: Self.bottom)
+            var own = (top: bottom, bottom: bottom)
             if let behind = span(series, width: width) {
                 own = behind
             } else if let first = series.shares.compactMap({ $0 }).first {
@@ -250,7 +255,7 @@ struct PanelPlot {
                 let (top, bottom) = (baseline - 9, baseline + 3)
                 let above = own.top - bottom, below = top - own.bottom
                 var cost = above >= 3 ? abs(above - 6) : below >= 3 ? abs(below - 6) + 4 : 1000
-                if stride(from: Self.top, through: Self.bottom, by: 62).contains(where: { $0 > top - 2 && $0 < bottom + 2 }) { cost += 500 }
+                if lines.contains(where: { $0 > top - 2 && $0 < bottom + 2 }) { cost += 500 }
                 if others.contains(where: { $0.top < bottom + 3 && $0.bottom > top - 3 }) { cost += 300 }
                 if placed.contains(where: { abs($0 - baseline) < 15 }) { cost += 800 }
                 return cost
@@ -258,8 +263,8 @@ struct PanelPlot {
             if let previous, previous.indices.contains(index), previous.count == chart.series.count, cost(previous[index]) < 30 {
                 placed.append(previous[index])
             } else {
-                let candidates = stride(from: Self.top + 12, through: Self.bottom - 5, by: 1)
-                placed.append(candidates.min { cost($0) < cost($1) } ?? Self.bottom - 15)
+                let candidates = stride(from: Self.top + 12, through: bottom - 5, by: 1)
+                placed.append(candidates.min { cost($0) < cost($1) } ?? bottom - 15)
             }
         }
         return placed

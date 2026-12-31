@@ -2,62 +2,56 @@ import AppKit
 
 /// The current values and the settings of a device below its chart.
 extension PanelScene {
-    private static let headingY = chartHeight + 14
-    private static let rowsY = headingY + 24
+    private var headingY: CGFloat { layout.chartHeight + 14 }
+    private var rowsY: CGFloat { headingY + 24 }
 
     /// Where the list of adapters or disks is, in the coordinates of the panel, if it can scroll.
     static func sourceList(_ state: PanelState) -> NSRect? {
-        guard state.page == nil, let (x, width) = sourceColumn(state.device) else { return nil }
-        let sources = state.device == .network ? state.adapters : state.disks
-        guard sources.count > visibleSources else { return nil }
-        return NSRect(x: x, y: rowsY, width: width + 16, height: sourceListHeight).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll)
-    }
-
-    private static func sourceColumn(_ device: PanelDevice) -> (x: CGFloat, width: CGFloat)? {
-        switch device {
-        case .network: (168, 224)
-        case .disk: (148, 264)
-        default: nil
-        }
+        let layout = state.layout
+        guard state.page == nil, layout.sourceScrollLimit > 0 else { return nil }
+        let column = layout.columns(of: state.device)[1]
+        return NSRect(x: column.x, y: layout.chartHeight + 14 + 24, width: column.width + 16, height: layout.sourceListHeight).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll)
     }
 
     func settings() {
         let device = state.device
-        heading("Aktuell", x: Self.margin, y: Self.headingY)
+        let columns = layout.columns(of: device)
+        let (current, middle, last) = (columns[0], columns[1], columns[2])
+        heading("Aktuell", x: Self.margin, y: headingY)
         switch device {
         case .network:
             blocks()
-            sources(state.adapters, title: "Netzwerkadapter", prefix: "adapter") { .toggleAdapter($0) }
-            heading("Anzeige", x: 424, y: Self.headingY)
-            sectionSwitch(.network, title: "In der Menüleiste", row: 0, x: 424, width: 194)
-            unitRow(row: 1, x: 424, width: 194)
-            chooser("Werte", [(.layout(.separate), "Getrennt"), (.layout(.combined), "Summe")], row: 2, x: 424, width: 194)
+            sources(state.adapters, title: "Netzwerkadapter", prefix: "adapter", x: middle.x, width: middle.width) { .toggleAdapter($0) }
+            heading("Anzeige", x: last.x, y: headingY)
+            sectionSwitch(.network, title: "In der Menüleiste", row: 0, x: last.x, width: last.width)
+            unitRow(row: 1, x: last.x, width: last.width)
+            chooser("Werte", [(.layout(.separate), "Getrennt"), (.layout(.combined), "Summe")], row: 2, x: last.x, width: last.width)
         case .disk:
             blocks()
-            sources(state.disks, title: "Festplatten", prefix: "disk") { .toggleDisk($0) }
-            heading("Anzeige", x: 444, y: Self.headingY)
-            sectionSwitch(.disk, title: "In der Menüleiste", row: 0, x: 444, width: 174)
+            sources(state.disks, title: "Festplatten", prefix: "disk", x: middle.x, width: middle.width) { .toggleDisk($0) }
+            heading("Anzeige", x: last.x, y: headingY)
+            sectionSwitch(.disk, title: "In der Menüleiste", row: 0, x: last.x, width: last.width)
         case .cpu:
-            lines(width: 136, unitWidth: 18)
-            heading("In der Menüleiste", x: 188, y: Self.headingY)
-            sectionSwitches([.cpu, .cpuTemperature], x: 188, width: 182)
-            heading("Anzeige", x: 402, y: Self.headingY)
-            temperatureUnit(row: 0, x: 402, width: 216)
+            lines(width: current.width, unitWidth: 18)
+            heading("In der Menüleiste", x: middle.x, y: headingY)
+            sectionSwitches([.cpu, .cpuTemperature], x: middle.x, width: middle.width)
+            heading("Anzeige", x: last.x, y: headingY)
+            temperatureUnit(row: 0, x: last.x, width: last.width)
         case .gpu:
-            lines(width: 184, unitWidth: 64)
-            heading("In der Menüleiste", x: 236, y: Self.headingY)
-            sectionSwitches([.gpu, .videoMemory, .gpuTemperature], x: 236, width: 176)
-            heading("Anzeige", x: 444, y: Self.headingY)
-            chooser("VRAM", [(.videoMemoryUnit(.gigabytes), "GB"), (.videoMemoryUnit(.percent), "%")], row: 0, x: 444, width: 174)
-            temperatureUnit(row: 1, x: 444, width: 174)
+            lines(width: current.width, unitWidth: 64)
+            heading("In der Menüleiste", x: middle.x, y: headingY)
+            sectionSwitches([.gpu, .videoMemory, .gpuTemperature], x: middle.x, width: middle.width)
+            heading("Anzeige", x: last.x, y: headingY)
+            chooser("VRAM", [(.videoMemoryUnit(.gigabytes), "GB"), (.videoMemoryUnit(.percent), "%")], row: 0, x: last.x, width: last.width)
+            temperatureUnit(row: 1, x: last.x, width: last.width)
         case .memory:
-            lines(width: 184, unitWidth: 64)
-            heading("Anzeige", x: 236, y: Self.headingY)
-            sectionSwitch(.memory, title: "In der Menüleiste", row: 0, x: 236, width: 176)
+            lines(width: current.width, unitWidth: 64)
+            heading("Anzeige", x: middle.x, y: headingY)
+            sectionSwitch(.memory, title: "In der Menüleiste", row: 0, x: middle.x, width: middle.width)
         case .power:
-            lines(width: 208, unitWidth: 64)
-            heading("Anzeige", x: 260, y: Self.headingY)
-            sectionSwitch(.power, title: "In der Menüleiste", row: 0, x: 260, width: 176)
+            lines(width: current.width, unitWidth: 64)
+            heading("Anzeige", x: middle.x, y: headingY)
+            sectionSwitch(.power, title: "In der Menüleiste", row: 0, x: middle.x, width: middle.width)
         }
     }
 
@@ -65,14 +59,14 @@ extension PanelScene {
         canvas.text(title, x: x, baseline: PanelFont.baseline(PanelFont.bold, top: y, height: 20), PanelFont.bold, PanelColor.text)
     }
 
-    private func rowY(_ row: Int) -> CGFloat { Self.rowsY + Self.rowHeight * CGFloat(row) }
+    private func rowY(_ row: Int) -> CGFloat { rowsY + Self.rowHeight * CGFloat(row) }
 
     // MARK: Current values
 
     /// Two large values, each below its name.
     private func blocks() {
         for (index, line) in state.lines(of: state.device).enumerated() {
-            let top = Self.rowsY + 44 * CGFloat(index)
+            let top = rowsY + 44 * CGFloat(index)
             canvas.text(line.name, x: Self.margin, baseline: PanelFont.baseline(PanelFont.small, top: top + 2, height: 16), PanelFont.small, PanelColor.dim)
             guard let value = line.value else { continue }
             let baseline = PanelFont.baseline(PanelFont.title, top: top + 18, height: 24)
@@ -144,24 +138,23 @@ extension PanelScene {
         for (row, section) in shown.enumerated() { sectionSwitch(section, row: row, x: x, width: width) }
     }
 
-    private func sources(_ sources: [PanelSource], title: String, prefix: String, action: (String) -> PanelAction) {
-        guard let (x, width) = Self.sourceColumn(state.device) else { return }
-        heading(title, x: x, y: Self.headingY)
+    private func sources(_ sources: [PanelSource], title: String, prefix: String, x: CGFloat, width: CGFloat, action: (String) -> PanelAction) {
+        heading(title, x: x, y: headingY)
         if sources.isEmpty {
-            canvas.text("Nicht gefunden", x: x, baseline: PanelFont.baseline(PanelFont.text, top: Self.rowsY, height: Self.rowHeight), PanelFont.text, PanelColor.dim)
+            canvas.text("Nicht gefunden", x: x, baseline: PanelFont.baseline(PanelFont.text, top: rowsY, height: Self.rowHeight), PanelFont.text, PanelColor.dim)
         }
         func rows() {
             for (row, source) in sources.enumerated() {
                 switchRow(id: "\(prefix).\(source.id)", source.name, detail: source.detail, isOn: source.isOn, action: action(source.id), x: x, y: rowY(row), width: width)
             }
         }
-        guard sources.count > Self.visibleSources else { return rows() }
+        guard layout.sourceScrollLimit > 0 else { return rows() }
         // A little wider for the focus ring.
-        let visible = NSRect(x: x - 4, y: Self.rowsY, width: width + 8, height: Self.sourceListHeight)
+        let visible = NSRect(x: x - 4, y: rowsY, width: width + 8, height: layout.sourceListHeight)
         canvas.shifted(y: -state.sourceScroll, visible: visible) { rows() }
         let isHovered = state.hovered?.hasPrefix(prefix + ".") == true
         let height = visible.height * visible.height / (CGFloat(sources.count) * Self.rowHeight)
-        let y = visible.minY + (visible.height - height) * state.sourceScroll / Self.sourceScrollLimit(count: sources.count)
+        let y = visible.minY + (visible.height - height) * state.sourceScroll / layout.sourceScrollLimit
         canvas.fill(NSRect(x: x + width + 8, y: y, width: isHovered ? 6 : 3, height: height), PanelColor.radio, radius: isHovered ? 3 : 1.5)
     }
 

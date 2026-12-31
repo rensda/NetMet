@@ -101,11 +101,14 @@ final class PanelHistoryTests: XCTestCase {
 
     func testCoresFillTheirPlace() {
         for (count, columns) in [(1, 1), (8, 4), (10, 5), (12, 4), (14, 5), (16, 4), (24, 6), (32, 8)] { XCTAssertEqual(PanelCores(count: count).columns, columns, "\(count)") }
-        for count in 1...256 {
-            let layout = PanelCores(count: count)
-            for core in 0..<count {
-                XCTAssertTrue(PanelCores.frame.insetBy(dx: -0.01, dy: -0.01).contains(layout.cell(core)), "\(core) of \(count)")
-                XCTAssertGreaterThanOrEqual(min(layout.chart(core).width, layout.chart(core).height), 8, "\(core) of \(count)")
+        XCTAssertEqual(PanelCores(count: 12).frame, NSRect(x: 20, y: 52, width: 598, height: 266))
+        for size in [PanelScene.size, NSSize(width: 1900, height: 1050)] {
+            for count in 1...256 {
+                let cores = PanelCores(count: count, in: PanelLayout(size: size, sources: 0))
+                for core in 0..<count {
+                    XCTAssertTrue(cores.frame.insetBy(dx: -0.01, dy: -0.01).contains(cores.cell(core)), "\(core) of \(count)")
+                    XCTAssertGreaterThanOrEqual(min(cores.chart(core).width, cores.chart(core).height), 8, "\(core) of \(count)")
+                }
             }
         }
     }
@@ -279,24 +282,23 @@ final class PanelChartTests: XCTestCase {
 
     /// Names of curves never stand on a grid line, on another curve or on each other.
     func testNamesFindAFreePlace() throws {
-        for (load, memory, celsius) in [(0.05, 0.24, 44.0), (0.5, 0.5, 50), (0.99, 0.3, 25), (0, 0, 98), (0.7, 0.72, 71)] {
+        let values: [(Double, Double, Double)] = [(0.05, 0.24, 44), (0.5, 0.5, 50), (0.99, 0.3, 25), (0, 0, 98), (0.7, 0.72, 71)]
+        for size in [PanelScene.size, NSSize(width: 1000, height: 901)] { for (load, memory, celsius) in values {
             let samples = (0...60).map { index in
                 PanelSample(time: Double(index), gpu: load + 0.01 * sin(Double(index)), videoMemory: memory, gpuTemperature: celsius)
             }
-            let state = state(samples)
-            let labels = {
-                var state = state
-                state.device = .gpu
-                return PanelScene.labels(state)
-            }()
+            var state = state(samples)
+            state.device = .gpu
+            state.size = size
+            let labels = PanelScene.labels(state)
             XCTAssertEqual(labels.count, 3)
             for (index, baseline) in labels.enumerated() {
-                for line in stride(from: PanelPlot.top, through: PanelPlot.bottom, by: 62) {
+                for line in PanelPlot(hasRightAxis: true, layout: state.layout).lines {
                     XCTAssertFalse(line > baseline - 10 && line < baseline + 4, "\(load) \(memory) \(celsius): \(labels)")
                 }
                 for other in labels[..<index] { XCTAssertGreaterThanOrEqual(abs(other - baseline), 15) }
             }
-        }
+        } }
     }
 
     func testNamesStayWhileTheCurveHardlyMoves() {
@@ -331,11 +333,14 @@ final class PanelOrderTests: XCTestCase {
     }
 
     func testTabsFillTheWholeWidth() {
-        for count in 1...6 {
-            let frames = (0..<count).map { PanelScene.tabFrame($0, of: count) }
-            XCTAssertEqual(frames.first?.minX, 0)
-            XCTAssertEqual(frames.last?.maxX, PanelScene.width)
-            for (left, right) in zip(frames, frames.dropFirst()) { XCTAssertEqual(left.maxX, right.minX) }
+        for width in [640, 901, 1900] as [CGFloat] {
+            let layout = PanelLayout(size: NSSize(width: width, height: 635), sources: 0)
+            for count in 1...6 {
+                let frames = (0..<count).map { layout.tabFrame($0, of: count) }
+                XCTAssertEqual(frames.first?.minX, 0)
+                XCTAssertEqual(frames.last?.maxX, width - 2)
+                for (left, right) in zip(frames, frames.dropFirst()) { XCTAssertEqual(left.maxX, right.minX) }
+            }
         }
     }
 }
@@ -375,5 +380,123 @@ final class PanelPlacementTests: XCTestCase {
         let frame = PanelWindow.frame(anchor: NSRect(x: 100, y: 615, width: 300, height: 25), visible: small)
         XCTAssertEqual(frame.maxY, 609)
         XCTAssertEqual(frame.minY, 72)
+    }
+
+    @MainActor
+    func testALargePanelGetsAsMuchAsTheScreenHas() {
+        let item = NSRect(x: 500, y: 875, width: 300, height: 25)
+        XCTAssertEqual(PanelWindow.frame(anchor: item, visible: visible, size: NSSize(width: 900, height: 700)), NSRect(x: 500, y: 169, width: 900, height: 700))
+        XCTAssertEqual(PanelWindow.frame(anchor: item, visible: visible, size: NSSize(width: 5000, height: 5000)), NSRect(x: 12, y: 82, width: 1416, height: 787))
+        XCTAssertEqual(PanelWindow.frame(anchor: item, visible: visible, size: NSSize(width: 640, height: 400)), NSRect(x: 500, y: 469, width: 640, height: 400))
+    }
+
+    @MainActor
+    func testTheGripIsWhereThePanelCanGrow() {
+        func grip(_ anchor: NSRect?) -> PanelEdges { PanelWindow.grip(anchor: anchor, frame: PanelWindow.frame(anchor: anchor, visible: visible), visible: visible) }
+        XCTAssertEqual(grip(nil), [.bottom, .left])
+        XCTAssertEqual(grip(NSRect(x: 100, y: 875, width: 200, height: 25)), [.bottom, .right])
+        XCTAssertEqual(grip(NSRect(x: 100, y: 100, width: 300, height: 30)), [.top, .right])
+        XCTAssertEqual(grip(NSRect(x: 1000, y: 100, width: 300, height: 30)), [.top, .left])
+    }
+}
+
+final class PanelLayoutTests: XCTestCase {
+    private func layout(_ width: CGFloat, _ height: CGFloat, sources: Int = 0) -> PanelLayout { PanelLayout(size: NSSize(width: width, height: height), sources: sources) }
+
+    /// These numbers are from before the panel could change its size.
+    func testTheStandardSizeLooksAsAlways() {
+        let layout = PanelLayout.standard
+        XCTAssertEqual([layout.width, layout.contentWidth, layout.chartHeight, layout.bodyHeight, layout.sourceListHeight, layout.scrollLimit], [638, 598, 351, 489, 92, 0])
+        XCTAssertEqual(layout.body, NSRect(x: 0, y: 100, width: 638, height: 489))
+        XCTAssertEqual([layout.pageX, layout.pageWidth], [0, 598])
+        let expected: [(PanelDevice, [CGFloat], [CGFloat])] = [
+            (.network, [20, 168, 424], [116, 224, 194]), (.disk, [20, 148, 444], [96, 264, 174]), (.cpu, [20, 188, 402], [136, 182, 216]),
+            (.gpu, [20, 236, 444], [184, 176, 174]), (.memory, [20, 236, 444], [184, 176, 174]), (.power, [20, 260, 468], [208, 176, 150]),
+        ]
+        for (device, starts, widths) in expected {
+            XCTAssertEqual(layout.columns(of: device).map { $0.x }, starts, "\(device)")
+            XCTAssertEqual(layout.columns(of: device).map { $0.width }, widths, "\(device)")
+        }
+        XCTAssertEqual((0..<5).map { layout.pageColumn($0, of: 5, gap: 12, in: 598).x }, [0, 122, 244, 366, 488])
+        XCTAssertEqual((0..<5).map { layout.pageColumn($0, of: 5, gap: 12, in: 598).width }, [110, 110, 110, 110, 110])
+        XCTAssertEqual((0..<3).map { layout.pageColumn($0, of: 3, gap: 7, in: 494).x }, [0, 167, 334])
+        XCTAssertEqual((0..<3).map { layout.pageColumn($0, of: 3, gap: 7, in: 494).width }, [160, 160, 160])
+        XCTAssertEqual(PanelPlot(hasRightAxis: true).frame, NSRect(x: 52, y: 26, width: 532, height: 248))
+        XCTAssertEqual(PanelPlot(hasRightAxis: false).frame, NSRect(x: 52, y: 26, width: 566, height: 248))
+        XCTAssertEqual(PanelPlot(hasRightAxis: false).lines, [26, 88, 150, 212, 274])
+    }
+
+    func testColumnsSpreadOut() {
+        for width in stride(from: CGFloat(640), through: 2000, by: 37) {
+            let layout = layout(width, 635)
+            for device in PanelDevice.allCases {
+                let columns = layout.columns(of: device)
+                let before = PanelLayout.standard.columns(of: device)
+                for (column, old) in zip(columns, before) {
+                    XCTAssertGreaterThanOrEqual(column.x, old.x)
+                    XCTAssertGreaterThanOrEqual(column.width, old.width)
+                    XCTAssertLessThanOrEqual(column.width, 1.5 * old.width)
+                }
+                for (left, right) in zip(columns, columns.dropFirst()) { XCTAssertLessThanOrEqual(left.x + left.width + 31, right.x) }
+                XCTAssertLessThanOrEqual(columns[2].x + columns[2].width, layout.width - 19)
+            }
+        }
+    }
+
+    func testTheHeightGoesToTheChartUnlessAListNeedsIt() {
+        XCTAssertEqual(layout(640, 835).chartHeight, 551)
+        // Three rows fit anyway.
+        XCTAssertEqual(layout(640, 835, sources: 3).chartHeight, 551)
+        // Five rows are 48 points higher than the list.
+        XCTAssertEqual(layout(640, 835, sources: 5).chartHeight, 503)
+        XCTAssertEqual(layout(640, 835, sources: 5).sourceListHeight, 140)
+        XCTAssertEqual(layout(640, 835, sources: 5).sourceScrollLimit, 0)
+        // Never more than half.
+        XCTAssertEqual(layout(640, 675, sources: 5).chartHeight, 371)
+        XCTAssertEqual(layout(640, 675, sources: 5).sourceScrollLimit, 28)
+        XCTAssertEqual(layout(640, 400, sources: 5).sourceScrollLimit, 48)
+        XCTAssertEqual(layout(640, 400).scrollLimit, 235)
+    }
+
+    func testPagesStayInTheMiddle() {
+        XCTAssertEqual(layout(1900, 1050).pageWidth, 800)
+        XCTAssertEqual(layout(1900, 1050).pageX, 529)
+        XCTAssertEqual(layout(840, 700).pageWidth, 798)
+        XCTAssertEqual(layout(840, 700).pageX, 0)
+    }
+}
+
+final class PanelResizeTests: XCTestCase {
+    func testEdgesAndCornersHaveZones() {
+        let size = NSSize(width: 700, height: 500)
+        let expected: [(CGFloat, CGFloat, PanelEdges)] = [
+            (0, 0, [.top, .left]), (11, 11, [.top, .left]), (699, 0, [.top, .right]), (688, 11, [.top, .right]),
+            (6, 494, [.bottom, .left]), (694, 494, [.bottom, .right]), (699, 499, [.bottom, .right]),
+            (350, 0, .top), (12, 4, .top), (350, 499, .bottom), (350, 495, .bottom), (0, 250, .left), (4, 12, .left), (699, 250, .right), (695, 250, .right),
+            (350, 5, []), (350, 494, []), (5, 250, []), (694, 250, []), (12, 12, []), (350, 250, []), (-1, 250, []), (700, 250, []), (350, 500, []),
+        ]
+        for (x, y, edges) in expected { XCTAssertEqual(PanelEdges.at(NSPoint(x: x, y: y), in: size), edges, "\(x) \(y)") }
+    }
+
+    private func frame(_ edges: PanelEdges, _ x: CGFloat, _ y: CGFloat, height: CGFloat = 600) -> NSRect {
+        let before = NSRect(x: 100, y: 200, width: 700, height: height)
+        return PanelResize(edges: edges, frame: before, mouse: NSPoint(x: 50, y: 60)).frame(mouse: NSPoint(x: 50 + x, y: 60 + y))
+    }
+
+    func testOnlyTheDraggedEdgesMove() {
+        XCTAssertEqual(frame([.bottom, .right], 30, -40), NSRect(x: 100, y: 160, width: 730, height: 640))
+        XCTAssertEqual(frame([.top, .left], -30, 40), NSRect(x: 70, y: 200, width: 730, height: 640))
+        XCTAssertEqual(frame([.top, .right], 30, 40), NSRect(x: 100, y: 200, width: 730, height: 640))
+        XCTAssertEqual(frame([.bottom, .left], -30, -40), NSRect(x: 70, y: 160, width: 730, height: 640))
+        XCTAssertEqual(frame(.left, -30, -40), NSRect(x: 70, y: 200, width: 730, height: 600))
+        XCTAssertEqual(frame(.bottom, -30, -40), NSRect(x: 100, y: 160, width: 700, height: 640))
+        XCTAssertEqual(frame(.right, 0.4, 7), NSRect(x: 100, y: 200, width: 700, height: 600))
+    }
+
+    func testTheOppositeEdgeStaysAtTheMinimum() {
+        XCTAssertEqual(frame([.top, .left], 500, -500), NSRect(x: 160, y: 200, width: 640, height: 400))
+        XCTAssertEqual(frame([.bottom, .right], -500, 500), NSRect(x: 100, y: 400, width: 640, height: 400))
+        // Lower than that only if it had no more space from the start.
+        XCTAssertEqual(frame(.bottom, 0, 500, height: 350), NSRect(x: 100, y: 200, width: 700, height: 350))
     }
 }

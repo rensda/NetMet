@@ -2,17 +2,12 @@ import AppKit
 
 /// Draws the whole panel for one state. Everything is drawn anew each time, in the same pass that finds out what can be clicked.
 struct PanelScene {
+    /// The standard size and, for the width, also the smallest one. See `PanelLayout` for others.
     static let size = NSSize(width: 640, height: 635)
     static let radius: CGFloat = 12
-    /// Between the border on the left and the one on the right.
-    static let width: CGFloat = 638
     static let margin: CGFloat = 20
-    static let contentWidth = width - 2 * margin
     static let tabHeight: CGFloat = 100
     static let toolHeight: CGFloat = 44
-    /// Chart and settings together, or a page.
-    static let bodyHeight: CGFloat = 489
-    static let chartHeight: CGFloat = 351
     static let rowHeight: CGFloat = 28
     /// The title above the chart, inside the body.
     static let headHeight: CGFloat = 44
@@ -21,27 +16,24 @@ struct PanelScene {
     /// A little higher than three rows, so that a part of the next one shows that there are more.
     static let sourceListHeight: CGFloat = 92
 
-    static func sourceScrollLimit(count: Int) -> CGFloat {
-        count > visibleSources ? CGFloat(count) * rowHeight - sourceListHeight : 0
-    }
-
-    /// How much of the body is hidden if the panel is lower than usual.
-    static func scrollLimit(height: CGFloat) -> CGFloat { max(0, size.height - height) }
-
     let state: PanelState
     let canvas: PanelCanvas
+    let layout: PanelLayout
 
-    /// The visible part between tabs and tools, inside the border.
-    static func body(height: CGFloat) -> NSRect {
-        NSRect(x: 0, y: tabHeight, width: width, height: height - 2 - tabHeight - toolHeight)
+    init(state: PanelState, canvas: PanelCanvas) {
+        self.state = state
+        self.canvas = canvas
+        layout = state.layout
     }
 
     func draw() {
-        let outside = NSRect(x: 0, y: 0, width: Self.size.width, height: state.height)
-        canvas.rounded(outside, radius: Self.radius) {
+        let outside = NSRect(origin: .zero, size: state.size)
+        // Maximized, it reaches into the corners of the screen.
+        let radius = state.isMaximized ? 0 : Self.radius
+        canvas.rounded(outside, radius: radius) {
             canvas.fill(outside, PanelColor.surface)
             canvas.shifted(x: 1, y: 1) {
-                let body = Self.body(height: state.height)
+                let body = layout.body
                 tabs()
                 canvas.shifted(y: body.minY - state.scroll, visible: body) {
                     if let page = state.page { draw(page) } else { chart(); settings() }
@@ -50,7 +42,8 @@ struct PanelScene {
                 tools(top: body.maxY)
             }
         }
-        canvas.border(outside, PanelColor.border, radius: Self.radius)
+        canvas.border(outside, PanelColor.border, radius: radius)
+        if !state.isMaximized { grip() }
         canvas.shifted(x: 1, y: 1) {
             liftedTab()
             if state.list != nil { canvas.layer += 1 }
@@ -59,12 +52,24 @@ struct PanelScene {
         focusRing()
     }
 
-    /// Only on screens that are too small for the whole panel.
+    /// Two short lines across the corner that has the most room to grow.
+    private func grip() {
+        let isLeft = state.grip.contains(.left), isTop = state.grip.contains(.top)
+        let corner = NSPoint(x: isLeft ? 0 : state.size.width, y: isTop ? 0 : state.size.height)
+        let (x, y): (CGFloat, CGFloat) = (isLeft ? 1 : -1, isTop ? 1 : -1)
+        let near: CGFloat = 4
+        let ends: [CGFloat] = [8, 12]
+        for far in ends {
+            canvas.line([NSPoint(x: corner.x + x * near, y: corner.y + y * far), NSPoint(x: corner.x + x * far, y: corner.y + y * near)], PanelColor.dim, width: 1)
+        }
+    }
+
+    /// Only if the panel is lower than its content.
     private func scrollBar(_ body: NSRect) {
-        guard state.height < Self.size.height else { return }
-        let height = body.height * body.height / Self.bodyHeight
-        let y = body.minY + (body.height - height) * state.scroll / Self.scrollLimit(height: state.height)
-        canvas.fill(NSRect(x: Self.width - 6, y: y + 2, width: 3, height: height - 4), PanelColor.radio, radius: 1.5)
+        guard layout.scrollLimit > 0 else { return }
+        let height = body.height * body.height / layout.bodyHeight
+        let y = body.minY + (body.height - height) * state.scroll / layout.scrollLimit
+        canvas.fill(NSRect(x: layout.width - 6, y: y + 2, width: 3, height: height - 4), PanelColor.radio, radius: 1.5)
     }
 
     private func focusRing() {
@@ -78,22 +83,15 @@ struct PanelScene {
 
     // MARK: Tabs
 
-    /// The left and right edge of a tab, on whole points.
-    static func tabFrame(_ index: Int, of count: Int) -> NSRect {
-        let left = (width * CGFloat(index) / CGFloat(count)).rounded()
-        let right = (width * CGFloat(index + 1) / CGFloat(count)).rounded()
-        return NSRect(x: left, y: 0, width: right - left, height: tabHeight)
-    }
-
     private func tabs() {
         let devices = state.devices
         let selected = state.page == nil ? state.device : nil
-        canvas.fill(NSRect(x: 0, y: Self.tabHeight - 1, width: Self.width, height: 1), selected == nil ? PanelColor.divider : PanelColor.border)
+        canvas.fill(NSRect(x: 0, y: Self.tabHeight - 1, width: layout.width, height: 1), selected == nil ? PanelColor.divider : PanelColor.border)
         // The selected one is the last, because its background covers the line between its neighbors.
         let order = devices.indices.filter { devices[$0] != selected } + devices.indices.filter { devices[$0] == selected }
         for index in order {
             let device = devices[index]
-            var frame = Self.tabFrame(index, of: devices.count)
+            var frame = layout.tabFrame(index, of: devices.count)
             if state.drag?.device == device {
                 canvas.fill(frame, PanelColor.chart)
                 canvas.border(frame, PanelColor.border)
@@ -103,7 +101,7 @@ struct PanelScene {
             if let x = state.tabPositions[device] { frame.origin.x = x }
             if device == selected {
                 canvas.fill(frame, PanelColor.chart)
-                for (x, isAtEdge) in [(frame.minX, frame.minX <= 0), (frame.maxX - 1, frame.maxX >= Self.width)] where !isAtEdge {
+                for (x, isAtEdge) in [(frame.minX, frame.minX <= 0), (frame.maxX - 1, frame.maxX >= layout.width)] where !isAtEdge {
                     canvas.fill(NSRect(x: x, y: 0, width: 1, height: Self.tabHeight), PanelColor.border)
                 }
                 canvas.fill(NSRect(x: frame.minX, y: 0, width: frame.width, height: 2), PanelColor.accent)
@@ -120,7 +118,7 @@ struct PanelScene {
         }
         // The keyboard and VoiceOver go from left to right.
         for (index, device) in devices.enumerated() {
-            var frame = Self.tabFrame(index, of: devices.count)
+            var frame = layout.tabFrame(index, of: devices.count)
             if let x = state.tabPositions[device] { frame.origin.x = x }
             let summary = state.summary(of: device).map(\.text).joined(separator: ", ")
             canvas.add(PanelItem(id: Self.id(device), role: .tab, frame: frame, label: device.title, value: summary, action: .show(device),
@@ -132,7 +130,7 @@ struct PanelScene {
 
     private func liftedTab() {
         guard let drag = state.drag, let index = state.devices.firstIndex(of: drag.device) else { return }
-        let width = Self.tabFrame(index, of: state.devices.count).width
+        let width = layout.tabFrame(index, of: state.devices.count).width
         let frame = NSRect(x: drag.left, y: 5, width: width, height: Self.tabHeight)
         canvas.layer += 1
         canvas.shadow(y: 8, blur: 20, opacity: 0.5) {
@@ -231,18 +229,18 @@ struct PanelScene {
     }
 
     private func chart() {
-        canvas.fill(NSRect(x: 0, y: 0, width: Self.width, height: Self.chartHeight - 1), PanelColor.chart)
-        canvas.fill(NSRect(x: 0, y: Self.chartHeight - 1, width: Self.width, height: 1), PanelColor.border)
+        canvas.fill(NSRect(x: 0, y: 0, width: layout.width, height: layout.chartHeight - 1), PanelColor.chart)
+        canvas.fill(NSRect(x: 0, y: layout.chartHeight - 1, width: layout.width, height: 1), PanelColor.border)
         let rate = PanelChoice.refreshRate(state.settings.refreshRate)
         let range = PanelChoice.timeRange(state.settings.timeRange)
         /// Where a text with an icon and an arrow starts.
         func start(_ title: String, right: CGFloat) -> CGFloat { right - 17 - PanelCanvas.width(title, PanelFont.text) - 22 }
         // Both light up 8 points beyond their ends, with 12 points in between.
-        let rangeRight = start(rate.name, right: Self.width - Self.margin) - 28
+        let rangeRight = start(rate.name, right: layout.width - Self.margin) - 28
         head(state.device.title, state.subtitle(of: state.device), limit: start(range.name, right: rangeRight) - 16)
         if state.device == .cpu { cpuViews() }
         dropDown(.timeRange, range.name, right: rangeRight, y: 13, icon: .history)
-        dropDown(.refreshRate, rate.name, right: Self.width - Self.margin, y: 13, icon: .timer)
+        dropDown(.refreshRate, rate.name, right: layout.width - Self.margin, y: 13, icon: .timer)
         if state.showsCores { return cores() }
         canvas.shifted(y: Self.headHeight) { plot() }
     }
@@ -268,29 +266,29 @@ struct PanelScene {
     /// Where the grid of the chart is, in the coordinates of the panel.
     static func grid(_ state: PanelState) -> NSRect? {
         guard state.page == nil else { return nil }
-        if state.showsCores { return PanelCores.frame.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
-        return PanelPlot(hasRightAxis: PanelChart(state.device, state).right != nil).frame.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll + headHeight)
+        if state.showsCores { return PanelCores.frame(in: state.layout).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
+        return PanelPlot(hasRightAxis: PanelChart(state.device, state).right != nil, layout: state.layout).frame.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll + headHeight)
     }
 
     /// Where the names of the curves should be, see `PanelState.labels`.
     static func labels(_ state: PanelState) -> [CGFloat] {
         let chart = PanelChart(state.device, state)
         let widths = chart.series.map { PanelCanvas.width($0.label, PanelFont.small) }
-        return PanelPlot(hasRightAxis: chart.right != nil, range: state.history.range).labels(for: chart, ages: state.history.ages, widths: widths, previous: state.labels[state.device])
+        return PanelPlot(hasRightAxis: chart.right != nil, range: state.history.range, layout: state.layout)
+            .labels(for: chart, ages: state.history.ages, widths: widths, previous: state.labels[state.device])
     }
 
     private func plot() {
         let chart = PanelChart(state.device, state)
         let range = state.history.range
-        let plot = PanelPlot(hasRightAxis: chart.right != nil, range: range)
+        let plot = PanelPlot(hasRightAxis: chart.right != nil, range: range, layout: layout)
         let color = PanelColor.device(state.device)
         let ages = state.history.ages
-        let (left, top, right, bottom) = (PanelPlot.left, PanelPlot.top, plot.right, PanelPlot.bottom)
+        let (left, top, right, bottom) = (PanelPlot.left, PanelPlot.top, plot.right, plot.bottom)
         let font = PanelFont.small
 
         // The grid.
-        for row in 0..<5 {
-            let y = top + CGFloat(row) * 62
+        for (row, y) in plot.lines.enumerated() {
             canvas.fill(NSRect(x: left, y: y, width: right - left, height: 1), row == (chart.isMirrored ? 2 : 4) ? PanelColor.axis : PanelColor.grid)
             axisText(chart.left.labels[row], x: left - 10, y: y + 4.5, align: .right)
             if let axis = chart.right { axisText(axis.labels[row], x: right + 10, y: y + 4.5, align: .left) }
@@ -441,7 +439,7 @@ struct PanelScene {
     static func id(_ page: PanelPage) -> String { "page.\(page.rawValue)" }
 
     private func tools(top: CGFloat) {
-        canvas.fill(NSRect(x: 0, y: top, width: Self.width, height: 1), PanelColor.divider)
+        canvas.fill(NSRect(x: 0, y: top, width: layout.width, height: 1), PanelColor.divider)
         var x: CGFloat = 12
         for page in PanelPage.allCases {
             let width = 16 + 16 + 6 + PanelCanvas.width(page.title, PanelFont.text)
@@ -454,18 +452,24 @@ struct PanelScene {
         }
         let quit = "NetMet beenden"
         let width = 16 + 16 + 6 + PanelCanvas.width(quit, PanelFont.text)
-        tool(id: "quit", .power, quit, frame: NSRect(x: Self.width - 12 - width, y: top + 8, width: width, height: Self.rowHeight), action: .quit, isOn: false)
+        let right = NSRect(x: layout.width - 12 - width, y: top + 8, width: width, height: Self.rowHeight)
+        tool(id: "maximize", state.isMaximized ? .restore : .maximize, state.isMaximized ? "Wiederherstellen" : "Maximieren",
+             frame: NSRect(x: right.minX - 8 - 32, y: right.minY, width: 32, height: right.height), action: .toggleMaximized, isOn: false, showsTitle: false)
+        tool(id: "quit", .power, quit, frame: right, action: .quit, isOn: false)
     }
 
-    private func tool(id: String, _ icon: PanelIcon, _ title: String, frame: NSRect, action: PanelAction, isOn: Bool) {
+    /// Without its title, the button shows it when the mouse rests on it.
+    private func tool(id: String, _ icon: PanelIcon, _ title: String, frame: NSRect, action: PanelAction, isOn: Bool, showsTitle: Bool = true) {
         if isOn {
             canvas.fill(frame, PanelColor.accent, radius: 6)
         } else if state.hovered == id {
             canvas.fill(frame, state.pressed == id ? PanelColor.pressed : PanelColor.hover, radius: 6)
         }
         canvas.icon(icon, NSRect(x: frame.minX + 8, y: frame.minY + 6, width: 16, height: 16), isOn ? PanelColor.onAccent : PanelColor.dim)
-        canvas.text(title, x: frame.minX + 30, baseline: PanelFont.baseline(PanelFont.text, top: frame.minY, height: frame.height), PanelFont.text, isOn ? PanelColor.onAccent : PanelColor.text)
-        canvas.add(PanelItem(id: id, role: .button, frame: frame, label: title, action: action, isOn: isOn, focusRadius: 6))
+        if showsTitle {
+            canvas.text(title, x: frame.minX + 30, baseline: PanelFont.baseline(PanelFont.text, top: frame.minY, height: frame.height), PanelFont.text, isOn ? PanelColor.onAccent : PanelColor.text)
+        }
+        canvas.add(PanelItem(id: id, role: .button, frame: frame, label: title, action: action, isOn: isOn, focusRadius: 6, help: showsTitle ? nil : title))
     }
 
     // MARK: List
@@ -476,11 +480,11 @@ struct PanelScene {
         guard let list = state.list, let anchor = canvas.items.first(where: { $0.id == "list.\(list.rawValue)" })?.frame.offsetBy(dx: -1, dy: -1) else { return }
         let choices = list.choices
         let size = NSSize(width: list.width, height: 10 + 24 * CGFloat(choices.count))
-        let panelHeight = state.height - 2
+        let panelHeight = state.size.height - 2
         // Below the text if there is enough space, otherwise above it.
         let below = anchor.maxY + 4
         let y = below + size.height + 4 <= panelHeight ? below : max(4, anchor.minY - 4 - size.height)
-        let right = list == .timeRange ? anchor.maxX : Self.width - 16
+        let right = min(anchor.maxX, layout.width - 16)
         let frame = NSRect(x: right - size.width, y: y, width: size.width, height: size.height)
         canvas.shadow(y: 8, blur: 20, opacity: 0.45) {
             canvas.fill(frame, PanelColor.list, radius: 8)

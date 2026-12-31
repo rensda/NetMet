@@ -6,12 +6,14 @@ extension PanelScene {
     private static let contentY: CGFloat = 48
 
     func draw(_ page: PanelPage) {
-        head(page.title, page == .system ? "Version \(state.version)" : "", limit: Self.width - Self.margin)
-        switch page {
-        case .look: look()
-        case .units: units()
-        case .overlay: overlay()
-        case .system: system()
+        canvas.shifted(x: layout.pageX) {
+            head(page.title, page == .system ? "Version \(state.version)" : "", limit: Self.margin + layout.pageWidth)
+            switch page {
+            case .look: look()
+            case .units: units()
+            case .overlay: overlay()
+            case .system: system()
+            }
         }
     }
 
@@ -19,13 +21,13 @@ extension PanelScene {
 
     private func look() {
         for (index, design) in Design.allCases.enumerated() {
-            let frame = NSRect(x: Self.margin + 122 * CGFloat(index % 5), y: Self.contentY + 72 * CGFloat(index / 5), width: 110, height: 44)
-            miniature(design, frame)
+            let column = layout.pageColumn(index % 5, of: 5, gap: 12, in: layout.pageWidth)
+            miniature(design, NSRect(x: Self.margin + column.x, y: Self.contentY + 72 * CGFloat(index / 5), width: column.width, height: 44))
         }
 
         var y = Self.contentY + 148
         let x = Self.margin + 104
-        let width = Self.contentWidth - 104
+        let width = layout.pageWidth - 104
         func label(_ title: String, isEnabled: Bool = true) {
             canvas.faded(isEnabled ? 1 : 0.42) {
                 canvas.text(title, x: Self.margin, baseline: PanelFont.baseline(PanelFont.text, top: y, height: 28), PanelFont.text, PanelColor.text)
@@ -43,7 +45,8 @@ extension PanelScene {
         label("Icons", isEnabled: hasIcons)
         canvas.faded(hasIcons ? 1 : 0.42) {
             for (index, set) in IconSet.allCases.enumerated() {
-                icons(set, NSRect(x: x + 167 * CGFloat(index % 3), y: y + 32 * CGFloat(index / 3), width: 160, height: 28))
+                let column = layout.pageColumn(index % 3, of: 3, gap: 7, in: width)
+                icons(set, NSRect(x: x + column.x, y: y + 32 * CGFloat(index / 3), width: column.width, height: 28))
             }
         }
         y += 70
@@ -129,7 +132,7 @@ extension PanelScene {
     // MARK: Units
 
     private func units() {
-        let columnWidth = (Self.contentWidth - 32) / 2
+        let columnWidth = ((layout.pageWidth - 32) / 2).rounded(.down)
         let columns = [Self.margin, Self.margin + columnWidth + 32]
         var y = Self.contentY
         heading("Bandbreite", x: Self.margin, y: y)
@@ -154,7 +157,7 @@ extension PanelScene {
         wide("Temperatur", TemperatureUnit.allCases.map { .temperatureUnit($0) }, x: columns[0], width: columnWidth)
         wide("VRAM", VideoMemoryUnit.allCases.map { .videoMemoryUnit($0) }, x: columns[1], width: columnWidth)
         y += 24 + 28 + 28
-        wide("Aktualisierung", RefreshRate.allCases.map { .refreshRate($0) }, x: columns[0], width: Self.contentWidth)
+        wide("Aktualisierung", RefreshRate.allCases.map { .refreshRate($0) }, x: columns[0], width: layout.pageWidth)
     }
 
     private func radio(_ choice: PanelChoice, group: String, x: CGFloat, y: CGFloat, width: CGFloat) {
@@ -179,8 +182,9 @@ extension PanelScene {
     private static func rowTop(_ index: Int) -> CGFloat { contentY + 60 * CGFloat(index) }
 
     /// A row of 60 points with a line below it. `limit` is the space for `detail`, which may need two lines.
-    private func row(_ index: Int, _ title: String, _ detail: String? = nil, limit: CGFloat = PanelScene.contentWidth, isEnabled: Bool = true) {
+    private func row(_ index: Int, _ title: String, _ detail: String? = nil, limit: CGFloat? = nil, isEnabled: Bool = true) {
         let y = Self.rowTop(index)
+        let limit = limit ?? layout.pageWidth
         let details = detail.map { Self.lines($0, PanelFont.small, limit: limit) } ?? []
         let top = y + (59 - 18 - 16 * CGFloat(details.count)) / 2
         canvas.faded(isEnabled ? 1 : 0.42) {
@@ -190,7 +194,7 @@ extension PanelScene {
                 canvas.text(text, x: Self.margin, baseline: baseline, PanelFont.small, PanelColor.dim, limit: limit)
             }
         }
-        canvas.fill(NSRect(x: Self.margin, y: y + 59, width: Self.contentWidth, height: 1), PanelColor.divider)
+        canvas.fill(NSRect(x: Self.margin, y: y + 59, width: layout.pageWidth, height: 1), PanelColor.divider)
     }
 
     /// Breaks a text between words. The second line gets all that is left.
@@ -205,17 +209,17 @@ extension PanelScene {
     private func wideSwitch(_ index: Int, id: String, _ title: String, detail: String? = nil, isOn: Bool, action: PanelAction) {
         row(index, title, detail)
         let y = Self.rowTop(index)
-        let toggleFrame = NSRect(x: Self.margin + Self.contentWidth - 34, y: y + 20, width: 34, height: 20)
+        let toggleFrame = NSRect(x: Self.margin + layout.pageWidth - 34, y: y + 20, width: 34, height: 20)
         toggle(isOn, x: toggleFrame.minX, y: toggleFrame.minY)
-        canvas.add(PanelItem(id: id, role: .toggle, frame: NSRect(x: Self.margin, y: y, width: Self.contentWidth, height: 59),
+        canvas.add(PanelItem(id: id, role: .toggle, frame: NSRect(x: Self.margin, y: y, width: layout.pageWidth, height: 59),
                              label: detail.map { "\(title), \($0)" } ?? title, action: action, isOn: isOn, focusFrame: toggleFrame, focusRadius: 10))
     }
 
     /// A row with a button at its right edge. While the button is `isActive`, it waits for something.
     private func buttonRow(_ index: Int, id: String, _ title: String, _ detail: String, button: String, action: PanelAction, isEnabled: Bool = true, isActive: Bool = false) {
         let width = max(isActive ? 120 : 0, PanelCanvas.width(button, PanelFont.text) + 24)
-        row(index, title, detail, limit: Self.contentWidth - width - 16)
-        let frame = NSRect(x: Self.margin + Self.contentWidth - width, y: Self.rowTop(index) + 16, width: width, height: 28)
+        row(index, title, detail, limit: layout.pageWidth - width - 16)
+        let frame = NSRect(x: Self.margin + layout.pageWidth - width, y: Self.rowTop(index) + 16, width: width, height: 28)
         let isHovered = state.hovered == id && isEnabled
         canvas.faded(isEnabled ? 1 : 0.42) {
             canvas.fill(frame, isHovered ? (state.pressed == id ? PanelColor.pressed : PanelColor.buttonHover) : PanelColor.button, radius: 6)
@@ -240,7 +244,7 @@ extension PanelScene {
         let isOn = state.isOverlayOn
         row(1, "Transparenz", isEnabled: isOn)
         let y = Self.rowTop(1)
-        let right = Self.margin + Self.contentWidth
+        let right = Self.margin + layout.pageWidth
         let percent = "\(Int((state.transparency * 100).rounded())) %"
         let slider = NSRect(x: right - 54 - Self.sliderWidth, y: y + 20, width: Self.sliderWidth, height: Self.knob)
         let share = CGFloat(state.transparency / Overlay.maximumTransparency)
@@ -265,7 +269,7 @@ extension PanelScene {
 
         let top = Self.rowTop(3) + 20
         heading("Vorschau", x: Self.margin, y: top)
-        preview(NSRect(x: Self.margin, y: top + 24, width: Self.contentWidth, height: 168))
+        preview(NSRect(x: Self.margin, y: top + 24, width: layout.pageWidth, height: 168))
     }
 
     /// The overlay in front of a document.
@@ -275,8 +279,9 @@ extension PanelScene {
         canvas.rounded(frame, radius: 5) {
             canvas.fill(frame, shade(0xE9EDF1))
             let widths: [CGFloat] = [210, 520, 488, 540, 300, 512, 534, 440, 498, 526, 320]
+            let stretch = frame.width / PanelLayout.standard.pageWidth
             for (index, width) in widths.enumerated() {
-                let line = NSRect(x: frame.minX + 24, y: frame.minY + 16 + 13 * CGFloat(index), width: width, height: index == 0 ? 7 : 4)
+                let line = NSRect(x: frame.minX + 24, y: frame.minY + 16 + 13 * CGFloat(index), width: width * stretch, height: index == 0 ? 7 : 4)
                 canvas.fill(line, shade(index == 0 ? 0x5E6A76 : 0xAAB4BE), radius: 2)
             }
             guard let display = state.display else { return }
@@ -302,7 +307,7 @@ extension PanelScene {
 
         let top = Self.rowTop(3) + 20
         heading("In der Menüleiste", x: Self.margin, y: top)
-        let columnWidth = (Self.contentWidth - 32) / 2
+        let columnWidth = ((layout.pageWidth - 32) / 2).rounded(.down)
         let columns: [[Section]] = [[.network, .disk, .cpu, .cpuTemperature], [.gpu, .gpuTemperature, .videoMemory, .memory, .power]]
         for (column, sections) in columns.enumerated() {
             for (row, section) in sections.enumerated() {

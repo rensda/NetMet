@@ -391,6 +391,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             updatePanel()
         case .update:
             updater?.checkForUpdates(nil)
+        case .toggleMaximized:
+            panel.toggleMaximized()
         case .quit:
             NSApp.terminate(nil)
         }
