@@ -1,13 +1,13 @@
 //! The window of the panel: where it opens, when it closes, and what mouse, keyboard and screen readers tell it.
 
-use super::pages::{self, Facts, HEIGHT, WIDTH};
+use super::pages::{self, Corner, Facts, Frame, HEIGHT, LOWEST, WIDTH};
 use super::paint::{self, Pictures, Ruler};
 use super::scene::{DARK, LIGHT, Scene, id};
 use super::{Effect, Key, Page, State, automation};
 use crate::designs::Device;
 use crate::draw::{Artist, Image};
 use crate::history::{Excerpt, History};
-use crate::look::{Choice, Design, Look, TimeRange, Weight};
+use crate::look::{Choice, Design, Look, SETTINGS, TimeRange, Weight};
 use crate::overlay;
 use crate::sensors::{self, Service};
 use crate::shortcut::{Reaction, Recorder};
@@ -58,8 +58,11 @@ pub struct Panel {
     pub scene: Scene,
     /// Pixels per unit.
     pub scale: f32,
-    /// In units.
-    height: f32,
+    frame: Frame,
+    /// The size in units that the user has chosen. A small screen can have less room.
+    chosen: (f32, f32),
+    /// The place and the size while the panel is not maximized.
+    restored: (RECT, Frame),
     image: Option<Image>,
     ruler: Ruler,
     /// The miniatures of the designs and what they depend on.
@@ -140,20 +143,65 @@ fn text_scale() -> f32 {
     percent.clamp(100, 225) as f32 / 100.0
 }
 
-/// The scale and the height in units for a screen with this free space in pixels. The width always fits.
-fn fit(scale: f32, (width, height): (i32, i32)) -> (f32, f32) {
-    /// Below this, scrolling is no fun any more.
-    const MINIMUM: f32 = 400.0;
+/// The size that the user has chosen, and whether the panel was maximized.
+fn load() -> ((f32, f32), bool) {
+    const LARGEST: u32 = 20_000;
+    let key = CURRENT_USER.open(SETTINGS);
+    let number = |name| key.as_ref().ok().and_then(|key| key.get_u32(name).ok());
+    let size = |name, standard: f32, least: f32| number(name).map_or(standard, |size| (size.min(LARGEST) as f32).max(least));
+    ((size("panelWidth", WIDTH, WIDTH), size("panelHeight", HEIGHT, LOWEST)), number("panelMaximized") == Some(1))
+}
+
+fn save(name: &str, value: u32) {
+    let _ = CURRENT_USER.create(SETTINGS).and_then(|key| key.set_u32(name, value));
+}
+
+/// The scale, and the size in units for a screen with this free space in pixels. The standard width always fits.
+fn fit(scale: f32, (width, height): (i32, i32), chosen: (f32, f32)) -> (f32, (f32, f32)) {
     let margin = 2.0 * DISTANCE * scale;
     let (width, height) = (width as f32 - margin, height as f32 - margin);
-    let scale = scale.min(width / WIDTH).min(height / MINIMUM).max(0.5);
-    (scale, (height / scale).floor().min(HEIGHT))
+    let scale = scale.min(width / WIDTH).min(height / LOWEST).max(0.5);
+    (scale, ((width / scale).floor().clamp(WIDTH, chosen.0), (height / scale).floor().min(chosen.1)))
+}
+
+/// The size of a window, the same as that of an image.
+fn pixels((width, height): (f32, f32), scale: f32) -> (i32, i32) {
+    ((width * scale).ceil() as i32, (height * scale).round() as i32)
+}
+
+/// The corner with the most room to grow.
+fn grip(place: RECT, anchor: RECT, space: RECT) -> Corner {
+    Corner { is_right: space.right - place.right >= place.left - space.left, is_bottom: !is_low(anchor, space) }
+}
+
+fn is_low(anchor: RECT, space: RECT) -> bool {
+    anchor.top + anchor.bottom > space.top + space.bottom
+}
+
+/// Keeps a window that is being dragged at `edge` from getting too small. The opposite edge stays where it is.
+fn keep_size(place: &mut RECT, edge: u32, (width, height): (i32, i32)) {
+    if [WMSZ_LEFT, WMSZ_TOPLEFT, WMSZ_BOTTOMLEFT].contains(&edge) {
+        place.left = place.left.min(place.right - width);
+    } else {
+        place.right = place.right.max(place.left + width);
+    }
+    if [WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT].contains(&edge) {
+        place.top = place.top.min(place.bottom - height);
+    } else {
+        place.bottom = place.bottom.max(place.top + height);
+    }
+}
+
+fn free_space(monitor: HMONITOR) -> RECT {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: `info` is valid.
+    let _ = unsafe { GetMonitorInfoW(monitor, &mut info) };
+    info.rcWork
 }
 
 /// The upper left corner. All sizes in pixels. In the lower half of the screen, the panel goes above the anchor.
 fn place(anchor: RECT, click: i32, (width, height): (i32, i32), space: RECT, distance: i32) -> (i32, i32) {
-    let is_low = anchor.top + anchor.bottom > space.top + space.bottom;
-    let y = if is_low { anchor.top.min(space.bottom) - distance - height } else { anchor.bottom.max(space.top) + distance };
+    let y = if is_low(anchor, space) { anchor.top.min(space.bottom) - distance - height } else { anchor.bottom.max(space.top) + distance };
     let inside =
         RECT { left: space.left + distance, top: space.top + distance, right: space.right - distance, bottom: space.bottom - distance };
     overlay::clamp((click - width / 2, y), (width, height), inside)
@@ -172,16 +220,17 @@ impl Panel {
             let click = if is_at_anchor { mouse.x } else { (anchor.left + anchor.right) / 2 };
 
             let monitor = MonitorFromPoint(POINT { x: click, y: (anchor.top + anchor.bottom) / 2 }, MONITOR_DEFAULTTONEAREST);
-            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            let _ = GetMonitorInfoW(monitor, &mut info);
             let (mut dpi, mut vertical) = (96, 96);
             let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical);
-            let space = info.rcWork;
+            let space = free_space(monitor);
+            let (chosen, is_maximized) = load();
             let wanted = dpi as f32 / 96.0 * text_scale();
-            let (scale, height) = fit(wanted, (space.right - space.left, space.bottom - space.top));
+            let (scale, (width, height)) = fit(wanted, (space.right - space.left, space.bottom - space.top), chosen);
 
-            let size = ((WIDTH * scale).ceil() as i32, (height * scale).round() as i32);
+            let size = pixels((width, height), scale);
             let (x, y) = place(anchor, click, size, space, (DISTANCE * scale) as i32);
+            let place = RECT { left: x, top: y, right: x + size.0, bottom: y + size.1 };
+            let frame = Frame { width, height, grip: Some(grip(place, anchor, space)) };
             let window = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 CLASS,
@@ -197,13 +246,15 @@ impl Panel {
                 None,
             )?;
             let dark = apps_are_dark();
-            decorate(window, dark);
-            Ok(Self {
+            decorate(window, dark, false);
+            let mut panel = Self {
                 window,
                 state: State::new(DEVICE.get()),
                 scene: Scene::default(),
                 scale,
-                height,
+                frame,
+                chosen,
+                restored: (place, frame),
                 image: None,
                 ruler: Ruler::default(),
                 miniatures: Vec::new(),
@@ -217,8 +268,61 @@ impl Panel {
                 tracks_mouse: false,
                 recorder: None,
                 shortcut_note: None,
-            })
+            };
+            if is_maximized {
+                panel.toggle_size();
+            }
+            Ok(panel)
         }
+    }
+
+    /// Fills the free space of the screen, or goes back to the place before. The app is borrowed, so it ignores the messages
+    /// about that.
+    fn toggle_size(&mut self) {
+        let size = |place: RECT| (place.right - place.left, place.bottom - place.top);
+        // SAFETY: Plain calls. The window belongs to this thread.
+        unsafe {
+            let place = if self.is_maximized() {
+                self.frame = self.restored.1;
+                self.restored.0
+            } else {
+                let _ = GetWindowRect(self.window, &mut self.restored.0);
+                self.restored.1 = self.frame;
+                let space = free_space(MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST));
+                let (width, height) = size(space);
+                self.frame = Frame { width: width as f32 / self.scale, height: height as f32 / self.scale, grip: None };
+                space
+            };
+            let (width, height) = size(place);
+            let _ = SetWindowPos(self.window, None, place.left, place.top, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+        }
+        decorate(self.window, self.dark, self.is_maximized());
+        // Something else is below the mouse now.
+        self.state.leave();
+        self.state.list = None;
+    }
+
+    /// The user drags an edge.
+    fn resize(&mut self, (width, height): (i32, i32)) {
+        // An edge that stays keeps the size that was chosen for it, even if the screen has less room.
+        let before = pixels((self.frame.width, self.frame.height), self.scale);
+        if width != before.0 {
+            self.frame.width = width as f32 / self.scale;
+            self.chosen.0 = self.frame.width;
+        }
+        if height != before.1 {
+            self.frame.height = height as f32 / self.scale;
+            self.chosen.1 = self.frame.height;
+        }
+    }
+
+    fn is_maximized(&self) -> bool {
+        self.frame.grip.is_none()
+    }
+
+    /// In pixels. A small screen may already have made it lower.
+    fn smallest(&self) -> (i32, i32) {
+        pixels((WIDTH, LOWEST.min(self.frame.height)), self.scale)
     }
 
     /// The position of a mouse message in units.
@@ -261,22 +365,22 @@ impl Panel {
             _ => {}
         }
         let measure = |text: &str, size: f32, bold: bool| self.ruler.width(artist, text, size, bold);
-        self.scene = pages::scene(facts, &self.state, self.height, &measure);
+        self.scene = pages::scene(facts, &self.state, self.frame, &measure);
         self.state.follow(&self.scene);
         let pictures = Pictures { designs: &mut self.miniatures, overlay: overlay.as_mut() };
-        self.image = Some(paint::paint(artist, &self.scene, (WIDTH, self.height), self.scale, pictures)?);
+        self.image = Some(paint::paint(artist, &self.scene, (self.frame.width, self.frame.height), self.scale, pictures)?);
         Ok(())
     }
 }
 
-/// Round corners and a border in the color of the panel. Older versions of Windows 11 may not know everything.
-fn decorate(window: HWND, dark: bool) {
+/// Round corners, unless it is maximized, and a border in the color of the panel. Older versions of Windows 11 may not know everything.
+fn decorate(window: HWND, dark: bool, is_maximized: bool) {
     let border = if dark { DARK.border } else { LIGHT.border };
     // Blue comes first here.
     let border = COLORREF((border & 0xFF) << 16 | border & 0xFF00 | border >> 16);
     // SAFETY: Each value has the type and size of its attribute.
     unsafe {
-        let corners = DWMWCP_ROUND;
+        let corners = if is_maximized { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
         let _ = DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const corners).cast(), size_of_val(&corners) as u32);
         let _ = DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, (&raw const border).cast(), size_of_val(&border) as u32);
     }
@@ -321,7 +425,7 @@ impl App {
         let dark = apps_are_dark();
         if panel.dark != dark {
             panel.dark = dark;
-            decorate(panel.window, dark);
+            decorate(panel.window, dark, panel.is_maximized());
         }
         if panel.image.is_none() {
             // An old service keeps running with system rights, so its update must not go unnoticed.
@@ -444,6 +548,11 @@ impl App {
             Effect::Transparency(transparency) => {
                 self.overlay.set_transparency(transparency);
                 self.draw_overlay();
+            }
+            Effect::Maximize => {
+                let panel = self.panel.as_mut()?;
+                panel.toggle_size();
+                save("panelMaximized", panel.is_maximized().into());
             }
             Effect::Close => {
                 self.close_panel();
@@ -589,7 +698,54 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
             return LRESULT(0);
         }
         WM_DESTROY => automation::end(window),
-        WM_SETCURSOR | WM_NCHITTEST | WM_MOUSEACTIVATE => {}
+        WM_SETCURSOR | WM_MOUSEACTIVATE => {}
+        // Windows moves the edges and shows the right mouse pointer as soon as it knows where they are.
+        WM_NCHITTEST => {
+            let mut mouse = POINT { x: i32::from(lparam.0 as i16), y: i32::from((lparam.0 >> 16) as i16) };
+            // SAFETY: `mouse` is valid.
+            let _ = unsafe { ScreenToClient(window, &mut mouse) };
+            let edges = with_app(|app| {
+                app.panel.as_ref().map(|panel| panel.frame.edges_at((mouse.x as f32 / panel.scale, mouse.y as f32 / panel.scale)))
+            });
+            let hit = match edges.flatten() {
+                Some((-1, -1)) => HTTOPLEFT,
+                Some((0, -1)) => HTTOP,
+                Some((1, -1)) => HTTOPRIGHT,
+                Some((-1, 0)) => HTLEFT,
+                Some((1, 0)) => HTRIGHT,
+                Some((-1, 1)) => HTBOTTOMLEFT,
+                Some((0, 1)) => HTBOTTOM,
+                Some((1, 1)) => HTBOTTOMRIGHT,
+                _ => HTCLIENT,
+            };
+            return LRESULT(hit as isize);
+        }
+        WM_SIZING => {
+            if let Some(Some(smallest)) = with_app(|app| app.panel.as_ref().map(Panel::smallest)) {
+                // SAFETY: Windows passes a pointer to the new place of the window.
+                keep_size(unsafe { &mut *(lparam.0 as *mut RECT) }, wparam.0 as u32, smallest);
+                return LRESULT(1);
+            }
+        }
+        // Only while the user drags an edge. Otherwise the app is borrowed.
+        WM_SIZE => {
+            with_app(|app| {
+                app.panel.iter_mut().for_each(|panel| panel.resize((i32::from(lparam.0 as u16), i32::from((lparam.0 >> 16) as u16))));
+                app.draw_panel();
+            });
+            // SAFETY: The window belongs to this thread. At once, or the content would lag behind the edge.
+            let _ = unsafe { UpdateWindow(window) };
+            return LRESULT(0);
+        }
+        WM_EXITSIZEMOVE => {
+            with_app(|app| {
+                app.panel.iter().for_each(|panel| {
+                    save("panelWidth", panel.chosen.0.round() as u32);
+                    save("panelHeight", panel.chosen.1.round() as u32);
+                });
+            });
+            return LRESULT(0);
+        }
         ANNOUNCE => {
             automation::announce(window);
             return LRESULT(0);
@@ -658,10 +814,42 @@ mod tests {
 
     #[test]
     fn small_screens_get_a_lower_panel() {
-        assert_eq!(fit(1.0, (1920, 1032)), (1.0, HEIGHT));
-        assert_eq!(fit(1.5, (1920, 1008)), (1.5, HEIGHT));
-        assert_eq!(fit(1.0, (1024, 600)), (1.0, 576.0));
-        let (scale, height) = fit(3.0, (1280, 720));
+        const STANDARD: (f32, f32) = (WIDTH, HEIGHT);
+        assert_eq!(fit(1.0, (1920, 1032), STANDARD), (1.0, STANDARD));
+        assert_eq!(fit(1.5, (1920, 1008), STANDARD), (1.5, STANDARD));
+        assert_eq!(fit(1.0, (1024, 600), STANDARD), (1.0, (WIDTH, 576.0)));
+        let (scale, (_, height)) = fit(3.0, (1280, 720), STANDARD);
         assert!(scale * WIDTH <= 1280.0 && height * scale <= 720.0 && height >= 399.0, "{scale} {height}");
+        // A chosen size stays as long as there is room for it.
+        assert_eq!(fit(1.0, (1920, 1032), (900.0, 800.0)), (1.0, (900.0, 800.0)));
+        assert_eq!(fit(1.0, (1024, 768), (1800.0, 1000.0)), (1.0, (1000.0, 744.0)));
+        assert_eq!(fit(1.0, (1920, 1032), (WIDTH, LOWEST)), (1.0, (WIDTH, LOWEST)));
+    }
+
+    #[test]
+    fn the_grip_is_where_the_panel_can_grow() {
+        let taskbar = RECT { left: 0, top: 1032, right: 1920, bottom: 1080 };
+        let place = |left: i32, top: i32| RECT { left, top, right: left + 640, bottom: top + 647 };
+        assert_eq!(grip(place(1268, 373), taskbar, SCREEN), Corner { is_right: false, is_bottom: false });
+        assert_eq!(grip(place(12, 373), taskbar, SCREEN), Corner { is_right: true, is_bottom: false });
+        let overlay = RECT { left: 700, top: 8, right: 1200, bottom: 60 };
+        assert_eq!(grip(place(700, 72), overlay, SCREEN), Corner { is_right: false, is_bottom: true });
+    }
+
+    #[test]
+    fn a_dragged_edge_stops_at_the_smallest_size() {
+        for (edge, expected) in [
+            (WMSZ_TOPLEFT, (-440, -200, 200, 200)),
+            (WMSZ_TOP, (100, -200, 740, 200)),
+            (WMSZ_BOTTOMRIGHT, (100, 100, 740, 500)),
+            (WMSZ_BOTTOMLEFT, (-440, 100, 200, 500)),
+        ] {
+            let mut place = RECT { left: 100, top: 100, right: 200, bottom: 200 };
+            keep_size(&mut place, edge, (640, 400));
+            assert_eq!((place.left, place.top, place.right, place.bottom), expected, "{edge}");
+        }
+        let mut large = RECT { left: 0, top: 0, right: 900, bottom: 800 };
+        keep_size(&mut large, WMSZ_TOPLEFT, (640, 400));
+        assert_eq!((large.left, large.top), (0, 0));
     }
 }

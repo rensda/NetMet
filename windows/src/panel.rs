@@ -101,6 +101,7 @@ pub enum Effect {
     /// The drag was interrupted.
     Restore(Order),
     Transparency(u32),
+    Maximize,
     Close,
 }
 
@@ -158,11 +159,11 @@ impl State {
                 if self.lifted.is_none() && (point.0 - start).abs() < threshold {
                     return Effect::None;
                 }
-                let edges = tab_edges(devices.len());
+                let edges = tab_edges(devices.len(), scene.width);
                 let left = left.clamp(edges[0] - 6.0, edges[devices.len() - 1] + 6.0);
                 self.lifted = Some((device, left));
                 self.list = None;
-                return self.arrange(device, tab_target(devices.len(), left), devices, &before);
+                return self.arrange(device, tab_target(devices.len(), scene.width, left), &edges, devices, &before);
             }
             Some(Grab::Slider(area)) => return Effect::Transparency(slider_value(area, point.0)),
             Some(Grab::Bar { scroller, start, from, speed }) => {
@@ -180,9 +181,8 @@ impl State {
     }
 
     /// Moves a tab to another place and lets the others slide there. `before` is the order before the mouse took the tab.
-    fn arrange(&mut self, device: Device, to: usize, devices: &[Device], before: &Order) -> Effect {
+    fn arrange(&mut self, device: Device, to: usize, edges: &[f32], devices: &[Device], before: &Order) -> Effect {
         let Some(from) = devices.iter().position(|other| *other == device).filter(|from| *from != to) else { return Effect::Draw };
-        let edges = tab_edges(devices.len());
         let mut after = devices.to_vec();
         after.remove(from);
         after.insert(to, device);
@@ -407,6 +407,7 @@ impl State {
                 self.focus = None;
             }
             Act::Record => self.records = true,
+            Act::Maximize => return Effect::Maximize,
             Act::None | Act::Slide | Act::Scroll(..) => {}
         }
         Effect::Draw

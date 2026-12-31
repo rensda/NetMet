@@ -563,6 +563,42 @@ try {
     WaitFor 'The chart shows the whole CPU again' 5 { (Value $settings cpuView) -eq 'total' -and -not (Item core:1) }
     ClosePanel
 
+    Step 'Size of the panel'
+    OpenPanel tab:cpu
+    $standard = Bounds (Panel)
+    $free = $screen.WorkingArea
+    # The upper corner on the side with more room, where the grip is.
+    $toLeft = $standard.Left - $free.Left -gt $free.Right - $standard.Right
+    $corner = $toLeft ? $standard.Left + 3 : $standard.Right - 4
+    [Test.Native]::Drag($corner, $standard.Top + 3, ($toLeft ? -150 : 150), 120)
+    WaitFor 'Dragging the corner changes width and height' 5 { $now = Bounds (Panel); $now.Width -eq $standard.Width + 150 -and $now.Height -eq $standard.Height - 120 }
+    $dragged = Bounds (Panel)
+    Assert ($dragged.Bottom -eq $standard.Bottom -and ($toLeft ? $dragged.Right -eq $standard.Right : $dragged.Left -eq $standard.Left)) 'The opposite corner stays'
+    WaitFor 'NetMet remembers the size' 5 { (Value $settings panelWidth) -gt 640 -and (Value $settings panelHeight) -lt 647 }
+    WaitFor 'The contents fill the new width' 5 { [Math]::Abs((Place (Item tab:network)).Left - $dragged.Left) -le 2 -and $dragged.Right - (Place (Item quit)).Right -lt 20 }
+    PanelScreenshot panel-dragged
+    ClickItem maximize
+    WaitFor 'The panel fills the screen without the taskbar' 5 { (Bounds (Panel)) -eq $free }
+    WaitFor 'The button leads back' 5 { (Item maximize).Current.Name -eq 'Wiederherstellen' }
+    PanelScreenshot panel-maximized
+    ClosePanel
+    OpenPanel
+    Assert ((Bounds (Panel)) -eq $free) 'It opens maximized again'
+    ClickItem maximize
+    WaitFor 'The size from before is back' 5 { (Bounds (Panel)).Size -eq $dragged.Size }
+    ClosePanel
+    OpenPanel
+    Assert ((Bounds (Panel)).Size -eq $dragged.Size) 'It opens with the size from before'
+    $now = Bounds (Panel)
+    [Test.Native]::Drag($now.Left + 2, $now.Top + 200, 600, 0)
+    WaitFor 'It does not get narrower than the standard' 5 { (Bounds (Panel)).Width -eq $standard.Width }
+    Assert ((Bounds (Panel)).Right -eq $now.Right) 'The right edge stays'
+    ClosePanel
+    foreach ($name in 'panelWidth', 'panelHeight', 'panelMaximized') { Remove-ItemProperty $settings $name }
+    OpenPanel
+    Assert ((Bounds (Panel)) -eq $standard) 'The standard size is back'
+    ClosePanel
+
     Step 'Order of the segments'
     Assert ($null -eq (Value $settings segmentOrder)) 'The order is the standard one'
     $place = Bounds (Display)

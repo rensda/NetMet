@@ -1,4 +1,4 @@
-use super::pages::{Facts, HEIGHT, WIDTH, devices, disk_title, scene};
+use super::pages::{Corner, Facts, Frame, HEIGHT, LOWEST, WIDTH, devices, disk_title, scene};
 use super::paint::{Pictures, Ruler, paint};
 use super::scene::{Element, Mark, Picture};
 use super::*;
@@ -32,6 +32,15 @@ struct Fixture {
 }
 
 const GPU: Id = (0, 1);
+const STANDARD: Frame = Frame { width: WIDTH, height: HEIGHT, grip: Some(Corner { is_right: false, is_bottom: false }) };
+
+fn low(height: f32) -> Frame {
+    Frame { height, ..STANDARD }
+}
+
+fn sized(width: f32, height: f32) -> Frame {
+    Frame { width, height, ..STANDARD }
+}
 
 impl Fixture {
     fn new() -> Self {
@@ -180,8 +189,12 @@ impl Fixture {
     }
 
     fn scene(&self, state: &State) -> Scene {
+        self.scene_in(STANDARD, state)
+    }
+
+    fn scene_in(&self, frame: Frame, state: &State) -> Scene {
         // About as wide as Segoe UI.
-        scene(&self.facts(), state, HEIGHT, &|text, size, _| text.chars().count() as f32 * size * 0.5)
+        scene(&self.facts(), state, frame, &|text, size, _| text.chars().count() as f32 * size * 0.5)
     }
 
     fn devices(&self) -> Vec<Device> {
@@ -234,14 +247,26 @@ fn has(scene: &Scene, key: &str) -> bool {
 #[test]
 fn everything_stays_inside_and_nothing_to_click_overlaps() {
     let mut fixture = Fixture::new();
-    for power in [None, Some(Power::PluggedIn(Some(36.2)))] {
+    for (power, frame) in [
+        (None, STANDARD),
+        (Some(Power::PluggedIn(Some(36.2))), STANDARD),
+        (None, sized(701.0, 650.0)),
+        (None, sized(WIDTH, 1000.0)),
+        (Some(Power::PluggedIn(Some(36.2))), sized(1000.0, HEIGHT)),
+        (None, Frame { grip: None, ..sized(1920.0, 1032.0) }),
+    ] {
         fixture.readings.power = power;
         for page in PAGES {
-            let scene = fixture.scene(&on(page));
-            let whole = Area::new(0.0, 0.0, WIDTH, HEIGHT);
+            let scene = fixture.scene_in(frame, &on(page));
+            let whole = Area::new(0.0, 0.0, frame.width, frame.height);
             for element in &scene.elements {
                 let Area { left, top, right, bottom } = element.area;
-                assert!(left >= 0.0 && top >= 0.0 && right <= WIDTH && bottom <= HEIGHT, "{page:?}: {} {:?}", element.key, element.area);
+                assert!(
+                    left >= 0.0 && top >= 0.0 && right <= frame.width && bottom <= frame.height,
+                    "{page:?}: {} {:?}",
+                    element.key,
+                    element.area
+                );
                 assert!(!element.visible().is_empty(), "{page:?}: {}", element.key);
             }
             let active: Vec<_> = scene.elements.iter().filter(|element| !matches!(element.act, Act::None)).collect();
@@ -263,6 +288,99 @@ fn everything_stays_inside_and_nothing_to_click_overlaps() {
 }
 
 #[test]
+fn a_larger_panel_gives_its_room_to_the_chart() {
+    let mut fixture = Fixture::new().with_cores(16);
+    let state = on(Page::Device(Device::Cpu));
+    let large = sized(1200.0, 900.0);
+    let (before, after) = (fixture.scene(&state), fixture.scene_in(large, &state));
+    let grown = |before: Area, after: Area| (after.width() - before.width(), after.height() - before.height());
+    assert_eq!(grown(before.plot.unwrap(), after.plot.unwrap()), (560.0, 253.0));
+    assert!(cores(&after)[15].area.width() > 1.5 * cores(&before)[15].area.width());
+    fixture.cpu_view = CpuView::Total;
+    let (before, after) = (fixture.scene(&state), fixture.scene_in(large, &state));
+    assert_eq!(grown(before.plot.unwrap(), after.plot.unwrap()), (560.0, 253.0));
+    // The columns below spread, but a switch stays close to its name.
+    let place = |scene: &Scene, key: &str| scene.find(key).unwrap().area;
+    let (narrow, wide) = (place(&before, "section:cpu"), place(&after, "section:cpu"));
+    assert_eq!((wide.top - narrow.top, wide.width()), (253.0, 1.5 * narrow.width()));
+    assert!(wide.left > narrow.left + 100.0 && place(&after, "sensors").left > wide.right);
+    assert_eq!(place(&after, "quit").right - place(&before, "quit").right, 560.0);
+
+    // Settings stay together in the middle.
+    let scene = fixture.scene_in(sized(1920.0, 1032.0), &on(Page::Looks));
+    let (first, last) = (place(&scene, "design:tiles"), place(&scene, "weight:bold"));
+    assert_eq!((first.left, last.right), (560.0, 1360.0));
+}
+
+#[test]
+fn a_higher_panel_shows_more_of_a_long_list() {
+    let mut fixture = Fixture::new();
+    for index in 0..4 {
+        let name = format!("Ethernet {index}");
+        let (id, description) = (name.clone(), "USB".into());
+        fixture.adapters.push(Adapter { id, name, description, is_connected: false, counters: Default::default() });
+    }
+    let state = on(Page::Device(Device::Network));
+    for (height, overflow) in [(HEIGHT, 120.0), (HEIGHT + 100.0, 70.0), (HEIGHT + 256.0, 0.0), (1000.0, 0.0)] {
+        let scene = fixture.scene_in(low(height), &state);
+        assert_eq!(scene.column_overflow, overflow, "{height}");
+        let last = scene.elements.iter().filter(|element| element.key.starts_with("adapter:")).map(|row| row.visible().bottom);
+        assert!(last.fold(0.0, f32::max) <= scene.page.bottom, "{height}");
+    }
+}
+
+#[test]
+fn edges_and_corners_can_be_dragged() {
+    let frame = sized(800.0, 700.0);
+    for (point, edges) in [
+        ((0.0, 0.0), (-1, -1)),
+        ((11.0, 3.0), (-1, -1)),
+        ((13.0, 3.0), (0, -1)),
+        ((790.0, 11.0), (1, -1)),
+        ((3.0, 300.0), (-1, 0)),
+        ((796.0, 300.0), (1, 0)),
+        ((799.0, 699.0), (1, 1)),
+        ((400.0, 697.0), (0, 1)),
+        ((8.0, 690.0), (-1, 1)),
+        ((8.0, 300.0), (0, 0)),
+        ((400.0, 350.0), (0, 0)),
+    ] {
+        assert_eq!(frame.edges_at(point), edges, "{point:?}");
+        assert_eq!(Frame { grip: None, ..frame }.edges_at(point), (0, 0), "maximized");
+    }
+}
+
+#[test]
+fn the_panel_can_be_maximized() {
+    let fixture = Fixture::new();
+    let mut state = on(Page::Device(Device::Network));
+    assert!(matches!(click(&fixture, &mut state, "maximize"), Effect::Maximize));
+    let lines = |scene: &Scene| {
+        scene
+            .marks
+            .iter()
+            .filter(|mark| matches!(mark, Mark::Curve { width: 1.25, points, .. } if points.len() == 2 && points[0].0 < 12.0))
+            .count()
+    };
+    let scene = fixture.scene(&state);
+    assert_eq!((scene.find("maximize").unwrap().name.as_str(), lines(&scene)), ("Maximieren", 2));
+    let scene = fixture.scene_in(Frame { grip: None, ..STANDARD }, &state);
+    assert_eq!((scene.find("maximize").unwrap().name.as_str(), lines(&scene)), ("Wiederherstellen", 0));
+}
+
+#[test]
+fn a_tab_can_be_dragged_across_a_wide_panel() {
+    let fixture = Fixture::new();
+    let mut state = on(Page::Device(Device::Network));
+    let scene = fixture.scene_in(sized(1600.0, LOWEST), &state);
+    state.press(middle(&scene, "tab:network"), &scene, &Order::default());
+    let Effect::Arrange(order) = state.move_mouse((1500.0, 50.0), &scene, &fixture.devices(), 4.0) else { panic!() };
+    let mut after = [[Device::Network.segment()], [Device::Memory.segment()]];
+    order.sort(&mut after, |segment| segment);
+    assert_eq!(after[1], [Device::Network.segment()]);
+}
+
+#[test]
 fn every_setting_can_be_reached() {
     let fixture = Fixture::new();
     let mut found: Vec<String> = Vec::new();
@@ -272,7 +390,7 @@ fn every_setting_can_be_reached() {
             found.extend(keys(&fixture.scene(&state)).into_iter().map(String::from));
         }
     }
-    let mut wanted = vec!["startup", "update", "reset-order", "overlay", "transparency", "shortcut", "sensors", "quit"];
+    let mut wanted = vec!["startup", "update", "reset-order", "overlay", "transparency", "shortcut", "sensors", "maximize", "quit"];
     wanted.extend(["adapter:tailscale", "disk:1"]);
     wanted.iter().for_each(|key| assert!(found.iter().any(|other| other == key), "{key}"));
     fn all<C: Choice>(prefix: &str) -> Vec<String> {
@@ -445,7 +563,7 @@ fn many_adapters_scroll() {
 fn a_low_panel_scrolls_between_tabs_and_buttons() {
     let fixture = Fixture::new();
     let mut state = on(Page::System);
-    let layout = |state: &State| scene(&fixture.facts(), state, 400.0, &|text, size, _| text.chars().count() as f32 * size * 0.5);
+    let layout = |state: &State| scene(&fixture.facts(), state, low(400.0), &|text, size, _| text.chars().count() as f32 * size * 0.5);
     let before = layout(&state);
     assert_eq!(before.page_overflow, 247.0);
     assert!(before.find("section:power").is_none() && before.find("section:boardTemperature").unwrap().visible().is_empty());
@@ -470,7 +588,7 @@ fn the_list_of_adapters_can_be_used_on_a_low_panel() {
         });
     }
     for height in [400.0, 492.0, 545.0] {
-        let layout = |state: &State| scene(&fixture.facts(), state, height, &|text, size, _| text.chars().count() as f32 * size * 0.5);
+        let layout = |state: &State| scene(&fixture.facts(), state, low(height), &|text, size, _| text.chars().count() as f32 * size * 0.5);
         let mut state = on(Page::Device(Device::Network));
         state.page_scroll = layout(&state).page_overflow;
         let scrolled = layout(&state);
@@ -843,7 +961,7 @@ fn the_mouse_reads_all_cores_at_one_moment() {
     // On a high and on a low panel that is scrolled.
     for (height, scroll) in [(HEIGHT, 0.0), (400.0, 100.0)] {
         state.page_scroll = scroll;
-        let layout = |state: &State| scene(&fixture.facts(), state, height, &|text, size, _| text.chars().count() as f32 * size * 0.5);
+        let layout = |state: &State| scene(&fixture.facts(), state, low(height), &|text, size, _| text.chars().count() as f32 * size * 0.5);
         let before = layout(&state);
         let cell = cores(&before)[2].area;
         let point = (cell.right - 12.0 * cell.width() / 60.0, cell.bottom - 20.0);
@@ -954,9 +1072,13 @@ struct Studio {
 
 impl Studio {
     fn draw(&self, fixture: &Fixture, state: &State, scale: f32) -> Image {
+        self.draw_in(STANDARD, fixture, state, scale)
+    }
+
+    fn draw_in(&self, frame: Frame, fixture: &Fixture, state: &State, scale: f32) -> Image {
         let facts = fixture.facts();
         let measure = |text: &str, size: f32, bold: bool| self.ruler.width(&self.artist, text, size, bold);
-        let scene = scene(&facts, state, HEIGHT, &measure);
+        let scene = scene(&facts, state, frame, &measure);
         let (readings, look) = super::pages::example(facts.look);
         let mut designs = Vec::new();
         if state.page == Page::Looks {
@@ -969,7 +1091,8 @@ impl Studio {
         let has_overlay = scene.marks.iter().any(|mark| matches!(mark, Mark::Picture { picture: Picture::Overlay, .. }));
         let mut overlay =
             has_overlay.then(|| crate::overlay::image(&self.artist, facts.readings, facts.look, facts.formatter, scale).unwrap());
-        paint(&self.artist, &scene, (WIDTH, HEIGHT), scale, Pictures { designs: &mut designs, overlay: overlay.as_mut() }).unwrap()
+        paint(&self.artist, &scene, (frame.width, frame.height), scale, Pictures { designs: &mut designs, overlay: overlay.as_mut() })
+            .unwrap()
     }
 }
 
@@ -1084,8 +1207,26 @@ fn every_page_can_be_drawn() {
             known.borrow_mut().push(pixels.to_vec());
         }
     }
+    // As wide as both columns.
+    let large = sized(2.0 * WIDTH, 800.0);
+    let threads = Fixture { has_threads: true, dark: false, ..Fixture::new().with_range(TimeRange::Fifteen).with_cores(32) };
+    for (fixture, frame, page) in [
+        (Fixture::new(), large, Page::Device(Device::Network)),
+        (threads, large, Page::Device(Device::Cpu)),
+        (Fixture::new(), Frame { grip: None, ..large }, Page::Looks),
+    ] {
+        let mut image = studio.draw_in(frame, &fixture, &on(page), scale);
+        let width = image.width as usize;
+        for line in image.pixels().chunks_exact(width) {
+            assert!(line.iter().all(|pixel| pixel >> 24 == 255), "a hole in the panel");
+            canvas.extend(line);
+            canvas.extend(vec![0xFF80_8080u32; gap]);
+        }
+        canvas.extend(vec![0xFF80_8080u32; gap * (width + gap)]);
+    }
     if let Ok(file) = std::env::var("NETMET_PANEL_FILE") {
-        save(&file, (2 * width + gap, (height + gap) * scenes.len()), &canvas);
+        let width = 2 * width + gap;
+        save(&file, (width, canvas.len() / width), &canvas);
     }
 }
 
@@ -1116,7 +1257,7 @@ fn long_values_do_not_run_into_anything() {
     let studio = Studio { artist: Artist::new().unwrap(), ruler: Ruler::default() };
     let measure = |text: &str, size: f32, bold: bool| studio.ruler.width(&studio.artist, text, size, bold);
     let check = |fixture: &Fixture, state: &State| {
-        let scene = scene(&fixture.facts(), state, HEIGHT, &measure);
+        let scene = scene(&fixture.facts(), state, STANDARD, &measure);
         let texts = scene.marks.iter().filter_map(|mark| match mark {
             Mark::Text { text, size, bold, place, .. } => Some((text, place.0, place.0 + measure(text, *size, *bold), place.1)),
             _ => None,
@@ -1210,7 +1351,7 @@ fn a_scrolled_chart_ignores_the_mouse_over_the_tabs() {
     let mut state = on(Page::Device(Device::Cpu));
     state.page_scroll = 150.0;
     let marks = |state: &State| {
-        let scene = scene(&fixture.facts(), state, 400.0, &|text, size, _| text.chars().count() as f32 * size * 0.5);
+        let scene = scene(&fixture.facts(), state, low(400.0), &|text, size, _| text.chars().count() as f32 * size * 0.5);
         scene.marks.len()
     };
     let without = marks(&state);

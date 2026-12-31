@@ -19,6 +19,8 @@ use crate::{Action, look};
 
 pub const WIDTH: f32 = 640.0;
 pub const HEIGHT: f32 = 647.0;
+/// Lower than this, scrolling is no fun any more.
+pub const LOWEST: f32 = 400.0;
 const BORDER: f32 = 1.0;
 const TABS: f32 = 100.0;
 /// Between tabs and buttons.
@@ -26,11 +28,13 @@ const PAGE: f32 = 497.0;
 const TOOLS: f32 = 48.0;
 const PAGE_TOP: f32 = BORDER + TABS;
 const LEFT: f32 = BORDER + 20.0;
-const RIGHT: f32 = WIDTH - LEFT;
+/// The settings behind the buttons do not get wider than this.
+const WIDEST_PAGE: f32 = 800.0;
 const ROW: f32 = 32.0;
 const COLUMN_GAP: f32 = 32.0;
 const CHART: f32 = 351.0;
-const COLUMNS_TOP: f32 = PAGE_TOP + CHART + 14.0;
+/// For the times below the curves.
+const BELOW_CHART: f32 = 33.0;
 /// Space for the rows of a column. One that scrolls is higher and cuts the fourth row, which hints at more of them.
 const COLUMN: f32 = 96.0;
 const SCROLLING_COLUMN: f32 = 104.0;
@@ -39,6 +43,40 @@ const THUMB: f32 = 20.0;
 const MISSING: &str = "–";
 /// The miniatures of the designs are a little smaller than in the taskbar.
 pub const MINIATURE_SCALE: f32 = 0.9;
+
+/// The size of the panel. `WIDTH` and `HEIGHT` are the standard, and it is never narrower.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub width: f32,
+    pub height: f32,
+    /// The corner that shows that it can be dragged. None while the panel is maximized.
+    pub grip: Option<Corner>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Corner {
+    pub is_right: bool,
+    pub is_bottom: bool,
+}
+
+impl Frame {
+    /// The height that the chart has in addition.
+    fn extra(&self) -> f32 {
+        (self.height - HEIGHT).max(0.0)
+    }
+
+    /// Whether the mouse can drag the left or right (-1 or 1) and the upper or lower (-1 or 1) edge there.
+    pub fn edges_at(&self, (x, y): (f32, f32)) -> (i32, i32) {
+        const EDGE: f32 = 5.0;
+        const CORNER: f32 = 12.0;
+        if self.grip.is_none() {
+            return (0, 0);
+        }
+        let side = |place: f32, length: f32, reach: f32| i32::from(place >= length - reach) - i32::from(place < reach);
+        let corner = (side(x, self.width, CORNER), side(y, self.height, CORNER));
+        if corner.0 != 0 && corner.1 != 0 { corner } else { (side(x, self.width, EDGE), side(y, self.height, EDGE)) }
+    }
+}
 
 /// Everything the panel shows.
 pub struct Facts<'a> {
@@ -203,15 +241,15 @@ fn power(power: Option<Power>) -> (&'static str, Option<f64>) {
 
 // MARK: Places
 
-/// The edges of `count` tabs on whole units.
-pub fn tab_edges(count: usize) -> Vec<f32> {
-    let width = WIDTH - 2.0 * BORDER;
+/// The edges of `count` tabs on whole units, on a panel of this width.
+pub fn tab_edges(count: usize, width: f32) -> Vec<f32> {
+    let width = width - 2.0 * BORDER;
     (0..=count).map(|index| BORDER + (width * index as f32 / count.max(1) as f32).round()).collect()
 }
 
 /// Where a dragged tab goes whose left edge is at `left`.
-pub fn tab_target(count: usize, left: f32) -> usize {
-    let edges = tab_edges(count);
+pub fn tab_target(count: usize, width: f32, left: f32) -> usize {
+    let edges = tab_edges(count, width);
     (0..count).min_by(|a, b| (edges[*a] - left).abs().total_cmp(&(edges[*b] - left).abs())).unwrap_or(0)
 }
 
@@ -225,26 +263,33 @@ fn row(column: Area, index: usize) -> Area {
     Area::new(column.left, column.top + 24.0 + ROW * index as f32, column.width(), ROW)
 }
 
-/// The whole panel in `height`, which is less than `HEIGHT` on a small screen.
-pub fn scene(facts: &Facts, state: &State, height: f32, measure: Measure) -> Scene {
+/// The whole panel. Lower than `HEIGHT`, its middle scrolls.
+pub fn scene(facts: &Facts, state: &State, frame: Frame, measure: Measure) -> Scene {
+    let Frame { width, height, .. } = frame;
     let colors = if facts.dark { &DARK } else { &LIGHT };
-    let mut builder = Builder::new(measure, colors, state);
+    let mut builder = Builder::new(measure, colors, state, (LEFT, width - LEFT));
+    builder.scene.width = width;
     let b = &mut builder;
     let devices = devices(facts.readings, facts.look);
     let page = match state.page {
         Page::Device(device) if !devices.contains(&device) => Page::Device(devices[0]),
         page => page,
     };
-    b.block(Area::new(0.0, 0.0, WIDTH, height), 0.0, colors.panel);
+    b.block(Area::new(0.0, 0.0, width, height), 0.0, colors.panel);
     tabs(b, facts, &devices, page);
 
-    let area = Area { left: BORDER, top: PAGE_TOP, right: WIDTH - BORDER, bottom: height - BORDER - TOOLS };
+    if !matches!(page, Page::Device(_)) {
+        let content = (width - 2.0 * LEFT).min(WIDEST_PAGE);
+        b.left = ((width - content) / 2.0).round();
+        b.right = b.left + content;
+    }
+    let area = Area { left: BORDER, top: PAGE_TOP, right: width - BORDER, bottom: height - BORDER - TOOLS };
     b.scene.page = area;
     b.scene.page_overflow = (PAGE - area.height()).max(0.0);
     let scroll = state.page_scroll.clamp(0.0, b.scene.page_overflow);
     let first = (b.scene.marks.len(), b.scene.elements.len());
     b.clipped(Scroller::Page, area, |b| match page {
-        Page::Device(device) => device_page(b, facts, device, scroll),
+        Page::Device(device) => device_page(b, facts, device, scroll, frame.extra()),
         Page::Looks => looks_page(b, facts),
         Page::Units => units_page(b, facts),
         Page::Overlay => overlay_page(b, facts),
@@ -256,7 +301,8 @@ pub fn scene(facts: &Facts, state: &State, height: f32, measure: Measure) -> Sce
         scroll_bar(b, "scroll:page", Scroller::Page, track, scroll, b.scene.page_overflow);
     }
 
-    tools(b, page, height);
+    tools(b, page, &frame);
+    grip(b, &frame);
     lifted_tab(b, facts, &devices);
     list(b, facts, height);
     hint(b, height);
@@ -345,11 +391,12 @@ fn tab_values(facts: &Facts, device: Device) -> Vec<Value> {
 
 fn tabs(b: &mut Builder, facts: &Facts, devices: &[Device], page: Page) {
     let colors = b.colors;
-    let edges = tab_edges(devices.len());
+    let width = b.scene.width;
+    let edges = tab_edges(devices.len(), width);
     let chosen = devices.iter().position(|device| page == Page::Device(*device));
     let lifted = b.state.lifted.and_then(|(lifted, _)| devices.iter().position(|device| *device == lifted));
     let line = if chosen.is_some() { colors.border } else { colors.divider };
-    b.block(Area { left: BORDER, top: PAGE_TOP - 1.0, right: WIDTH - BORDER, bottom: PAGE_TOP }, 0.0, line);
+    b.block(Area { left: BORDER, top: PAGE_TOP - 1.0, right: width - BORDER, bottom: PAGE_TOP }, 0.0, line);
     for (index, device) in devices.iter().enumerate() {
         let slot = Area { left: edges[index], top: BORDER, right: edges[index + 1], bottom: PAGE_TOP };
         let (_, title, key) = describe(*device);
@@ -370,7 +417,7 @@ fn tabs(b: &mut Builder, facts: &Facts, devices: &[Device], page: Page) {
             if area.left > BORDER {
                 b.block(Area { right: area.left + 1.0, ..area }, 0.0, colors.border);
             }
-            if area.right < WIDTH - BORDER {
+            if area.right < width - BORDER {
                 b.block(Area { left: area.right - 1.0, ..area }, 0.0, colors.border);
             }
             b.block(Area { bottom: area.top + 2.0, ..area }, 0.0, colors.accent);
@@ -433,7 +480,7 @@ fn tab(b: &mut Builder, facts: &Facts, device: Device, area: Area, count: usize,
 /// The tab that hangs at the mouse.
 fn lifted_tab(b: &mut Builder, facts: &Facts, devices: &[Device]) {
     let Some((device, left)) = b.state.lifted else { return };
-    let width = tab_edges(devices.len())[1] - BORDER;
+    let width = tab_edges(devices.len(), b.scene.width)[1] - BORDER;
     let area = Area::new(left, BORDER + 6.0, width, TABS);
     b.shadow(area, 6.0, 0.5);
     b.block(area, 6.0, b.colors.lifted);
@@ -565,10 +612,17 @@ fn curve(b: &mut Builder, plot: &Plot, series: &Series, color: u32, zero: f32) {
     }
 }
 
-fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32) {
+/// `extra` is the height in addition to the standard. The chart gets it, except for what a long list needs.
+fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32, extra: f32) {
     let colors = b.colors;
     let color = device_color(device, colors);
-    let well = Area::new(BORDER, PAGE_TOP, WIDTH - 2.0 * BORDER, CHART);
+    let rows = match device {
+        Device::Network => facts.adapters.len(),
+        Device::Disk => facts.disks.len(),
+        _ => 0,
+    };
+    let list = COLUMN + (ROW * rows as f32 - COLUMN).clamp(0.0, extra / 2.0);
+    let well = Area::new(BORDER, PAGE_TOP, b.scene.width - 2.0 * BORDER, CHART + extra - (list - COLUMN));
     b.block(well, 0.0, colors.well);
     b.block(Area { top: well.bottom - 1.0, ..well }, 0.0, colors.border);
     chart_head(b, facts, device);
@@ -576,8 +630,8 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32) {
     // A scrolled chart reaches below the tabs.
     let mouse = mouse.filter(|mouse| b.scene.page.contains(*mouse)).map(|(x, y)| (x, y + scroll));
     if device == Device::Cpu && facts.cpu_view == CpuView::Cores {
-        core_charts(b, facts, mouse);
-        columns(b, facts, device);
+        core_charts(b, facts, mouse, well.bottom - BELOW_CHART);
+        columns(b, facts, device, well.bottom + 14.0, list);
         return;
     }
 
@@ -586,8 +640,8 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32) {
     let raster = Area {
         left: BORDER + 52.0,
         top: PAGE_TOP + 70.0,
-        right: BORDER + if chart.right.is_some() { 584.0 } else { 618.0 },
-        bottom: PAGE_TOP + 318.0,
+        right: b.right - if chart.right.is_some() { 34.0 } else { 0.0 },
+        bottom: well.bottom - BELOW_CHART,
     };
     let plot = Plot { area: raster, is_mirrored: chart.is_mirrored, span: facts.history.range.seconds() };
     b.scene.plot = Some(raster);
@@ -618,14 +672,14 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32) {
     if let Some(mouse) = mouse {
         reading_mark(b, facts, device, &plot, &chart, mouse, gpu);
     }
-    columns(b, facts, device);
+    columns(b, facts, device, well.bottom + 14.0, list);
 }
 
 /// A small chart for every core.
-fn core_charts(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>) {
+fn core_charts(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom: f32) {
     let colors = b.colors;
     let history = facts.history;
-    let area = Area { left: LEFT, top: PAGE_TOP + 52.0, right: RIGHT, bottom: PAGE_TOP + 318.0 };
+    let area = Area { left: b.left, top: PAGE_TOP + 52.0, right: b.right, bottom };
     let (cells, text) = chart::cells(history.samples.last().map_or(0, |sample| sample.cores.len()), &area);
     if cells.is_empty() {
         const NOTHING: &str = "gerade kein Messwert";
@@ -690,8 +744,8 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
     let top = PAGE_TOP + 14.0;
     let line = baseline(top, 24.0, LARGE);
     let title = describe(device).1;
-    let right = b.text(title, LARGE, true, (LEFT, line), colors.text);
-    b.info("title", title, Area::new(LEFT, top, right - LEFT, 24.0));
+    let right = b.text(title, LARGE, true, (b.left, line), colors.text);
+    b.info("title", title, Area::new(b.left, top, right - b.left, 24.0));
     if device == Device::Cpu {
         let fields = fields("view", facts.cpu_view, &titles::<CpuView>(), Action::CpuView);
         let widths = b.group_widths(&fields);
@@ -700,7 +754,7 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
 
     let refresh = title_of(facts.refresh).0;
     let width = b.choice_width(refresh, true);
-    let refresh_area = Area::new(RIGHT + 8.0 - width, top - 1.0, width, 28.0);
+    let refresh_area = Area::new(b.right + 8.0 - width, top - 1.0, width, 28.0);
     let range = title_of(facts.history.range).0;
     let width = b.choice_width(range, true);
     let range_area = Area::new(refresh_area.left - 12.0 - width, top - 1.0, width, 28.0);
@@ -791,7 +845,7 @@ fn grid(b: &mut Builder, plot: &Plot, chart: &Chart, range: TimeRange) {
     let unit = chart.left.1;
     // Longer ones than "%" have no room at the right edge of the numbers.
     if unit.len() > 2 {
-        b.text(unit, SMALL, false, (LEFT, area.top - 12.0), colors.dim);
+        b.text(unit, SMALL, false, (b.left, area.top - 12.0), colors.dim);
     } else {
         b.text_to(unit, SMALL, false, (area.left - 10.0, area.top - 14.0), colors.dim);
     }
@@ -968,12 +1022,17 @@ fn column_widths(device: Device) -> [f32; 3] {
     }
 }
 
-fn columns(b: &mut Builder, facts: &Facts, device: Device) {
+/// Three columns, spread over the whole width. `list` is the space for the rows of the longest one.
+fn columns(b: &mut Builder, facts: &Facts, device: Device, top: f32, list: f32) {
     let Facts { readings, look, formatter, .. } = facts;
-    let mut left = LEFT;
-    let [now, middle, last] = column_widths(device).map(|width| {
-        let column = Area::new(left, COLUMNS_TOP, width, 120.0);
-        left += width + COLUMN_GAP;
+    let widths = column_widths(device);
+    let stretch = (b.right - b.left + COLUMN_GAP) / (widths.iter().sum::<f32>() + 3.0 * COLUMN_GAP);
+    let mut left = b.left;
+    let [now, middle, last] = widths.map(|width| {
+        let slot = (width + COLUMN_GAP) * stretch;
+        // Any wider, and a switch would be too far from its name.
+        let column = Area::new(left.round(), top, (slot - COLUMN_GAP).min(1.5 * width).round(), 24.0 + list);
+        left += slot;
         column
     });
     b.title("Aktuell", now.left, now.top);
@@ -1170,11 +1229,12 @@ fn section_switches(b: &mut Builder, facts: &Facts, column: Area, sections: &[Se
 /// Rows that move with the mouse wheel if there are too many of them.
 fn rows(b: &mut Builder, column: Area, count: usize, mut content: impl FnMut(&mut Builder, usize, Area)) {
     let needed = ROW * count as f32;
-    if needed <= COLUMN {
+    let space = column.height() - 24.0;
+    if needed <= space {
         (0..count).for_each(|index| content(b, index, row(column, index)));
         return;
     }
-    let area = Area::new(column.left, column.top + 24.0, column.width(), SCROLLING_COLUMN);
+    let area = Area::new(column.left, column.top + 24.0, column.width(), space + SCROLLING_COLUMN - COLUMN);
     let overflow = needed - area.height();
     let scroll = b.state.column_scroll.clamp(0.0, overflow);
     b.scene.column_overflow = overflow;
@@ -1230,25 +1290,26 @@ fn service_link(b: &mut Builder, facts: &Facts, column: Area, index: usize) {
 fn page_head(b: &mut Builder, title: &str, detail: &str) -> f32 {
     let top = PAGE_TOP + 14.0;
     let line = baseline(top, 24.0, LARGE);
-    let right = b.text(title, LARGE, true, (LEFT, line), b.colors.text);
+    let right = b.text(title, LARGE, true, (b.left, line), b.colors.text);
     b.text(detail, NORMAL, false, (right + 8.0, line), b.colors.dim);
-    b.info("title", format!("{title} {detail}").trim(), Area::new(LEFT, top, right - LEFT, 24.0));
+    b.info("title", format!("{title} {detail}").trim(), Area::new(b.left, top, right - b.left, 24.0));
     PAGE_TOP + 48.0
 }
 
 /// A name with the height of a group, faded if its setting has no effect. Returns the space for the setting.
 fn label(b: &mut Builder, name: &str, top: f32, enabled: bool) -> Area {
     b.enabled(enabled, |b| {
-        b.text(name, NORMAL, false, (LEFT, baseline(top, 28.0, NORMAL)), b.colors.text);
+        b.text(name, NORMAL, false, (b.left, baseline(top, 28.0, NORMAL)), b.colors.text);
     });
-    Area { left: LEFT + 104.0, top, right: RIGHT, bottom: top + 28.0 }
+    Area { left: b.left + 104.0, top, right: b.right, bottom: top + 28.0 }
 }
 
 fn looks_page(b: &mut Builder, facts: &Facts) {
     let look = facts.look;
     let mut top = page_head(b, "Aussehen", "");
+    let width = (b.right - b.left - 4.0 * 12.0) / 5.0;
     for (index, (design, name, title)) in Design::ALL.iter().enumerate() {
-        let area = Area::new(LEFT + 122.0 * (index % 5) as f32, top + 72.0 * (index / 5) as f32, 110.0, 44.0);
+        let area = Area::new(b.left + (width + 12.0) * (index % 5) as f32, top + 72.0 * (index / 5) as f32, width, 44.0);
         design_choice(b, area, *design, format!("design:{name}"), title, *design == look.design);
     }
     top += 2.0 * 72.0 - 8.0 + 12.0;
@@ -1347,15 +1408,15 @@ fn color_choices(b: &mut Builder, area: Area, current: Colors, dark: bool) {
         let element = b.element(key, title, Role::Radio, cell, Act::Perform(Action::Colors(*choice)));
         (element.on, element.group, element.frame) = (*choice == current, Some("color"), (ring(14.0), 14.0));
     }
-    b.text_to(shown, NORMAL, false, (RIGHT, baseline(area.top, 28.0, NORMAL)), colors.text);
+    b.text_to(shown, NORMAL, false, (b.right, baseline(area.top, 28.0, NORMAL)), colors.text);
 }
 
 fn units_page(b: &mut Builder, facts: &Facts) {
     use BandwidthUnit::*;
     const GAP: f32 = 28.0;
     let look = facts.look;
-    let width = (RIGHT - LEFT - COLUMN_GAP) / 2.0;
-    let [left, right] = [LEFT, LEFT + width + COLUMN_GAP];
+    let width = (b.right - b.left - COLUMN_GAP) / 2.0;
+    let [left, right] = [b.left, b.left + width + COLUMN_GAP];
     let mut top = page_head(b, "Einheiten", "");
 
     b.title("Bandbreite", left, top);
@@ -1388,25 +1449,25 @@ fn units_page(b: &mut Builder, facts: &Facts) {
 
     b.title("Aktualisierung", left, top);
     let choices = fields("refresh", facts.refresh, &refresh_titles(), Action::Refresh);
-    b.group(Area::new(left, top + 24.0, RIGHT - LEFT, 28.0), "refresh", choices, &[1.25, 1.0, 1.0, 1.0, 1.0], true);
+    b.group(Area::new(left, top + 24.0, b.right - b.left, 28.0), "refresh", choices, &[1.25, 1.0, 1.0, 1.0, 1.0], true);
 }
 
 /// A setting with a line below, 60 high. `width` is that of its control. Returns the right end of its middle.
 fn setting(b: &mut Builder, top: f32, name: &str, detail: &str, width: f32) -> (f32, f32) {
     let colors = b.colors;
-    b.block(Area { left: LEFT, top: top + 59.0, right: RIGHT, bottom: top + 60.0 }, 0.0, colors.divider);
+    b.block(Area { left: b.left, top: top + 59.0, right: b.right, bottom: top + 60.0 }, 0.0, colors.divider);
     let middle = top + 29.5;
     if detail.is_empty() {
-        b.text(name, NORMAL, false, (LEFT, baseline(middle - 10.0, 20.0, NORMAL)), colors.text);
+        b.text(name, NORMAL, false, (b.left, baseline(middle - 10.0, 20.0, NORMAL)), colors.text);
     } else {
-        b.text(name, NORMAL, false, (LEFT, baseline(middle - 18.0, 20.0, NORMAL)), colors.text);
-        let shown = fit(detail, SMALL, false, RIGHT - LEFT - width - 16.0, b.measure);
-        let right = b.text(&shown, SMALL, false, (LEFT, baseline(middle + 2.0, 16.0, SMALL)), colors.dim);
-        let area = Area::new(LEFT, middle - 18.0, right - LEFT, 36.0);
+        b.text(name, NORMAL, false, (b.left, baseline(middle - 18.0, 20.0, NORMAL)), colors.text);
+        let shown = fit(detail, SMALL, false, b.right - b.left - width - 16.0, b.measure);
+        let right = b.text(&shown, SMALL, false, (b.left, baseline(middle + 2.0, 16.0, SMALL)), colors.dim);
+        let area = Area::new(b.left, middle - 18.0, right - b.left, 36.0);
         let element = b.info(&format!("setting:{name}"), &format!("{name}: {detail}"), area);
         element.hint = (shown != detail).then(|| detail.into());
     }
-    (RIGHT, middle)
+    (b.right, middle)
 }
 
 /// Such a setting with a button.
@@ -1417,7 +1478,7 @@ fn button_setting(b: &mut Builder, top: f32, (name, detail): (&str, &str), key: 
 }
 
 fn switch_setting(b: &mut Builder, top: f32, name: &str, key: &str, on: bool, action: Action) {
-    let row = Area { left: LEFT, top, right: RIGHT, bottom: top + 59.0 };
+    let row = Area { left: b.left, top, right: b.right, bottom: top + 59.0 };
     b.block(Area { top: row.bottom, bottom: row.bottom + 1.0, ..row }, 0.0, b.colors.divider);
     b.switch(row, key, (name, ""), on, true, action);
 }
@@ -1438,13 +1499,14 @@ fn overlay_page(b: &mut Builder, facts: &Facts) {
     }
     top += 60.0 + 20.0;
 
-    b.title("Vorschau", LEFT, top);
-    let area = Area::new(LEFT, top + 24.0, RIGHT - LEFT, 168.0);
+    b.title("Vorschau", b.left, top);
+    let area = Area::new(b.left, top + 24.0, b.right - b.left, 168.0);
+    let stretch = area.width() / (WIDTH - 2.0 * LEFT);
     // A document with the overlay on top of it.
     b.block(area, 5.0, 0xE9EDF1);
     for (index, width) in [210.0, 520.0, 488.0, 540.0, 300.0, 512.0, 534.0, 440.0, 498.0, 526.0, 320.0].into_iter().enumerate() {
         let (height, color) = if index == 0 { (7.0, 0x5E6A76) } else { (4.0, 0xAAB4BE) };
-        b.block(Area::new(area.left + 24.0, area.top + 16.0 + 13.0 * index as f32, width, height), 2.0, color);
+        b.block(Area::new(area.left + 24.0, area.top + 16.0 + 13.0 * index as f32, width * stretch, height), 2.0, color);
     }
     b.picture(Picture::Overlay, area, crate::overlay::opacity(facts.transparency));
     b.frame(area.grown(1.0), 6.0, 1.0, colors.border);
@@ -1481,13 +1543,13 @@ fn system_page(b: &mut Builder, facts: &Facts) {
     button_setting(b, top, texts, "reset-order", "Reihenfolge zurücksetzen", can_reset, Act::Perform(Action::ResetOrder));
     top += 60.0 + 20.0;
 
-    b.title("In der Taskleiste", LEFT, top);
+    b.title("In der Taskleiste", b.left, top);
     top += 24.0;
-    let width = (RIGHT - LEFT - COLUMN_GAP) / 2.0;
+    let width = (b.right - b.left - COLUMN_GAP) / 2.0;
     use Section::*;
     for (left, sections) in [
-        (LEFT, [Network, Disk, Cpu, CpuTemperature, BoardTemperature]),
-        (LEFT + width + COLUMN_GAP, [Gpu, GpuTemperature, VideoMemory, Memory, Power]),
+        (b.left, [Network, Disk, Cpu, CpuTemperature, BoardTemperature]),
+        (b.left + width + COLUMN_GAP, [Gpu, GpuTemperature, VideoMemory, Memory, Power]),
     ] {
         for (index, section) in sections.into_iter().filter(|section| facts.readings.has(*section)).enumerate() {
             section_switch(b, facts, Area::new(left, top + ROW * index as f32, width, ROW), section, section_title(section));
@@ -1497,9 +1559,9 @@ fn system_page(b: &mut Builder, facts: &Facts) {
 
 // MARK: Buttons at the bottom
 
-fn tools(b: &mut Builder, page: Page, height: f32) {
-    let top = height - BORDER - TOOLS;
-    b.block(Area { left: BORDER, top, right: WIDTH - BORDER, bottom: top + 1.0 }, 0.0, b.colors.divider);
+fn tools(b: &mut Builder, page: Page, frame: &Frame) {
+    let top = frame.height - BORDER - TOOLS;
+    b.block(Area { left: BORDER, top, right: frame.width - BORDER, bottom: top + 1.0 }, 0.0, b.colors.divider);
     let mut left = BORDER + 12.0;
     for (key, title, icon, target) in [
         ("page:looks", "Aussehen", Icon::Palette, Page::Looks),
@@ -1513,8 +1575,22 @@ fn tools(b: &mut Builder, page: Page, height: f32) {
     }
     const QUIT: &str = "NetMet beenden";
     let width = tool_width(b, QUIT);
-    let area = Area::new(WIDTH - BORDER - 12.0 - width, top + 9.0, width, 32.0);
+    let area = Area::new(frame.width - BORDER - 12.0 - width, top + 9.0, width, 32.0);
+    let (title, icon) = if frame.grip.is_some() { ("Maximieren", Icon::Maximize) } else { ("Wiederherstellen", Icon::Restore) };
+    let beside = Area { left: area.left - 8.0 - 32.0, right: area.left - 8.0, ..area };
+    b.hover("maximize", beside);
+    b.icon(icon, 16.0, (beside.left + 8.0, beside.middle().1), b.colors.dim);
+    b.element("maximize", title, Role::Button, beside, Act::Maximize).hint = Some(title.into());
     tool(b, "quit", QUIT, Icon::Power, area, Act::Perform(Action::Quit), false);
+}
+
+/// Two lines across the corner that has the most room to grow. All edges can be dragged, but nothing else would tell.
+fn grip(b: &mut Builder, frame: &Frame) {
+    let Some(Corner { is_right, is_bottom }) = frame.grip else { return };
+    let place = |x: f32, y: f32| (if is_right { frame.width - x } else { x }, if is_bottom { frame.height - y } else { y });
+    for (near, far) in [(4.0, 7.0), (4.0, 11.0)] {
+        b.curve(vec![place(near, far), place(far, near)], 1.25, Dash::None, b.colors.dim);
+    }
 }
 
 fn tool_width(b: &Builder, title: &str) -> f32 {
@@ -1570,7 +1646,7 @@ fn list(b: &mut Builder, facts: &Facts, height: f32) {
     };
     let Some(opener) = b.scene.find(opener).map(Element::visible) else { return };
     let size = 2.0 * BORDER + 8.0 + ROW * lines.len() as f32;
-    let furthest = WIDTH - BORDER - 16.0 - width;
+    let furthest = b.scene.width - BORDER - 16.0 - width;
     let left = match list {
         List::Gpu => opener.left.min(furthest),
         List::Range => opener.right - width,
@@ -1607,9 +1683,9 @@ fn hint(b: &mut Builder, height: f32) {
     let hovered = b.state.hover.as_deref().and_then(|key| b.scene.find(key));
     let Some(text) = hovered.and_then(|element| element.hint.clone()) else { return };
     let colors = b.colors;
-    let text = fit(&text, SMALL, false, WIDTH - 60.0, b.measure);
+    let text = fit(&text, SMALL, false, b.scene.width - 60.0, b.measure);
     let width = b.width(&text, SMALL, false).ceil() + 18.0;
-    let left = (mouse.0 - 12.0).min(WIDTH - 8.0 - width).max(8.0);
+    let left = (mouse.0 - 12.0).min(b.scene.width - 8.0 - width).max(8.0);
     // The mouse pointer covers what is below it.
     let top = (mouse.1 - 36.0).clamp(8.0, height - 34.0);
     let area = Area::new(left.round(), top.round(), width, 26.0);

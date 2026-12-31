@@ -201,7 +201,7 @@ final class PanelSceneTests: XCTestCase {
             state.readings.temperatures = Temperatures()
         }
         add("network-small") { state in
-            state.height = 500
+            state.size.height = 500
             state.scroll = 135
         }
         add("look-text") { state in
@@ -237,13 +237,43 @@ final class PanelSceneTests: XCTestCase {
         return states
     }
 
+    /// The same at other sizes. Nothing in here gets saved as a picture.
+    private static func resized() -> [(name: String, state: PanelState)] {
+        let sizes = [NSSize(width: 640, height: 400), NSSize(width: 900, height: 635), NSSize(width: 1000, height: 900), NSSize(width: 1900, height: 1050)]
+        let states = states()
+        return sizes.flatMap { size in
+            states.map { name, state -> (name: String, state: PanelState) in
+                var state = state
+                state.size = size
+                state.scroll = 0
+                state.sourceScroll = min(state.sourceScroll, state.layout.sourceScrollLimit)
+                // A list only opens where its text is visible.
+                if size.height < PanelScene.size.height { state.list = nil }
+                return (name: "\(name) \(Int(size.width))x\(Int(size.height))", state: state)
+            }
+        }
+    }
+
+    /// Only a few, because every picture goes through the log.
+    private static func large() -> [(name: String, isDark: Bool, state: PanelState)] {
+        let wanted: [(String, Bool)] = [("network-crowded", false), ("cpu-cores", true), ("look", false), ("gpu", true)]
+        return states().flatMap { name, state -> [(name: String, isDark: Bool, state: PanelState)] in
+            guard let (_, isDark) = wanted.first(where: { $0.0 == name }) else { return [] }
+            var state = state
+            state.size = NSSize(width: 1280, height: 800)
+            state.sourceScroll = 0
+            state.isMaximized = name == "gpu"
+            return [(name: "\(name)-\(state.isMaximized ? "maximized" : "large")", isDark: isDark, state: state)]
+        }
+    }
+
     private func draw(_ state: PanelState, dark: Bool) throws -> (canvas: PanelCanvas, bitmap: NSBitmapImageRep) {
         let bitmap = try XCTUnwrap(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: 2 * Int(PanelScene.size.width), pixelsHigh: 2 * Int(state.height), bitsPerSample: 8,
+            bitmapDataPlanes: nil, pixelsWide: 2 * Int(state.size.width), pixelsHigh: 2 * Int(state.size.height), bitsPerSample: 8,
             samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        bitmap.size = NSSize(width: PanelScene.size.width, height: state.height)
+        bitmap.size = state.size
         let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap)).cgContext
-        context.translateBy(x: 0, y: state.height)
+        context.translateBy(x: 0, y: state.size.height)
         context.scaleBy(x: 1, y: -1)
         let canvas = PanelCanvas(context: context)
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
@@ -257,28 +287,32 @@ final class PanelSceneTests: XCTestCase {
     func testDrawsEveryPage() throws {
         let folder = ProcessInfo.processInfo.environment["NETMET_PANEL_FOLDER"].map { URL(fileURLWithPath: $0) }
         if let folder { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        var pictures = Self.large()
         for (name, state) in Self.states() {
-            for dark in [false, true] {
-                let bitmap = try draw(state, dark: dark).bitmap
-                // The middle of the left edge is inside of the panel, the corner is not.
-                XCTAssertEqual(bitmap.colorAt(x: 6, y: bitmap.pixelsHigh / 2)?.alphaComponent ?? 0, 1, accuracy: 0.01, name)
-                XCTAssertEqual(bitmap.colorAt(x: 0, y: 0)?.alphaComponent ?? 1, 0, accuracy: 0.01, name)
-                guard let folder else { continue }
-                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                try png.write(to: folder.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
-            }
+            for isDark in [false, true] { pictures.append((name: name, isDark: isDark, state: state)) }
+        }
+        for (name, isDark, state) in pictures {
+            let bitmap = try draw(state, dark: isDark).bitmap
+            // The middle of the left edge is inside of the panel, the corner only if it fills the screen.
+            XCTAssertEqual(bitmap.colorAt(x: 6, y: bitmap.pixelsHigh / 2)?.alphaComponent ?? 0, 1, accuracy: 0.01, name)
+            XCTAssertEqual(bitmap.colorAt(x: 0, y: 0)?.alphaComponent ?? 0.5, state.isMaximized ? 1 : 0, accuracy: 0.01, name)
+            guard let folder else { continue }
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: folder.appendingPathComponent("\(name)-\(isDark ? "dark" : "light").png"))
         }
     }
 
     /// No text is cut off, runs out of the panel or covers another one.
     func testEveryTextHasItsSpace() {
-        for (name, state) in Self.states() {
+        for (name, state) in Self.states() + Self.resized() {
             let canvas = PanelCanvas(context: nil)
             PanelScene(state: state, canvas: canvas).draw()
-            let whole = NSRect(x: 1, y: 1, width: PanelScene.size.width - 2, height: state.height - 2)
+            let whole = NSRect(x: 1, y: 1, width: state.size.width - 2, height: state.size.height - 2)
             for run in canvas.runs {
                 // Only the adapter with the very long name may be shortened.
                 if run.isShortened { XCTAssertTrue(run.text.hasPrefix("Belkin"), "\(name): \(run.text)") }
+                // A list that is scrolled out of a low panel.
+                if run.clip.isNull { continue }
                 XCTAssertGreaterThanOrEqual(run.frame.minX, max(whole.minX, run.clip.minX), "\(name): \(run.text)")
                 XCTAssertLessThanOrEqual(run.frame.maxX, min(whole.maxX, run.clip.maxX), "\(name): \(run.text)")
                 if run.clip == .infinite { XCTAssertTrue(whole.contains(run.frame), "\(name): \(run.text) at \(run.frame)") }
@@ -294,12 +328,12 @@ final class PanelSceneTests: XCTestCase {
 
     /// The line with the lowest and highest values ends before the numbers of the right axis, however long it is.
     func testExtremesFitAboveTheGrid() throws {
-        for (name, state) in Self.states() where state.page == nil {
+        for (name, state) in Self.states() + Self.resized() where state.page == nil {
             let canvas = PanelCanvas(context: nil)
             PanelScene(state: state, canvas: canvas).draw()
             let item = canvas.items.first { $0.id == "extremes" }
             // The charts of the cores have no such line.
-            if name == "network-empty" || state.showsCores {
+            if name.hasPrefix("network-empty") || state.showsCores {
                 XCTAssertNil(item, name)
                 continue
             }
@@ -311,16 +345,68 @@ final class PanelSceneTests: XCTestCase {
     }
 
     func testGroupsStayInsideTheirCells() {
-        for (name, state) in Self.states() where state.page != nil {
+        for (name, state) in Self.states() + Self.resized() where state.page != nil {
             let canvas = PanelCanvas(context: nil)
             PanelScene(state: state, canvas: canvas).draw()
             for item in canvas.items where item.role == .choice && item.group != "Design" {
-                for run in canvas.runs where item.frame.contains(NSPoint(x: run.frame.midX, y: run.frame.midY)) {
+                for run in canvas.runs where item.frame.intersection(item.clip).contains(NSPoint(x: run.frame.midX, y: run.frame.midY)) {
                     XCTAssertGreaterThanOrEqual(run.frame.minX, item.frame.minX + 3, "\(name): \(run.text)")
                     XCTAssertLessThanOrEqual(run.frame.maxX, item.frame.maxX - 3, "\(name): \(run.text)")
                 }
             }
         }
+    }
+
+    /// What can be clicked is inside of the panel and never on top of something else. The grip is clear of everything.
+    func testNothingToClickOverlaps() {
+        for (name, state) in Self.states() + Self.resized() {
+            let canvas = PanelCanvas(context: nil)
+            PanelScene(state: state, canvas: canvas).draw()
+            let whole = NSRect(origin: .zero, size: state.size).insetBy(dx: 1, dy: 1)
+            var items = canvas.items.filter { $0.action != nil && (state.list == nil || $0.role == .menuItem) }
+            for index in items.indices { items[index].frame = items[index].frame.intersection(items[index].clip) }
+            items.removeAll { $0.frame.isEmpty }
+            XCTAssertFalse(items.isEmpty, name)
+            for (index, item) in items.enumerated() {
+                XCTAssertTrue(whole.contains(item.frame), "\(name): \(item.id) at \(item.frame)")
+                for other in items[..<index] {
+                    let common = item.frame.intersection(other.frame)
+                    XCTAssertTrue(common.width < 0.01 || common.height < 0.01, "\(name): \(item.id) covers \(other.id)")
+                }
+                // Tabs fill the upper corners, but their content does not.
+                guard item.role != .tab else { continue }
+                for x in [4, state.size.width - 12] {
+                    for y in [4, state.size.height - 12] {
+                        XCTAssertFalse(item.frame.intersects(NSRect(x: x, y: y, width: 8, height: 8)), "\(name): \(item.id) covers the grip")
+                    }
+                }
+            }
+        }
+    }
+
+    func testChartsGrowWithThePanel() throws {
+        var state = Self.demo()
+        for change in [{ _ in }, { $0.device = .cpu }, { $0.settings.cpuView = .cores }] as [(inout PanelState) -> Void] {
+            change(&state)
+            state.size = PanelScene.size
+            let before = try XCTUnwrap(PanelScene.grid(state))
+            state.size = NSSize(width: 900, height: 735)
+            XCTAssertEqual(try XCTUnwrap(PanelScene.grid(state)), NSRect(origin: before.origin, size: NSSize(width: before.width + 260, height: before.height + 100)))
+        }
+    }
+
+    func testAMaximizedPanelCanBeRestored() {
+        var state = Self.demo()
+        func button() -> PanelItem? {
+            let canvas = PanelCanvas(context: nil)
+            PanelScene(state: state, canvas: canvas).draw()
+            return canvas.items.first { $0.id == "maximize" }
+        }
+        XCTAssertEqual(button()?.label, "Maximieren")
+        XCTAssertEqual(button()?.help, "Maximieren")
+        XCTAssertEqual(button()?.frame.size, NSSize(width: 32, height: 28))
+        state.isMaximized = true
+        XCTAssertEqual(button()?.label, "Wiederherstellen")
     }
 
     func testEverythingHasANameAndIsUnique() {
@@ -528,11 +614,69 @@ final class PanelViewTests: XCTestCase {
             if focused == "tab.cpu" { break }
             stops.append(focused)
         }
-        XCTAssertEqual(stops, ["cpuView.total", "list.timeRange", "list.refreshRate", "section.cpu", "section.cpuTemperature", "temperatureUnit.celsius", "page.look", "page.units", "page.overlay", "page.system", "quit"])
+        XCTAssertEqual(stops, ["cpuView.total", "list.timeRange", "list.refreshRate", "section.cpu", "section.cpuTemperature", "temperatureUnit.celsius", "page.look", "page.units", "page.overlay", "page.system", "maximize", "quit"])
         view.keyDown(with: try key(kVK_Tab, .shift))
         XCTAssertEqual(view.state.focused, "quit")
         try press(kVK_Space)
         XCTAssertEqual(actions.last, .quit)
+    }
+
+    func testTheMouseDragsTheEdges() throws {
+        var mouse = NSPoint(x: 500, y: 500)
+        var sizes: [NSSize] = []
+        view.mouseLocation = { mouse }
+        view.onResize = { [weak self] frame in
+            self?.window.setFrame(frame, display: false)
+            self?.view.fit(frame.size, isMaximized: false)
+        }
+        view.onResized = { sizes.append($0) }
+        let before = window.frame
+        let corner = NSPoint(x: before.width - 6, y: before.height - 6)
+        func drag(to point: NSPoint) throws {
+            mouse = point
+            // Its own place does not matter.
+            view.mouseDragged(with: try self.mouse(.leftMouseDragged, corner))
+        }
+
+        try click("list.refreshRate")
+        view.mouseDown(with: try self.mouse(.leftMouseDown, corner))
+        XCTAssertNil(view.state.list)
+        try drag(to: NSPoint(x: 600, y: 450))
+        XCTAssertEqual(window.frame, NSRect(x: before.minX, y: before.minY - 50, width: before.width + 100, height: before.height + 50))
+        XCTAssertEqual(view.state.size, window.frame.size)
+        XCTAssertEqual(view.items.first { $0.id == "quit" }?.frame.maxX, window.frame.width - 13)
+        XCTAssertEqual(sizes, [])
+        view.mouseUp(with: try self.mouse(.leftMouseUp, corner))
+        XCTAssertEqual(sizes, [before.size])
+
+        // Escape brings the size from before back, and closing in the middle does no harm.
+        let large = window.frame
+        view.mouseDown(with: try self.mouse(.leftMouseDown, NSPoint(x: 2, y: 300)))
+        try drag(to: NSPoint(x: 400, y: 450))
+        XCTAssertEqual(window.frame.maxX, large.maxX)
+        XCTAssertEqual(window.frame.width, large.width + 200)
+        try press(kVK_Escape)
+        XCTAssertEqual(window.frame, large)
+        XCTAssertEqual(closed, 0)
+        view.mouseDown(with: try self.mouse(.leftMouseDown, NSPoint(x: 2, y: 300)))
+        view.reset()
+        try drag(to: NSPoint(x: 100, y: 450))
+        view.mouseUp(with: try self.mouse(.leftMouseUp, NSPoint(x: 2, y: 300)))
+        XCTAssertEqual(window.frame, large)
+        XCTAssertEqual(sizes, [before.size])
+        XCTAssertFalse(actions.contains(.quit))
+    }
+
+    func testAMaximizedPanelHasNoEdgesToDrag() throws {
+        view.fit(PanelScene.size, isMaximized: true)
+        view.onResize = { _ in XCTFail("dragged") }
+        view.mouseLocation = { NSPoint(x: 500, y: 500) }
+        view.mouseDown(with: try mouse(.leftMouseDown, NSPoint(x: 2, y: 2)))
+        view.mouseLocation = { NSPoint(x: 400, y: 600) }
+        view.mouseDragged(with: try mouse(.leftMouseDragged, NSPoint(x: 2, y: 2)))
+        view.mouseUp(with: try mouse(.leftMouseUp, NSPoint(x: 2, y: 2)))
+        try click("maximize")
+        XCTAssertEqual(actions.last, .toggleMaximized)
     }
 
     func testShortensToWhatFits() {
@@ -703,5 +847,57 @@ final class PanelViewTests: XCTestCase {
         let again = try XCTUnwrap(view.accessibilityChildren() as? [NSAccessibilityElement])
         XCTAssertTrue(again.contains { $0 === tab })
         XCTAssertEqual(tab.accessibilityValue() as? Int, 1)
+    }
+}
+
+/// Opens the real window.
+@MainActor
+final class PanelWindowTests: XCTestCase {
+    func testRemembersItsSize() throws {
+        let screen = try XCTUnwrap(NSScreen.main)
+        let visible = screen.visibleFrame
+        let name = "PanelWindowTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        defer { defaults.removePersistentDomain(forName: name) }
+        let panel = PanelWindow(defaults: defaults)
+        defer { panel.close() }
+        let standard = PanelWindow.frame(anchor: nil, visible: visible)
+
+        panel.open(at: nil, on: screen)
+        XCTAssertEqual(panel.frame, standard)
+        panel.toggleMaximized()
+        XCTAssertEqual(panel.frame, visible)
+        XCTAssertTrue(panel.view.state.isMaximized)
+        XCTAssertEqual(panel.view.state.size, visible.size)
+        panel.toggleMaximized()
+        XCTAssertEqual(panel.frame, standard)
+        XCTAssertFalse(panel.view.state.isMaximized)
+
+        // Only the width was dragged.
+        let wide = NSRect(x: standard.minX - 60, y: standard.minY, width: standard.width + 60, height: standard.height)
+        panel.view.onResize(wide)
+        panel.view.onResized(standard.size)
+        XCTAssertEqual(panel.frame, wide)
+        XCTAssertEqual(defaults.object(forKey: PanelWindow.widthKey) as? Double, 700)
+        XCTAssertNil(defaults.object(forKey: PanelWindow.heightKey))
+
+        // It opens maximized again, and then goes to its usual place.
+        panel.toggleMaximized()
+        panel.close()
+        panel.open(at: nil, on: screen)
+        XCTAssertEqual(panel.frame, visible)
+        panel.toggleMaximized()
+        XCTAssertEqual(panel.frame, PanelWindow.frame(anchor: nil, visible: visible, size: NSSize(width: 700, height: PanelScene.size.height)))
+        XCTAssertFalse(defaults.bool(forKey: PanelWindow.maximizedKey))
+        panel.close()
+
+        // Damaged or far too large settings do no harm.
+        defaults.set("x", forKey: PanelWindow.widthKey)
+        defaults.set(1e9, forKey: PanelWindow.heightKey)
+        panel.open(at: nil, on: screen)
+        XCTAssertEqual(panel.frame.width, PanelScene.size.width)
+        XCTAssertTrue(visible.contains(panel.frame))
+        XCTAssertEqual(defaults.double(forKey: PanelWindow.heightKey), 1e9)
     }
 }

@@ -2,23 +2,30 @@ import AppKit
 
 /// Where the small charts of the cores are. The origin is at the top left of the body.
 struct PanelCores {
-    static let frame = NSRect(x: PanelScene.margin, y: 52, width: PanelScene.contentWidth, height: 266)
     static let textHeight: CGFloat = 16
 
+    /// All of them together.
+    static func frame(in layout: PanelLayout) -> NSRect {
+        NSRect(x: PanelScene.margin, y: 52, width: layout.contentWidth, height: 266 + layout.chartExtra)
+    }
+
+    let frame: NSRect
     let count: Int
     let columns: Int
     let hasText: Bool
     private let gap: NSSize
     private let cell: NSSize
 
-    init(count: Int) {
+    init(count: Int, in layout: PanelLayout = .standard) {
+        let frame = Self.frame(in: layout)
+        self.frame = frame
         self.count = count
         // More of them leave no space for text.
         let hasText = count <= 64
         let gap = hasText ? NSSize(width: 10, height: 8) : NSSize(width: 4, height: 4)
         func size(_ columns: Int) -> NSSize {
             let rows = CGFloat((count + columns - 1) / columns)
-            return NSSize(width: (Self.frame.width - gap.width * CGFloat(columns - 1)) / CGFloat(columns), height: (Self.frame.height - gap.height * (rows - 1)) / rows)
+            return NSSize(width: (frame.width - gap.width * CGFloat(columns - 1)) / CGFloat(columns), height: (frame.height - gap.height * (rows - 1)) / rows)
         }
         /// Low for charts that are a little wider than high, in complete rows.
         func cost(_ columns: Int) -> CGFloat {
@@ -36,7 +43,7 @@ struct PanelCores {
 
     /// With the text above the chart.
     func cell(_ index: Int) -> NSRect {
-        NSRect(x: Self.frame.minX + (cell.width + gap.width) * CGFloat(index % columns), y: Self.frame.minY + (cell.height + gap.height) * CGFloat(index / columns),
+        NSRect(x: frame.minX + (cell.width + gap.width) * CGFloat(index % columns), y: frame.minY + (cell.height + gap.height) * CGFloat(index / columns),
                width: cell.width, height: cell.height)
     }
 
@@ -58,36 +65,36 @@ extension PanelScene {
     func cores() {
         let history = state.history
         let (samples, ages) = (history.samples, history.ages)
-        let frame = PanelCores.frame
+        let frame = PanelCores.frame(in: layout)
         guard let count = samples.last(where: { !$0.cores.isEmpty })?.cores.count else {
             canvas.text("gerade kein Messwert", x: frame.midX, baseline: frame.midY, PanelFont.text, PanelColor.dim, align: .center)
             return
         }
-        let layout = PanelCores(count: count)
+        let cores = PanelCores(count: count, in: layout)
         let color = PanelColor.device(.cpu)
         func x(_ index: Int, in chart: NSRect) -> CGFloat { chart.maxX - CGFloat(ages[index] / history.range.seconds) * chart.width }
 
         // The mouse marks the same moment in every chart.
         let mouse = state.mouse.map(canvas.local)
-        let hovered = mouse.flatMap { mouse in (0..<count).first { layout.chart($0).contains(mouse) } }
+        let hovered = mouse.flatMap { mouse in (0..<count).first { cores.chart($0).contains(mouse) } }
         let marked = hovered.flatMap { core -> Int? in
             guard let mouse else { return nil }
-            let chart = layout.chart(core)
+            let chart = cores.chart(core)
             return ages.indices.filter { ages[$0] <= history.range.seconds + 1e-6 }.min { abs(x($0, in: chart) - mouse.x) < abs(x($1, in: chart) - mouse.x) }
         }
         let shown = marked ?? samples.count - 1
 
         // Without enough space only the number stays, then nothing. The longest texts decide, so that all cores look the same.
-        let space = layout.cell(0).width - PanelCanvas.width(state.percent(1).text, PanelFont.smallBold) - 6
+        let space = cores.cell(0).width - PanelCanvas.width(state.percent(1).text, PanelFont.smallBold) - 6
         let name = ["Kern ", ""].first { PanelCanvas.width("\($0)\(count)", PanelFont.small) <= space }
 
         var hint = "jeweils 0 bis 100 %"
         for core in 0..<count {
             let shares: [Double?] = samples.map { core < $0.cores.count ? Double($0.cores[core]) : nil }
             let value = state.percent(shares[shown])
-            let chart = layout.chart(core)
-            if layout.hasText {
-                let cell = layout.cell(core)
+            let chart = cores.chart(core)
+            if cores.hasText {
+                let cell = cores.cell(core)
                 let baseline = PanelFont.baseline(PanelFont.small, top: cell.minY, height: PanelCores.textHeight)
                 if let name { canvas.text("\(name)\(core + 1)", x: cell.minX, baseline: baseline, PanelFont.small, PanelColor.dim) }
                 canvas.text(value.isMissing ? value.number : value.text, x: cell.maxX, baseline: baseline, PanelFont.smallBold, PanelColor.text, align: .right)
@@ -104,7 +111,7 @@ extension PanelScene {
             }
             canvas.border(chart, PanelColor.grid)
             if core == hovered { hint = "Kern \(core + 1), \(text(age: ages[shown])): \(value.text)" }
-            canvas.add(PanelItem(id: "core.\(core + 1)", role: .text, frame: layout.cell(core), label: "Kern \(core + 1)", value: value.text))
+            canvas.add(PanelItem(id: "core.\(core + 1)", role: .text, frame: cores.cell(core), label: "Kern \(core + 1)", value: value.text))
         }
 
         let baseline = frame.maxY + 20

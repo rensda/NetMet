@@ -22,14 +22,17 @@ pub struct Builder<'a> {
     pub measure: Measure<'a>,
     pub colors: &'static Palette,
     pub state: &'a State,
+    /// The edges of the content.
+    pub left: f32,
+    pub right: f32,
     /// Everything added is this opaque.
     alpha: f32,
     clips: Vec<(Scroller, Area)>,
 }
 
 impl<'a> Builder<'a> {
-    pub fn new(measure: Measure<'a>, colors: &'static Palette, state: &'a State) -> Self {
-        Self { scene: Scene::default(), measure, colors, state, alpha: 1.0, clips: Vec::new() }
+    pub fn new(measure: Measure<'a>, colors: &'static Palette, state: &'a State, (left, right): (f32, f32)) -> Self {
+        Self { scene: Scene::default(), measure, colors, state, left, right, alpha: 1.0, clips: Vec::new() }
     }
 
     /// Fades what `content` adds, unless it is enabled.

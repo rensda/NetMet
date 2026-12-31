@@ -1,4 +1,4 @@
-// Takes pictures of all pages of NetMet's panel, which must be open, and records a shortcut in it. Usage: swift scripts/check-panel.swift <folder>
+// Takes pictures of all pages of NetMet's panel, which must be open, records a shortcut in it and changes its size. Usage: swift scripts/check-panel.swift <folder>
 import AppKit
 
 func fail(_ text: String) -> Never {
@@ -17,8 +17,8 @@ func capture(_ name: String, _ frame: CGRect) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
     // With the shadow.
-    let area = frame.insetBy(dx: -40, dy: -40)
-    process.arguments = ["-x", "-R", "\(Int(area.minX)),\(max(0, Int(area.minY))),\(Int(area.width)),\(Int(area.height))", "\(CommandLine.arguments[1])/\(name).png"]
+    let area = frame.insetBy(dx: -40, dy: -40).intersection(CGDisplayBounds(CGMainDisplayID()))
+    process.arguments = ["-x", "-R", "\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))", "\(CommandLine.arguments[1])/\(name).png"]
     try? process.run()
     process.waitUntilExit()
 }
@@ -100,4 +100,56 @@ func chooseRange(_ row: Int, _ minutes: String) {
 chooseRange(1, "5")
 capture("cpu-5-minutes", frame)
 chooseRange(0, "1")
-print("The panel shows all pages and records a shortcut.")
+
+// The size of the panel.
+let domain = "io.github.rensda.netmet" as CFString
+func stored(_ key: String) -> Any? {
+    CFPreferencesAppSynchronize(domain)
+    return CFPreferencesCopyAppValue(key as CFString, domain)
+}
+func expect(_ expected: CGRect, _ text: String) {
+    guard let now = panel(), abs(now.minX - expected.minX) <= 1, abs(now.minY - expected.minY) <= 1, abs(now.maxX - expected.maxX) <= 1, abs(now.maxY - expected.maxY) <= 1 else {
+        fail("\(text): the panel is at \(String(describing: panel())) instead of \(expected)")
+    }
+}
+func drag(from start: CGPoint, x: CGFloat, y: CGFloat) {
+    func post(_ type: CGEventType, _ share: CGFloat) {
+        let point = CGPoint(x: start.x + x * share, y: start.y + y * share)
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        usleep(50_000)
+    }
+    post(.mouseMoved, 0)
+    post(.leftMouseDown, 0)
+    for step in 1...5 { post(.leftMouseDragged, CGFloat(step) / 5) }
+    post(.leftMouseUp, 1)
+    usleep(500_000)
+}
+guard let screen = NSScreen.screens.first else { fail("there is no screen") }
+// AppKit counts from the bottom of the screen.
+let room = CGRect(x: screen.visibleFrame.minX, y: screen.frame.maxY - screen.visibleFrame.maxY, width: screen.visibleFrame.width, height: screen.visibleFrame.height)
+// The grip is at the bottom, on the side with more space. The panel may cover the Dock.
+let isLeft = frame.minX - room.minX > room.maxX - frame.maxX
+let wider = min(120, (isLeft ? frame.minX - room.minX : room.maxX - frame.maxX) - 10).rounded(.down)
+let higher = min(40, screen.frame.height - frame.maxY - 10).rounded(.down)
+guard wider > 0, higher >= 0 else { fail("there is no space to enlarge the panel") }
+let large = CGRect(x: frame.minX - (isLeft ? wider : 0), y: frame.minY, width: frame.width + wider, height: frame.height + higher)
+func grip(_ frame: CGRect) -> CGPoint { CGPoint(x: isLeft ? frame.minX + 6 : frame.maxX - 6, y: frame.maxY - 6) }
+drag(from: grip(frame), x: isLeft ? -wider : wider, y: higher)
+expect(large, "after dragging the corner")
+guard (stored("panelWidth") as? NSNumber)?.doubleValue == Double(large.width) else { fail("the panel did not store its width") }
+capture("large", large)
+// The button left of the one that quits, which ends 13 points before the edge.
+let quitWidth = 38 + ("NetMet beenden" as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)]).width
+func maximize(_ frame: CGRect) { click(CGPoint(x: frame.maxX - 13 - quitWidth - 24, y: frame.maxY - 23)) }
+maximize(large)
+expect(room, "maximized")
+guard stored("panelMaximized") as? Bool == true else { fail("the panel did not store that it is maximized") }
+capture("maximized", room)
+maximize(room)
+expect(large, "restored")
+drag(from: grip(large), x: isLeft ? wider : -wider, y: -higher)
+expect(frame, "after dragging the corner back")
+// The next steps start with the standard size.
+for key in ["panelWidth", "panelHeight", "panelMaximized"] { CFPreferencesSetAppValue(key as CFString, nil, domain) }
+CFPreferencesAppSynchronize(domain)
+print("The panel shows all pages, records a shortcut and changes its size.")
