@@ -240,9 +240,9 @@ struct PanelScene {
         // Both light up 8 points beyond their ends, with 12 points in between.
         let rangeRight = start(rate.name, right: Self.width - Self.margin) - 28
         head(state.device.title, state.subtitle(of: state.device), limit: start(range.name, right: rangeRight) - 16)
+        if state.device == .cpu { cpuViews() }
         dropDown(.timeRange, range.name, right: rangeRight, y: 13, icon: .history)
         dropDown(.refreshRate, rate.name, right: Self.width - Self.margin, y: 13, icon: .timer)
-        if state.device == .cpu { cpuViews() }
         if state.showsCores { return cores() }
         canvas.shifted(y: Self.headHeight) { plot() }
     }

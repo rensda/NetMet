@@ -510,7 +510,7 @@ final class PanelViewTests: XCTestCase {
             if focused == "tab.cpu" { break }
             stops.append(focused)
         }
-        XCTAssertEqual(stops, ["list.timeRange", "list.refreshRate", "section.cpu", "section.cpuTemperature", "temperatureUnit.celsius", "page.look", "page.units", "page.overlay", "page.system", "quit"])
+        XCTAssertEqual(stops, ["cpuView.total", "list.timeRange", "list.refreshRate", "section.cpu", "section.cpuTemperature", "temperatureUnit.celsius", "page.look", "page.units", "page.overlay", "page.system", "quit"])
         view.keyDown(with: try key(kVK_Tab, .shift))
         XCTAssertEqual(view.state.focused, "quit")
         try press(kVK_Space)
