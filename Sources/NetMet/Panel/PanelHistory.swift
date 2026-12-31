@@ -45,6 +45,41 @@ extension PanelSample {
     }
 }
 
+/// The lowest and the highest single reading of every value. Nil where there was none.
+struct PanelExtremes: Equatable {
+    typealias Extremes = ClosedRange<Double>
+
+    var upload, download, traffic: Extremes?
+    var read, written: Extremes?
+    var cpu, memory, gpu, videoMemory: Extremes?
+    var cpuTemperature, gpuTemperature: Extremes?
+    var power: Extremes?
+
+    init(of samples: some Collection<PanelSample>) {
+        func extremes(_ value: (PanelSample) -> Double?) -> Extremes? {
+            var extremes: Extremes?
+            for sample in samples {
+                guard let value = value(sample), value.isFinite else { continue }
+                extremes = min(extremes?.lowerBound ?? value, value)...max(extremes?.upperBound ?? value, value)
+            }
+            return extremes
+        }
+        upload = extremes { $0.network?.upload }
+        download = extremes { $0.network?.download }
+        // Not the sum of both, because they can have their extremes at different times.
+        traffic = extremes { $0.network?.total }
+        read = extremes { $0.disk?.download }
+        written = extremes { $0.disk?.upload }
+        cpu = extremes { $0.cpu }
+        memory = extremes { $0.memory }
+        gpu = extremes { $0.gpu }
+        videoMemory = extremes { $0.videoMemory }
+        cpuTemperature = extremes { $0.cpuTemperature }
+        gpuTemperature = extremes { $0.gpuTemperature }
+        power = extremes { $0.power }
+    }
+}
+
 /// The last minutes. Apart from the histories of the menu bar, because those hold a fixed number of values.
 struct PanelHistory: Equatable {
     /// How far it goes back.
@@ -61,6 +96,8 @@ struct PanelHistory: Equatable {
     private(set) var samples: [PanelSample] = []
     /// What this Mac has reported at least once.
     private(set) var reported: Set<Extra> = []
+    /// Only if `samples` are means, which are lower than the highest reading. See `extremes`.
+    private(set) var measured: PanelExtremes?
 
     mutating func append(_ sample: PanelSample) {
         // The clock never runs backwards, but two refreshes can fall on the same moment.
@@ -101,6 +138,7 @@ struct PanelHistory: Equatable {
             shown.samples = Array(samples[older...])
             return shown
         }
+        shown.measured = PanelExtremes(of: samples[older...].filter { $0.time >= start })
         // The limits do not move with the time. Otherwise the whole curve would change with every sample.
         func bucket(_ time: Double) -> Double { (time / range.bucket).rounded(.down) }
         let first = min(bucket(samples[older].time), bucket(start) - 1)
@@ -117,6 +155,13 @@ struct PanelHistory: Equatable {
         // The curve ends at the current value.
         shown.samples.append(newest)
         return shown
+    }
+
+    /// Of the single readings in the range. The older samples that only complete the curve do not count.
+    var extremes: PanelExtremes {
+        if let measured { return measured }
+        let start = (samples.last?.time ?? 0) - range.seconds
+        return PanelExtremes(of: samples.filter { $0.time >= start })
     }
 
     /// How many seconds before the newest sample each one was taken.

@@ -8,7 +8,7 @@ use crate::canvas::Dash;
 use crate::designs::{Device, Heat};
 use crate::draw::{Loads, Readings};
 use crate::gpu::{Gpu, Id};
-use crate::history::{Excerpt, GpuSample, Sample};
+use crate::history::{Bounds, Excerpt, GpuSample, Sample};
 use crate::icons::{Icon, IconSet};
 use crate::look::{Choice, Colors, CpuView, Design, Graph, Layout, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
 use crate::measure::{BandwidthUnit, Formatter, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
@@ -592,6 +592,7 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32) {
     let plot = Plot { area: raster, is_mirrored: chart.is_mirrored, span: facts.history.range.seconds() };
     b.scene.plot = Some(raster);
     grid(b, &plot, &chart, facts.history.range);
+    extremes(b, facts, device, &plot, &chart, gpu);
 
     for series in &chart.series {
         curve(b, &plot, series, color, plot.zero());
@@ -799,33 +800,101 @@ fn grid(b: &mut Builder, plot: &Plot, chart: &Chart, range: TimeRange) {
     }
 }
 
+/// A value of a curve as text.
+fn text_of(facts: &Facts, device: Device, name: &str, value: f64, gpu: Option<Id>) -> Option<String> {
+    let Facts { formatter, look, readings, .. } = facts;
+    Some(match (device, name) {
+        (Device::Network, _) => formatter.rate(value, value, look.bandwidth),
+        (Device::Disk, _) => formatter.disk_rate(value, value),
+        (Device::Cpu | Device::Gpu, "Temperatur") => formatter.temperature(value, look.temperature),
+        (Device::Gpu, "VRAM") if look.video_memory == VideoMemoryUnit::Gigabytes => {
+            let total = readings.gpus.iter().find(|other| Some(other.id) == gpu)?.memory?.total;
+            formatter.gigabytes((value * total as f64) as u64)
+        }
+        (Device::Cpu | Device::Gpu | Device::Memory, _) => percent(value),
+        (Device::Power | Device::Board, _) => formatter.watts(value),
+    })
+}
+
 /// What a curve says at one moment.
 fn reading(facts: &Facts, device: Device, name: &str, sample: &Sample, gpu: Option<Id>) -> Option<String> {
-    let Facts { formatter, look, readings, .. } = facts;
-    let rate = |value: f64| formatter.rate(value, value, look.bandwidth);
-    let disk = |value: f64| formatter.disk_rate(value, value);
     let gpu_sample = gpu_sample(sample, gpu);
+    let value = match (device, name) {
+        (Device::Network, "Upload") => sample.network?.upload,
+        (Device::Network, "Download") => sample.network?.download,
+        (Device::Network, _) => sample.network?.total(),
+        (Device::Disk, "Liest") => sample.disk?.download,
+        (Device::Disk, _) => sample.disk?.upload,
+        // The box has little space.
+        (Device::Cpu, "Temperatur") => return sample.cpu_temperature.map(|celsius| facts.short_degrees(celsius)),
+        (Device::Gpu, "Temperatur") => return gpu_sample?.temperature.map(|celsius| facts.short_degrees(celsius)),
+        (Device::Cpu, _) => sample.cpu?,
+        (Device::Gpu, "VRAM") => gpu_sample?.memory?,
+        (Device::Gpu, _) => gpu_sample?.load?,
+        (Device::Memory, _) => sample.memory?,
+        (Device::Power | Device::Board, _) => sample.power?,
+    };
+    text_of(facts, device, name, value, gpu)
+}
+
+/// The lowest and highest reading of a curve in the chosen time.
+fn bounds_of(facts: &Facts, device: Device, name: &str, gpu: Option<Id>) -> Bounds {
+    let extremes = &facts.history.extremes;
+    let card = extremes.gpus.iter().find(|card| Some(card.id) == gpu);
     match (device, name) {
-        (Device::Network, "Upload") => sample.network.map(|now| rate(now.upload)),
-        (Device::Network, "Download") => sample.network.map(|now| rate(now.download)),
-        (Device::Network, _) => sample.network.map(|now| rate(now.total())),
-        (Device::Disk, "Liest") => sample.disk.map(|now| disk(now.download)),
-        (Device::Disk, _) => sample.disk.map(|now| disk(now.upload)),
-        (Device::Cpu, "Temperatur") => sample.cpu_temperature.map(|celsius| facts.short_degrees(celsius)),
-        (Device::Cpu, _) => sample.cpu.map(percent),
-        (Device::Gpu, "Temperatur") => gpu_sample?.temperature.map(|celsius| facts.short_degrees(celsius)),
-        (Device::Gpu, "VRAM") => {
-            let share = gpu_sample?.memory?;
-            let total = readings.gpus.iter().find(|other| Some(other.id) == gpu)?.memory?.total;
-            Some(match look.video_memory {
-                VideoMemoryUnit::Gigabytes => formatter.gigabytes((share * total as f64) as u64),
-                VideoMemoryUnit::Percent => percent(share),
-            })
-        }
-        (Device::Gpu, _) => gpu_sample?.load.map(percent),
-        (Device::Memory, _) => sample.memory.map(percent),
-        (Device::Power | Device::Board, _) => sample.power.map(|watts| formatter.watts(watts)),
+        (Device::Network, "Upload") => extremes.upload,
+        (Device::Network, "Download") => extremes.download,
+        (Device::Network, _) => extremes.traffic,
+        (Device::Disk, "Liest") => extremes.read,
+        (Device::Disk, _) => extremes.written,
+        (Device::Cpu, "Temperatur") => extremes.cpu_temperature,
+        (Device::Cpu, _) => extremes.cpu,
+        (Device::Gpu, "Temperatur") => card?.temperature,
+        (Device::Gpu, "VRAM") => card?.memory,
+        (Device::Gpu, _) => card?.load,
+        (Device::Memory, _) => extremes.memory,
+        (Device::Power | Device::Board, _) => extremes.power,
     }
+}
+
+/// The lowest and highest readings of every curve, in one line above the chart.
+fn extremes(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, chart: &Chart, gpu: Option<Id>) {
+    const BETWEEN_CURVES: f32 = 20.0;
+    let colors = b.colors;
+    // The space in front of a text, the text, whether it is bold, and its color.
+    let mut texts: Vec<(f32, String, bool, u32)> = Vec::new();
+    let mut spoken = Vec::new();
+    for series in &chart.series {
+        let name = series.name;
+        let Some((lowest, highest)) = bounds_of(facts, device, name, gpu) else { continue };
+        let text = |value| text_of(facts, device, name, value, gpu);
+        let (Some(low), Some(high)) = (text(lowest), text(highest)) else { continue };
+        let color = |value| colors.heat(if name == "Temperatur" { Heat::new(value) } else { Heat::Normal });
+        spoken.push(format!("{name}: Minimum {low}, Maximum {high}"));
+        texts.push((if texts.is_empty() { 0.0 } else { BETWEEN_CURVES }, name.into(), false, colors.dim));
+        texts.push((8.0, "Min".into(), false, colors.dim));
+        texts.push((4.0, low, true, color(lowest)));
+        texts.push((8.0, "Max".into(), false, colors.dim));
+        texts.push((4.0, high, true, color(highest)));
+    }
+    if texts.is_empty() {
+        return;
+    }
+    let left = plot.area.left + 10.0;
+    let space = plot.area.right - left;
+    let width =
+        |b: &Builder, size: f32| texts.iter().map(|(gap, text, bold, _)| gap * size / SMALL + b.width(text, size, *bold)).sum::<f32>();
+    // Rates in a fixed unit can be very long. Then everything gets smaller.
+    let mut size = SMALL;
+    while size > 1.0 && width(b, size) > space {
+        size -= 0.25;
+    }
+    let line = plot.area.top - 14.0;
+    let mut right = left;
+    for (gap, text, bold, color) in &texts {
+        right = b.text(text, size, *bold, (right + gap * size / SMALL, line), *color);
+    }
+    b.info("extremes", &spoken.join("; "), Area { left, top: line - 11.0, right, bottom: line + 4.0 });
 }
 
 /// The line that snaps to the measurement next to the mouse, with a box that tells its values.

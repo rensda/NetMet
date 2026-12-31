@@ -308,6 +308,8 @@ struct PanelScene {
         canvas.text(chart.left.unit, x: isLong ? Self.margin : left - 10, baseline: top - (isLong ? 12 : 14), font, PanelColor.dim, align: isLong ? .left : .right)
         if let axis = chart.right { canvas.text(axis.unit, x: right + 10, baseline: top - 14, font, PanelColor.dim) }
 
+        extremes(chart, left: PanelPlot.labelX, right: right, baseline: top - 14)
+
         let mouse = state.mouse.map(canvas.local)
         let marked = mouse.flatMap { plot.sample(at: $0.x, ages: ages) }
         if let marked {
@@ -344,6 +346,38 @@ struct PanelScene {
 
         let summary = state.lines(of: state.device).map { "\($0.name) \($0.value?.text ?? "")" }.joined(separator: ", ")
         canvas.add(PanelItem(id: "chart", role: .image, frame: plot.frame, label: "Verlauf der letzten \(range == .one ? "60 Sekunden" : range.title)", value: summary))
+    }
+
+    /// The lowest and the highest reading of every curve in one line. In a fixed unit they can be very long. Then they get smaller.
+    private func extremes(_ chart: PanelChart, left: CGFloat, right: CGFloat, baseline: CGFloat) {
+        var parts: [(text: String, color: NSColor, isBold: Bool, space: CGFloat)] = []
+        var spoken: [String] = []
+        for series in chart.series {
+            guard let extremes = series.extremes else { continue }
+            parts.append((series.name, PanelColor.dim, false, parts.isEmpty ? 0 : 20))
+            for (name, value) in [("Min", extremes.lowest), ("Max", extremes.highest)] {
+                parts.append((name, PanelColor.dim, false, 8))
+                parts.append((value.text, PanelColor.text(value.heat), true, 4))
+            }
+            spoken.append("\(series.name) mindestens \(extremes.lowest.text), höchstens \(extremes.highest.text)")
+        }
+        guard !parts.isEmpty else { return }
+        func width(_ scale: CGFloat) -> CGFloat {
+            parts.reduce(0) { $0 + $1.space * scale + PanelCanvas.width($1.text, font($1.isBold, scale)) }
+        }
+        func font(_ isBold: Bool, _ scale: CGFloat) -> NSFont {
+            scale == 1 ? (isBold ? PanelFont.smallBold : PanelFont.small) : .monospacedDigitSystemFont(ofSize: 11 * scale, weight: isBold ? .semibold : .regular)
+        }
+        var scale: CGFloat = 1
+        // Small fonts are a little wider than their size says, so one division is not enough.
+        while scale > 0.5, width(scale) > right - left { scale -= 0.02 }
+        var x = left
+        for part in parts {
+            x += part.space * scale
+            x += canvas.text(part.text, x: x, baseline: baseline, font(part.isBold, scale), part.color)
+        }
+        canvas.add(PanelItem(id: "extremes", role: .text, frame: NSRect(x: left, y: baseline - 12, width: x - left, height: 16),
+                             label: "Kleinste und größte Messwerte im Zeitraum", value: spoken.joined(separator: "; ")))
     }
 
     /// In a fixed unit the numbers on the axis can be very long. Then they get smaller.
