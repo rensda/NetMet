@@ -298,8 +298,9 @@ final class PanelSceneTests: XCTestCase {
             let canvas = PanelCanvas(context: nil)
             PanelScene(state: state, canvas: canvas).draw()
             let item = canvas.items.first { $0.id == "extremes" }
-            if name == "network-empty" {
-                XCTAssertNil(item)
+            // The charts of the cores have no such line.
+            if name == "network-empty" || state.showsCores {
+                XCTAssertNil(item, name)
                 continue
             }
             let frame = try XCTUnwrap(item, name).frame
