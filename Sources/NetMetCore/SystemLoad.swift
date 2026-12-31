@@ -62,7 +62,9 @@ public struct CoreMeter {
 
     mutating func update(_ ticks: [CPUMeter.Ticks]) -> [Float] {
         if meters.count != ticks.count { meters = ticks.map { _ in CPUMeter() } }
-        return ticks.indices.compactMap { meters[$0].update(ticks[$0]).map { Float($0) } }
+        let loads = ticks.indices.map { meters[$0].update(ticks[$0]) }
+        // One without any ticks yet has done nothing.
+        return loads.contains { $0 != nil } ? loads.map { Float($0 ?? 0) } : []
     }
 
     private static func readTicks() -> [CPUMeter.Ticks] {
