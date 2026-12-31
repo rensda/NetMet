@@ -33,7 +33,7 @@ Zu jeder neuen Version gibt es eine DMG und eine MSI. Alle Versionen stehen unte
 
 Ein Klick auf die Anzeige öffnet den Leistungsmonitor. Ein Klick daneben oder Esc schließt ihn wieder.
 
-![Der Leistungsmonitor von NetMet auf dem Mac mit Beispieldaten, links hell mit der Bandbreite der letzten Minute, rechts dunkel mit CPU und Temperatur der letzten 60 Minuten](docs/panel.png)
+![Der Leistungsmonitor von NetMet auf dem Mac mit Beispieldaten, links hell mit der Bandbreite der letzten Minute, rechts dunkel mit CPU und Temperatur der letzten 60 Minuten, jeweils mit Min und Max über dem Diagramm](docs/panel.png)
 
 - **Oben** steht je Gerät ein Reiter mit aktuellem Wert und kleinem Verlauf.
 - **In der Mitte** zeigt ein Diagramm den Verlauf des gewählten Geräts. Wie weit er zurückreicht, steht darüber zur Auswahl: 1, 5, 15, 30 oder 60 Minuten. Das gilt auch für die kleinen Verläufe in den Reitern. Die Zeile über dem Diagramm nennt zu jeder Kurve den kleinsten und den größten Messwert in diesem Zeitraum. Steht die Maus im Diagramm, erscheinen die Werte zu diesem Zeitpunkt.
