@@ -64,6 +64,8 @@ const HIDDEN_ADAPTERS: &str = "hiddenAdapters";
 const HIDDEN_DISKS: &str = "hiddenDisks";
 /// In seconds, while no one looks at the temperature of the graphics cards.
 const GPU_INTERVAL: f64 = 5.0;
+/// In seconds. A battery wears out slowly.
+const BATTERY_INTERVAL: f64 = 60.0;
 
 struct App {
     window: HWND,
@@ -103,6 +105,8 @@ struct App {
     disks: Vec<sources::Disk>,
     /// When the temperature and the fan of the graphics cards were read.
     last_gpu_reading: f64,
+    packs: Vec<measure::Pack>,
+    last_battery_reading: f64,
     panel: Option<Panel>,
     /// Where the groups in the taskbar are.
     slots: Vec<Slot>,
@@ -227,6 +231,7 @@ fn main() -> Result<()> {
                 has_gpu_temperature: false,
                 sensors: None,
                 power: None,
+                battery: None,
                 hidden_fans: Vec::new(),
                 fans: Vec::new(),
                 loads: Loads::default(),
@@ -235,6 +240,8 @@ fn main() -> Result<()> {
             adapters: Vec::new(),
             disks: Vec::new(),
             last_gpu_reading: f64::MIN,
+            packs: Vec::new(),
+            last_battery_reading: f64::MIN,
             panel: None,
             slots: Vec::new(),
             drag: None,
@@ -279,7 +286,7 @@ unsafe extern "system" fn main_procedure(window: HWND, message: u32, wparam: WPA
         // A plugged in cable shows at once, even at a slow refresh rate.
         WM_POWERBROADCAST if wparam.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
             with_app(|app| {
-                app.readings.power = sources::power();
+                app.read_power();
                 app.draw();
                 app.draw_panel();
             });
@@ -423,7 +430,11 @@ impl App {
         self.readings.cpu = sources::cpu_ticks().and_then(|ticks| self.cpu_meter.update(ticks));
         let cores = sources::core_ticks().map_or(Vec::new(), |ticks| self.core_meter.update(&ticks));
         self.readings.memory = sources::memory();
-        self.readings.power = sources::power();
+        if time - self.last_battery_reading >= BATTERY_INTERVAL {
+            self.last_battery_reading = time;
+            self.packs = sources::battery_packs();
+        }
+        self.read_power();
         let before = std::mem::replace(&mut self.readings.gpus, self.gpu_reader.read(time));
         if self.wants_gpu_sensors(time) {
             self.last_gpu_reading = time;
@@ -442,6 +453,10 @@ impl App {
         self.draw();
         self.look_for_panel();
         self.draw_panel();
+    }
+
+    fn read_power(&mut self) {
+        (self.readings.power, self.readings.battery) = sources::power(&self.packs).unzip();
     }
 
     /// Takes a fan to the taskbar or away from it.
