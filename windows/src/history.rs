@@ -1,9 +1,11 @@
 //! The last hour of every device for the panel. The display in the taskbar has its own, shorter memory in measure.rs.
 
 use crate::gpu::Id;
+use crate::links::LinkSample;
 use crate::look::TimeRange;
 use crate::measure::Rate;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 /// How much is kept, in seconds: the longest range, and a little more so that the average at its start does not change.
 const KEPT: f64 = 3630.0;
@@ -20,6 +22,8 @@ pub struct Sample {
     /// In seconds, as in `App::start`.
     pub time: f64,
     pub network: Option<Rate>,
+    /// One for every connected network adapter.
+    pub links: Vec<LinkSample>,
     pub disk: Option<Rate>,
     pub cpu: Option<f64>,
     /// Loads in the order of Windows, empty if unknown. An hour has thousands of them, so they are small.
@@ -88,6 +92,7 @@ impl Sample {
         Sample {
             time: of(|sample| Some(sample.time)).unwrap_or_default(),
             network: mean_rate(samples.iter().map(|sample| sample.network)),
+            links: link_ids(samples).iter().filter_map(|id| LinkSample::sum(samples.iter().filter_map(|sample| sample.link(id)))).collect(),
             disk: mean_rate(samples.iter().map(|sample| sample.disk)),
             cpu: of(|sample| sample.cpu),
             cores: (0..count).filter_map(core).map(|load| load as f32).collect(),
@@ -102,10 +107,26 @@ impl Sample {
         }
     }
 
+    /// What happened on this network adapter.
+    pub fn link(&self, id: &str) -> Option<&LinkSample> {
+        self.links.iter().find(|link| *link.id == *id)
+    }
+
     /// The temperature of this memory module.
     pub fn module(&self, index: usize) -> Option<f64> {
         self.modules.get(index).copied().flatten().map(f64::from)
     }
+}
+
+/// Every network adapter in the samples, once.
+fn link_ids(samples: &[&Sample]) -> Vec<Rc<str>> {
+    let mut ids: Vec<Rc<str>> = Vec::new();
+    for link in samples.iter().flat_map(|sample| &sample.links) {
+        if !ids.contains(&link.id) {
+            ids.push(link.id.clone());
+        }
+    }
+    ids
 }
 
 fn module_count(samples: &[&Sample]) -> usize {
@@ -196,6 +217,12 @@ pub struct Excerpt {
 }
 
 impl Excerpt {
+    /// Everything that happened on a network adapter in this range.
+    pub fn link(&self, id: &str) -> Option<LinkSample> {
+        let start = self.now() - self.range.seconds();
+        LinkSample::sum(self.samples.iter().filter(|sample| sample.time >= start).filter_map(|sample| sample.link(id)))
+    }
+
     /// Time of the newest sample.
     pub fn now(&self) -> f64 {
         self.samples.last().map_or(0.0, |sample| sample.time)
@@ -262,6 +289,23 @@ impl History {
 mod tests {
     use super::*;
     use crate::look::Choice;
+
+    #[test]
+    fn a_longer_range_loses_no_packet() {
+        let mut history = History::default();
+        for second in 0..=300 {
+            let link = LinkSample { id: "a".into(), packets: 9, lost: 1, signal: Some(-50.0), ..Default::default() };
+            history.push(Sample { time: f64::from(second), links: vec![link], ..Default::default() });
+        }
+        for range in [TimeRange::One, TimeRange::Five, TimeRange::Sixty] {
+            let excerpt = history.excerpt(range);
+            let sum = excerpt.link("a").unwrap();
+            let seconds = range.seconds().min(300.0) as u32;
+            assert!((seconds..=seconds + 1).contains(&sum.lost), "{range:?}: {}", sum.lost);
+            assert_eq!((sum.loss(), sum.signal), (0.1, Some(-50.0)));
+        }
+        assert_eq!(history.excerpt(TimeRange::One).link("b"), None);
+    }
 
     #[test]
     fn a_fan_without_a_reading_does_not_count_for_the_average() {

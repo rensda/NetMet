@@ -3,7 +3,7 @@
 use super::builder::{Builder, Field};
 use super::chart::{self, Plot, Series};
 use super::scene::{List, *};
-use super::{Page, Rename, State};
+use super::{Page, Rename, State, quality};
 use crate::canvas::Dash;
 use crate::designs::{Device, Heat, speed_scale};
 use crate::draw::{Loads, Readings};
@@ -13,7 +13,7 @@ use crate::health::Drives;
 use crate::history::{Bounds, Excerpt, GpuSample, Sample};
 use crate::icons::{Icon, IconSet};
 use crate::look::{
-    Choice, Colors, CpuView, Design, DiskView, Graph, Layout, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight,
+    Choice, Colors, CpuView, Design, DiskView, Graph, Layout, Look, NetworkView, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight,
 };
 use crate::measure::{BandwidthUnit, Formatter, Memory, Power, Rate, RateHistory, TemperatureUnit, duration, percent};
 use crate::overlay::MAX_TRANSPARENCY;
@@ -30,7 +30,7 @@ const TABS: f32 = 100.0;
 /// Between tabs and buttons.
 const PAGE: f32 = 497.0;
 const TOOLS: f32 = 48.0;
-const PAGE_TOP: f32 = BORDER + TABS;
+pub const PAGE_TOP: f32 = BORDER + TABS;
 const LEFT: f32 = BORDER + 20.0;
 /// The settings behind the buttons do not get wider than this.
 const WIDEST_PAGE: f32 = 800.0;
@@ -46,7 +46,7 @@ const SLIDER: f32 = 240.0;
 const THUMB: f32 = 20.0;
 /// The key of the field for the new name of a fan.
 pub const NEW_NAME: &str = "new-name";
-const MISSING: &str = "–";
+pub const MISSING: &str = "–";
 /// The miniatures of the designs are a little smaller than in the taskbar.
 pub const MINIATURE_SCALE: f32 = 0.9;
 
@@ -92,6 +92,7 @@ pub struct Facts<'a> {
     pub formatter: &'a Formatter,
     pub refresh: Refresh,
     pub cpu_view: CpuView,
+    pub network_view: NetworkView,
     pub disk_view: DiskView,
     /// Whether the cores in Windows are threads.
     pub has_threads: bool,
@@ -193,7 +194,7 @@ fn refresh_titles() -> Vec<(Refresh, &'static str)> {
 }
 
 /// The description of a network adapter without the words that say nothing, for example "Intel I226-V".
-fn short_name(description: &str, name: &str) -> String {
+pub fn short_name(description: &str, name: &str) -> String {
     const NOISE: [&str; 14] = [
         "ethernet",
         "controller",
@@ -233,7 +234,7 @@ pub fn disk_title(disk: &Disk, letters: &[(u32, char)]) -> (String, String) {
     if disk.name.is_empty() { (place, String::new()) } else { (disk.name.clone(), place) }
 }
 
-fn device_color(device: Device, colors: &Palette) -> u32 {
+pub fn device_color(device: Device, colors: &Palette) -> u32 {
     device.color(Colors::Automatic, colors.dark).unwrap_or(colors.dim)
 }
 
@@ -554,7 +555,7 @@ struct Chart {
     right: Option<([String; 5], &'static str)>,
 }
 
-fn peak(history: &Excerpt, value: impl Fn(&Sample) -> Option<f64>) -> f64 {
+pub fn peak(history: &Excerpt, value: impl Fn(&Sample) -> Option<f64>) -> f64 {
     history
         .samples
         .iter()
@@ -710,6 +711,11 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32, extr
         columns(b, facts, device, well.bottom + 14.0, list);
         return;
     }
+    if device == Device::Network && facts.network_view == NetworkView::Quality {
+        quality::charts(b, facts, mouse, well.bottom - BELOW_CHART);
+        columns(b, facts, device, well.bottom + 14.0, list);
+        return;
+    }
     if device == Device::Disk && facts.shows_health() {
         drive_rows(b, facts, mouse, well.bottom - BELOW_CHART);
         columns(b, facts, device, well.bottom + 14.0, list);
@@ -832,7 +838,7 @@ const HIGHEST_FAN: f32 = 96.0;
 const TILE: f32 = 52.0;
 
 /// Shows how something went, in a small area without numbers. `marked` is the sample at the mouse.
-fn small_curve(b: &mut Builder, history: &Excerpt, plot: &Plot, series: &Series, color: u32, marked: Option<&Sample>) {
+pub fn small_curve(b: &mut Builder, history: &Excerpt, plot: &Plot, series: &Series, color: u32, marked: Option<&Sample>) {
     b.scene.marks.push(Mark::Clip(plot.area));
     curve(b, plot, series, color, plot.zero());
     if let Some(sample) = marked {
@@ -1231,20 +1237,22 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
     let top = PAGE_TOP + 14.0;
     let line = baseline(top, 24.0, LARGE);
     let title = describe(device).1;
-    let mut right = b.text(title, LARGE, true, (b.left, line), colors.text);
+    let right = b.text(title, LARGE, true, (b.left, line), colors.text);
     b.info("title", title, Area::new(b.left, top, right - b.left, 24.0));
     let views = match device {
         Device::Cpu => Some(("view", fields("view", facts.cpu_view, &titles::<CpuView>(), Action::CpuView))),
+        Device::Network => Some(("view", fields("view", facts.network_view, &titles::<NetworkView>(), Action::NetworkView))),
         Device::Disk if facts.drives.has_values(facts.disks) => {
             Some(("disk-view", fields("disk-view", facts.disk_view, &titles::<DiskView>(), Action::DiskView)))
         }
         _ => None,
     };
+    let mut left = right + 8.0;
     if let Some((key, fields)) = views {
         let widths = b.group_widths(&fields);
         let area = Area::new(right + 16.0, top, widths.iter().sum(), 26.0);
         b.group(area, key, fields, &widths, true);
-        right = area.right + 8.0;
+        left = area.right + 12.0;
     }
 
     let refresh = title_of(facts.refresh).0;
@@ -1253,7 +1261,6 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
     let range = title_of(facts.history.range).0;
     let width = b.choice_width(range, true);
     let range_area = Area::new(refresh_area.left - 12.0 - width, top - 1.0, width, 28.0);
-    let left = right + 8.0;
     let space = range_area.left - left - 16.0;
     if device == Device::Gpu && facts.readings.gpus.len() > 1 {
         let name = facts.gpu(b.state).map_or("", |gpu| gpu.name.as_str());
@@ -1264,7 +1271,12 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
     } else {
         let detail = chart_detail(facts, device);
         if !detail.is_empty() {
-            let shown = fit(&detail, NORMAL, false, space, b.measure);
+            // Next to the views there is rarely room for more than one name.
+            let connected =
+                facts.adapters.iter().filter(|adapter| adapter.is_connected && !facts.hidden_adapters.contains(&adapter.id)).count();
+            let is_long = device == Device::Network && connected > 1 && b.width(&detail, NORMAL, false) > space;
+            let short = if is_long { format!("{connected} Adapter") } else { detail.clone() };
+            let shown = fit(&short, NORMAL, false, space, b.measure);
             let right = b.text(&shown, NORMAL, false, (left, line), colors.dim);
             let element = b.info("detail", &detail, Area::new(left, top + 2.0, right - left, 20.0));
             element.hint = (shown != detail).then_some(detail);

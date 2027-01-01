@@ -338,6 +338,19 @@ impl Choice for CpuView {
     const ALL: &'static [(Self, &'static str, &'static str)] = &[(Self::Total, "total", "Gesamt"), (Self::Cores, "cores", "Kerne")];
 }
 
+/// What the chart of the network shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NetworkView {
+    Bandwidth,
+    Quality,
+}
+
+impl Choice for NetworkView {
+    const KEY: &'static str = "networkView";
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Bandwidth, "bandwidth", "Bandbreite"), (Self::Quality, "quality", "Qualität")];
+}
+
 /// What the chart of the drives shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DiskView {

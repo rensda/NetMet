@@ -275,6 +275,7 @@ struct PanelScene {
         canvas.fill(NSRect(x: 0, y: layout.chartHeight - 1, width: layout.width, height: 1), PanelColor.border)
         head()
         if state.showsCores { return cores() }
+        if state.showsQuality { return quality() }
         if state.showsHealth { return health() }
         canvas.shifted(y: Self.headHeight) { plot() }
     }
@@ -321,7 +322,7 @@ struct PanelScene {
             return places.tiles.reduce(places.list) { $0.union($1) }.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll)
         }
         if state.showsHealth { return PanelDrives(count: state.disks.count, in: state.layout).list.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
-        if state.showsCores { return PanelCores.frame(in: state.layout).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
+        if state.showsCores || state.showsQuality { return PanelCores.frame(in: state.layout).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
         return PanelPlot(hasRightAxis: PanelChart(state.device, state).right != nil, layout: state.layout).frame.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll + headHeight)
     }
 
@@ -396,6 +397,7 @@ struct PanelScene {
                 canvas.circle(point, diameter: 7, fill: color)
             }
         }
+        if state.device == .network, !state.isConnected { noConnection(in: plot.frame.offsetBy(dx: 0, dy: -14)) }
         if let marked { readout(chart, marked, plot: plot, color: color) }
 
         let summary = state.lines(of: state.device).map { "\($0.name) \($0.value?.text ?? "")" }.joined(separator: ", ")
