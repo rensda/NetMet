@@ -608,10 +608,6 @@ fn the_cooling_page_shows_every_memory_module() {
             assert!(tiles[..index].iter().all(|other| other.area.cut(&tile.area).is_empty()), "{count}: {index}");
         }
     }
-    // Without the other thermometers, the modules take their place.
-    let top = fixture.scene(&page).find("chart:GPU").unwrap().area.top;
-    fixture.readings.has_gpu_temperature = false;
-    assert_eq!(fixture.scene(&page).find("chart:RAM 1").unwrap().area.top, top);
 }
 
 #[test]

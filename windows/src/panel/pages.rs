@@ -886,7 +886,8 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
     let strip = Area { left: b.left, top: PAGE_TOP + 50.0, right: b.right, bottom: PAGE_TOP + 50.0 + TILE };
     let has_strip = needs_service || !temperatures.is_empty();
     let modules = readings.sensors.as_ref().map_or(0, |sensors| sensors.memory.len());
-    let below = Area { top: if has_strip { strip.bottom + 6.0 } else { strip.top }, ..strip };
+    // Whoever knows the modules also has a tile for the CPU above them.
+    let below = Area { top: strip.bottom + 6.0, ..strip };
     let module_tiles = module_tiles(below, modules, history.range.seconds());
     let head = match module_tiles.last() {
         Some((tile, _)) => tile.bottom + 4.0,
@@ -910,7 +911,7 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
     let switches_right = b.right - EYE - 2.0;
     let speeds_right = switches_right - SWITCH - GAP;
     let curves = Area { left: (names.right + 2.0 * GAP).round(), right: (speeds_right - speed - GAP).round(), ..lines };
-    b.scene.plot = Some(Area { top: if has_strip || modules > 0 { strip.top } else { lines.top }, ..lines });
+    b.scene.plot = Some(Area { top: if has_strip { strip.top } else { lines.top }, ..lines });
 
     let space = if needs_service { strip.width() - 196.0 } else { strip.width() };
     let width = ((space + GAP) / temperatures.len().max(1) as f32 - GAP).round();
