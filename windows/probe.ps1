@@ -1,19 +1,10 @@
 $ErrorActionPreference = 'Stop'
-foreach ($p in 'Microsoft-Windows-DXGI', 'Microsoft-Windows-D3D9', 'Microsoft-Windows-DxgKrnl') {
-    "=== $p"
-    $m = Get-WinEvent -ListProvider $p
-    $m.Keywords | Where-Object { $_.Name -match 'present|event' } | ForEach-Object { '{0} 0x{1:X}' -f $_.Name, $_.Value }
-    $m.Events | Where-Object { $_.Id -in 1, 42, 43, 55, 56, 166, 168, 171, 184, 215, 252 } | ForEach-Object {
-        "--- id $($_.Id) v$($_.Version) task $($_.Task.Name) op $($_.Opcode.Name) level $($_.Level.Value) keywords $(($_.Keywords | % { $_.Name + ':' + ('{0:X}' -f $_.Value) }) -join ',')"
-        $_.Template
-    }
-}
 cd windows/sensors
 Set-Content u.exe ''
 dotnet build NetMetSensors.csproj -c Release --verbosity quiet -p:IsService=true -p:PawnIO=x -p:Uninstaller=u.exe -o "$env:ProgramFiles\probe"
 if ($LASTEXITCODE) { exit 1 }
 cd ../..
-& sc.exe create NetMetProbe binPath= "\`"$env:ProgramFiles\probe\NetMetSensors.exe\`" service" start= demand
+[void](New-Service NetMetProbe "`"$env:ProgramFiles\probe\NetMetSensors.exe`" service" -StartupType Manual)
 & sc.exe privs NetMetProbe SeChangeNotifyPrivilege
 Start-Service NetMetProbe
 . windows/frames.ps1
