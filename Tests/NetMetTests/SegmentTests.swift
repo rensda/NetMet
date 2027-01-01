@@ -33,7 +33,7 @@ final class SegmentTests: XCTestCase {
     func testAnUnusableOrderIsRepaired() {
         defaults.set(["power", "fan", "cpu", "power"], forKey: SegmentOrder.key)
         // What is missing follows the segment that it follows without an order.
-        XCTAssertEqual(SegmentOrder(defaults: defaults).segments, [.network, .disk, .power, .cpu, .gpu, .memory, .temperature])
+        XCTAssertEqual(SegmentOrder(defaults: defaults).segments, [.network, .disk, .power, .cpu, .gpu, .memory, .temperature, .fans])
         defaults.set(["fan"], forKey: SegmentOrder.key)
         XCTAssertNil(SegmentOrder(defaults: defaults).segments)
     }
@@ -41,7 +41,7 @@ final class SegmentTests: XCTestCase {
     func testHiddenSegmentsStayBehindTheirPredecessor() {
         let shown: [[Segment]] = [[.network], [.cpu], [.memory], [.power]]
         let order = SegmentOrder().moving(from: 1, to: 0, in: shown)
-        XCTAssertEqual(order.segments, [.cpu, .gpu, .network, .disk, .memory, .temperature, .power])
+        XCTAssertEqual(order.segments, [.cpu, .gpu, .network, .disk, .memory, .temperature, .fans, .power])
         XCTAssertEqual(order.sorted(shown) { $0 }, [[.cpu], [.network], [.memory], [.power]])
         XCTAssertEqual(order.moving(from: 2, to: 2, in: shown), order)
     }

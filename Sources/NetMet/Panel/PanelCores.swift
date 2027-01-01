@@ -72,16 +72,8 @@ extension PanelScene {
         }
         let cores = PanelCores(count: count, in: layout)
         let color = PanelColor.device(.cpu)
-        func x(_ index: Int, in chart: NSRect) -> CGFloat { chart.maxX - CGFloat(ages[index] / history.range.seconds) * chart.width }
-
-        // The mouse marks the same moment in every chart.
-        let mouse = state.mouse.map(canvas.local)
-        let hovered = mouse.flatMap { mouse in (0..<count).first { cores.chart($0).contains(mouse) } }
-        let marked = hovered.flatMap { core -> Int? in
-            guard let mouse else { return nil }
-            let chart = cores.chart(core)
-            return ages.indices.filter { ages[$0] <= history.range.seconds + 1e-6 }.min { abs(x($0, in: chart) - mouse.x) < abs(x($1, in: chart) - mouse.x) }
-        }
+        let mark = mark(in: (0..<count).map { cores.chart($0) })
+        let (hovered, marked) = (mark?.chart, mark?.sample)
         let shown = marked ?? samples.count - 1
 
         // Without enough space only the number stays, then nothing. The longest texts decide, so that all cores look the same.
@@ -101,12 +93,12 @@ extension PanelScene {
             }
             canvas.fill(NSRect(x: chart.minX, y: chart.midY.rounded(), width: chart.width, height: 1), PanelColor.grid)
             if let marked {
-                canvas.fill(NSRect(x: x(marked, in: chart) - 0.5, y: chart.minY, width: 1, height: chart.height), PanelColor.text.withAlphaComponent(0.7))
+                canvas.fill(NSRect(x: x(age: ages[marked], in: chart) - 0.5, y: chart.minY, width: 1, height: chart.height), PanelColor.text.withAlphaComponent(0.7))
             }
             let series = PanelChart.Series(name: "", label: "", shares: shares) { state.percent(shares[$0]) }
             canvas.shifted(visible: chart) {
                 draw(series, color: color, width: 1.25, opacity: 0.28, base: chart.maxY) { index, share in
-                    NSPoint(x: x(index, in: chart), y: chart.maxY - 1 - CGFloat(min(max(share, 0), 1)) * (chart.height - 2))
+                    NSPoint(x: x(age: ages[index], in: chart), y: chart.maxY - 1 - CGFloat(min(max(share, 0), 1)) * (chart.height - 2))
                 }
             }
             canvas.border(chart, PanelColor.grid)
@@ -114,9 +106,27 @@ extension PanelScene {
             canvas.add(PanelItem(id: "core.\(core + 1)", role: .text, frame: cores.cell(core), label: "Kern \(core + 1)", value: value.text))
         }
 
+        footer(below: frame, hint, isHovered: hovered != nil)
+    }
+
+    // MARK: Several charts with the same time
+
+    func x(age: Double, in chart: NSRect) -> CGFloat { chart.maxX - CGFloat(age / state.history.range.seconds) * chart.width }
+
+    /// The chart under the mouse and the sample there. The mouse marks the same moment in every chart.
+    func mark(in charts: [NSRect]) -> (chart: Int, sample: Int)? {
+        guard let mouse = state.mouse.map(canvas.local), let index = charts.firstIndex(where: { $0.contains(mouse) }) else { return nil }
+        let chart = charts[index]
+        let ages = state.history.ages
+        let visible = ages.indices.filter { ages[$0] <= state.history.range.seconds + 1e-6 }
+        return visible.min { abs(x(age: ages[$0], in: chart) - mouse.x) < abs(x(age: ages[$1], in: chart) - mouse.x) }.map { (chart: index, sample: $0) }
+    }
+
+    /// The times at both ends, and in the middle what the mouse is on.
+    func footer(below frame: NSRect, _ hint: String, isHovered: Bool) {
         let baseline = frame.maxY + 20
-        canvas.text(history.range.marks.first ?? "", x: frame.minX, baseline: baseline, PanelFont.small, PanelColor.dim)
-        canvas.text(hint, x: frame.midX, baseline: baseline, PanelFont.small, hovered == nil ? PanelColor.dim : PanelColor.text, align: .center)
-        canvas.text(history.range.marks.last ?? "", x: frame.maxX, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right)
+        canvas.text(state.history.range.marks.first ?? "", x: frame.minX, baseline: baseline, PanelFont.small, PanelColor.dim)
+        canvas.text(hint, x: frame.midX, baseline: baseline, PanelFont.small, isHovered ? PanelColor.text : PanelColor.dim, align: .center, limit: frame.width - 160)
+        canvas.text(state.history.range.marks.last ?? "", x: frame.maxX, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right)
     }
 }

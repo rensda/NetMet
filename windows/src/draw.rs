@@ -1,5 +1,6 @@
 //! Draws the display as text: an optional graph and columns of one or two lines. The designs with icons are in canvas.rs.
 
+use crate::fans::{self, Fan, Kind};
 use crate::gpu::Gpu;
 use crate::look::{Design, Font, Graph, Layout, Look, Section, VideoMemoryUnit, Weight};
 use crate::measure::{BandwidthUnit, Formatter, LoadHistory, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
@@ -31,16 +32,19 @@ pub struct Readings {
     pub sensors: Option<Sensors>,
     /// None on a device without a battery.
     pub power: Option<Power>,
+    /// From the pump to those of the case. Empty if none has been found.
+    pub fans: Vec<Fan>,
     pub loads: Loads,
 }
 
-/// Shares from 0 to 1 for the curves.
+/// For the curves: shares from 0 to 1, and the revolutions per minute of every fan at its `place`.
 #[derive(Clone, Default)]
 pub struct Loads {
     pub cpu: LoadHistory,
     pub memory: LoadHistory,
     pub gpu: LoadHistory,
     pub video_memory: LoadHistory,
+    pub fans: Vec<LoadHistory>,
 }
 
 impl Readings {
@@ -51,6 +55,23 @@ impl Readings {
         self.loads.memory.push(self.memory.map(|memory| memory.share()));
         self.loads.gpu.push(gpu.and_then(|gpu| gpu.load));
         self.loads.video_memory.push(gpu.and_then(|gpu| gpu.memory).map(|memory| memory.share()));
+        for fan in &self.fans {
+            if self.loads.fans.len() <= fan.place {
+                self.loads.fans.resize(fan.place + 1, LoadHistory::default());
+            }
+            self.loads.fans[fan.place].push(fan.speed);
+        }
+    }
+
+    /// The fans in the taskbar: the chosen ones, or else the pump and the fan of the CPU.
+    pub fn shown_fans(&self, look: &Look) -> Vec<&Fan> {
+        let chosen: Vec<_> = self.fans.iter().filter(|fan| look.fans.contains(&fan.id)).collect();
+        if !chosen.is_empty() {
+            return chosen;
+        }
+        let main = fans::main(&self.fans);
+        let pump = self.fans.iter().find(|fan| fan.kind == Kind::Pump && Some(*fan) != main);
+        pump.into_iter().chain(main).collect()
     }
 
     /// Whether this device can show the section.
@@ -62,6 +83,7 @@ impl Readings {
             Section::GpuTemperature => self.has_gpu_temperature,
             Section::CpuTemperature | Section::BoardTemperature => self.sensors.is_some(),
             Section::MemoryTemperature => self.sensors.as_ref().is_some_and(|sensors| !sensors.memory.is_empty()),
+            Section::Fans => !self.fans.is_empty(),
             Section::Power => self.power.is_some(),
         }
     }
@@ -110,6 +132,19 @@ const CELSIUS_SAMPLES: &[&str] = &["100 °C", "111 °C", "122 °C", "133 °C", "
 const FAHRENHEIT_SAMPLES: &[&str] = &["200 °F", "211 °F", "222 °F", "233 °F", "244 °F", "255 °F", "266 °F", "277 °F", "288 °F", "299 °F"];
 /// Negative while the battery helps out a power supply that is too weak.
 const WATT_SAMPLES: &[&str] = &["-11,1 W", "-22,2 W", "-33,3 W", "-44,4 W", "-55,5 W", "-66,6 W", "-77,7 W", "-88,8 W", "-99,9 W"];
+
+/// As wide as any speed below 10,000.
+const SPEED_SAMPLES: &[&str] = &[
+    "1.111 U/min",
+    "2.222 U/min",
+    "3.333 U/min",
+    "4.444 U/min",
+    "5.555 U/min",
+    "6.666 U/min",
+    "7.777 U/min",
+    "8.888 U/min",
+    "9.999 U/min",
+];
 
 /// More do not answer on one bus.
 const MODULES: [&str; 8] = ["RAM 1", "RAM 2", "RAM 3", "RAM 4", "RAM 5", "RAM 6", "RAM 7", "RAM 8"];
@@ -652,6 +687,19 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
         columns.push(Column { segments, lines, samples, size });
     }
 
+    if shows(Section::Fans) {
+        let fans = readings.shown_fans(look);
+        for pair in fans.chunks(2) {
+            let line = |(index, fan): (usize, &&Fan)| Line {
+                label: Label::Text(if fan.kind == Kind::Pump { "Pumpe" } else { "Lüfter" }),
+                text: fan.speed.map_or("– U/min".into(), |speed| formatter.speed(speed)),
+                color: if index == 0 && pair.len() > 1 { secondary } else { primary },
+            };
+            let column = column(&[Segment::Fans], pair.iter().enumerate().map(line).collect(), SPEED_SAMPLES);
+            columns.push(Column { size: if fans.len() > 1 { small } else { large }, ..column });
+        }
+    }
+
     if let Some(power) = readings.power
         && shows(Section::Power)
     {
@@ -695,9 +743,12 @@ pub mod tests {
             loads.memory.push(Some(0.62 + 0.03 * (x / 9.0).sin()));
             loads.gpu.push(Some(0.45 + 0.4 * (x / 7.0).cos()));
             loads.video_memory.push(Some(0.2));
+            loads.fans.resize(6, LoadHistory::default());
+            loads.fans.iter_mut().for_each(|fan| fan.push(Some(1180.0 + 150.0 * (x / 8.0).sin())));
         }
         let gpu = Gpu { load: Some(0.34), memory: memory(3, 16), temperature: Some(48.2), ..Default::default() };
-        let sensors = Sensors { cpu: Some(61.5), board: Some(34.0), board_sensor: None, memory: vec![Some(41.3), Some(42.6)] };
+        let sensors =
+            Sensors { cpu: Some(61.5), board: Some(34.0), board_sensor: None, memory: vec![Some(41.3), Some(42.6)], fans: Vec::new() };
         Readings {
             history,
             disk,
@@ -708,6 +759,7 @@ pub mod tests {
             has_gpu_temperature: true,
             sensors: Some(sensors),
             power,
+            fans: crate::fans::tests::example(),
             loads,
         }
     }
@@ -726,6 +778,7 @@ pub mod tests {
             temperature: TemperatureUnit::Celsius,
             video_memory: VideoMemoryUnit::Gigabytes,
             sections,
+            fans: Default::default(),
             order: Default::default(),
         }
     }
@@ -1002,6 +1055,7 @@ pub mod tests {
         // The number of memory modules stays known, see `sensors::read`.
         (idle.cpu, idle.memory, idle.sensors) = (None, None, Some(Sensors { memory: vec![None; 2], ..Default::default() }));
         idle.gpus = vec![Gpu::default()];
+        idle.fans.iter_mut().for_each(|fan| fan.speed = None);
         for (font, _, title) in Font::ALL {
             for (temperature, _, _) in TemperatureUnit::ALL {
                 let all: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();

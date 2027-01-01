@@ -22,6 +22,8 @@ struct PanelSample: Equatable {
     var gpuTemperature: Double?
     /// In watts.
     var power: Double?
+    /// Revolutions per minute, in the order of `Readings.fans`.
+    var fans: [Double?] = []
 }
 
 extension PanelSample {
@@ -39,9 +41,12 @@ extension PanelSample {
             let loads = samples.compactMap { sample -> Float? in core < sample.cores.count ? sample.cores[core] : nil }
             return loads.reduce(0, +) / Float(loads.count)
         }
+        let fans = (0..<(samples.map(\.fans.count).max() ?? 0)).map { fan in
+            mean { fan < $0.fans.count ? $0.fans[fan] : nil }
+        }
         self.init(time: samples.reduce(0) { $0 + $1.time } / Double(samples.count), interval: max(interval, samples.map(\.interval).max() ?? 0),
                   network: meanRate { $0.network }, disk: meanRate { $0.disk }, cpu: mean { $0.cpu }, cores: cores, memory: mean { $0.memory }, gpu: mean { $0.gpu },
-                  videoMemory: mean { $0.videoMemory }, cpuTemperature: mean { $0.cpuTemperature }, gpuTemperature: mean { $0.gpuTemperature }, power: mean { $0.power })
+                  videoMemory: mean { $0.videoMemory }, cpuTemperature: mean { $0.cpuTemperature }, gpuTemperature: mean { $0.gpuTemperature }, power: mean { $0.power }, fans: fans)
     }
 }
 
@@ -54,6 +59,7 @@ struct PanelExtremes: Equatable {
     var cpu, memory, gpu, videoMemory: Extremes?
     var cpuTemperature, gpuTemperature: Extremes?
     var power: Extremes?
+    var fans: [Extremes?]
 
     init(of samples: some Collection<PanelSample>) {
         func extremes(_ value: (PanelSample) -> Double?) -> Extremes? {
@@ -77,6 +83,9 @@ struct PanelExtremes: Equatable {
         cpuTemperature = extremes { $0.cpuTemperature }
         gpuTemperature = extremes { $0.gpuTemperature }
         power = extremes { $0.power }
+        fans = (0..<(samples.map(\.fans.count).max() ?? 0)).map { fan in
+            extremes { fan < $0.fans.count ? $0.fans[fan] : nil }
+        }
     }
 }
 

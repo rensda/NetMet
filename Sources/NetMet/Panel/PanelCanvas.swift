@@ -53,6 +53,7 @@ enum PanelColor {
         case .cpu: .cpu
         case .gpu: .gpu
         case .memory: .memory
+        case .cooling: .cooling
         case .power: nil
         }
         return color.flatMap { DesignImage.Device.colors[$0] } ?? dim
@@ -75,7 +76,7 @@ enum PanelFont {
 
 /// A part of the panel that the mouse, the keyboard or VoiceOver can reach.
 struct PanelItem {
-    enum Role { case tab, choice, toggle, button, popUp, slider, menuItem, text, image }
+    enum Role { case tab, choice, toggle, button, popUp, slider, menuItem, text, textField, image }
 
     /// Stays the same when the panel is drawn again.
     var id: String

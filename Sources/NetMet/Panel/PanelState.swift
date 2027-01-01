@@ -3,7 +3,7 @@ import NetMetCore
 
 /// The tabs of the panel. Their order follows the segments of the display.
 enum PanelDevice: String, CaseIterable {
-    case network, disk, cpu, gpu, memory, power
+    case network, disk, cpu, gpu, memory, cooling, power
 
     var title: String {
         switch self {
@@ -12,6 +12,7 @@ enum PanelDevice: String, CaseIterable {
         case .cpu: "CPU"
         case .gpu: "GPU"
         case .memory: "RAM"
+        case .cooling: "Kühlung"
         case .power: "Strom"
         }
     }
@@ -23,6 +24,7 @@ enum PanelDevice: String, CaseIterable {
         case .cpu: .cpu
         case .gpu: .gpu
         case .memory: .memory
+        case .cooling: .fan
         case .power: .bolt
         }
     }
@@ -34,6 +36,7 @@ enum PanelDevice: String, CaseIterable {
         case .cpu: .cpu
         case .gpu: .gpu
         case .memory: .memory
+        case .cooling: .fans
         case .power: .power
         }
     }
@@ -65,12 +68,16 @@ enum PanelPage: String, CaseIterable {
 /// A list that drops down from the text in front of it.
 enum PanelList: String {
     case timeRange, refreshRate, bandwidthUnit
+    /// All fans. Choosing one starts editing its name.
+    case fanNames
 
+    /// The settings in the list, see `PanelState.entries`.
     var choices: [PanelChoice] {
         switch self {
         case .timeRange: TimeRange.allCases.map { .timeRange($0) }
         case .refreshRate: RefreshRate.allCases.map { .refreshRate($0) }
         case .bandwidthUnit: BandwidthUnit.allCases.map { .bandwidthUnit($0) }
+        case .fanNames: []
         }
     }
 
@@ -80,10 +87,27 @@ enum PanelList: String {
         case .timeRange: "Zeitraum"
         case .refreshRate: "Aktualisierung"
         case .bandwidthUnit: "Einheit"
+        case .fanNames: "Lüfter umbenennen"
         }
     }
 
-    var width: CGFloat { self == .timeRange ? 160 : 304 }
+    var width: CGFloat {
+        switch self {
+        case .timeRange: 160
+        case .refreshRate, .bandwidthUnit: 304
+        case .fanNames: 260
+        }
+    }
+}
+
+/// One row of an open list.
+struct PanelEntry: Equatable {
+    var name: String
+    var detail: String?
+    /// For VoiceOver.
+    var title: String
+    var action: PanelAction
+    var isOn = false
 }
 
 /// One setting with its new value.
@@ -135,10 +159,12 @@ enum PanelChoice: Equatable {
 /// Everything that a click in the panel can do.
 enum PanelAction: Equatable {
     // The panel does these itself. The others only have to know that something else is visible now.
-    case show(PanelDevice), toggle(PanelPage), open(PanelList)
+    case show(PanelDevice), toggle(PanelPage), open(PanelList), editFanName(String)
 
     case choose(PanelChoice)
-    case toggleSection(Section), toggleAdapter(String), toggleDisk(String)
+    case toggleSection(Section), toggleAdapter(String), toggleDisk(String), toggleFan(String)
+    /// The ID of the fan and its new name, which can be empty.
+    case renameFan(String, String)
     case toggleOverlay, setTransparency(Double), chooseShortcut, endRecording
     /// `isFinal` is false while the mouse still holds the tab.
     case setOrder(SegmentOrder, isFinal: Bool), resetOrder
@@ -162,6 +188,7 @@ struct PanelSettings: Equatable {
     var timeRange = TimeRange.current
     var cpuView = CPUView.current
     var sections = Section.visible()
+    var fans = FanSettings(defaults: .standard)
 
     func contains(_ choice: PanelChoice) -> Bool {
         switch choice {
@@ -184,7 +211,7 @@ struct PanelSettings: Equatable {
     }
 }
 
-/// A network adapter or a disk that can be switched on and off.
+/// A network adapter, a disk or a fan that can be switched on and off.
 struct PanelSource: Equatable {
     var id: String
     var name: String
@@ -192,6 +219,7 @@ struct PanelSource: Equatable {
     var isOn = true
     /// Adapters without a connection are not in the title of the chart.
     var isConnected = true
+    var canToggle = true
 
     /// Some names from macOS already contain the ID, such as "Ethernet Adapter (en3)".
     static func adapter(_ id: String, name: String?, isOn: Bool, isConnected: Bool) -> PanelSource {
@@ -304,6 +332,13 @@ struct PanelState {
     /// The mouse over the chart.
     var mouse: NSPoint?
     var drag: PanelDrag?
+    /// A fan whose name is being edited, and what is in the field. Until something is typed, it is the old name, which is selected.
+    struct Renaming: Equatable {
+        var id: String
+        var text: String
+        var isOld = true
+    }
+    var renaming: Renaming?
     /// Where the tabs are that slide to their new place.
     var tabPositions: [PanelDevice: CGFloat] = [:]
     /// How far the part between tabs and tools has scrolled, and the list of adapters or disks in it.
@@ -314,9 +349,15 @@ struct PanelState {
 }
 
 extension PanelState {
-    /// From left to right. The power only if this Mac measures it.
+    /// From left to right. Fans and power only if this Mac has or measures them.
     var devices: [PanelDevice] {
-        let devices = PanelDevice.allCases.filter { $0 != .power || history.reported.contains(.power) }
+        let devices = PanelDevice.allCases.filter { device in
+            switch device {
+            case .cooling: !readings.fans.isEmpty
+            case .power: history.reported.contains(.power)
+            default: true
+            }
+        }
         return order.sorted(devices) { [$0.segment] }
     }
 
@@ -334,6 +375,7 @@ extension PanelState {
         let sources = switch device {
         case .network: adapters.count
         case .disk: disks.count
+        case .cooling: readings.fans.count
         default: 0
         }
         return PanelLayout(size: size, sources: sources)
@@ -360,6 +402,11 @@ extension PanelState {
 
     func watts(_ watts: Double?) -> PanelValue {
         watts.map { PanelValue(WattFormatter.string($0, locale: locale)) } ?? .missing
+    }
+
+    func speed(_ rpm: Double?) -> PanelValue {
+        guard let rpm else { return .missing }
+        return rpm < Fan.slowest ? PanelValue(number: StatusImage.standstill) : PanelValue(RPMFormatter.string(rpm, locale: locale))
     }
 
     /// Without a decimal if it is a whole number, such as "18 GB".
@@ -398,6 +445,12 @@ extension PanelState {
             return [percent(readings.gpu?.load)] + (history.reported.contains(.gpuTemperature) ? [degrees(readings.temperatures.gpu)] : [])
         case .memory:
             return [percent(readings.memory?.share)]
+        case .cooling:
+            let temperatures = history.reported.contains(.cpuTemperature) ? [degrees(readings.temperatures.cpu)] : []
+            var speed = speed(readings.fans.first?.rpm)
+            // Next to the temperature there is no space for it.
+            if !temperatures.isEmpty { speed.unit = "" }
+            return temperatures + [speed]
         case .power:
             return [watts(readings.power?.system)]
         }
@@ -410,6 +463,8 @@ extension PanelState {
         var value: PanelValue?
         /// Shown instead of the unit.
         var addition: String?
+        /// If the name is not unique.
+        var id: String?
     }
 
     /// The current values of a device. Those that this Mac never reports are left out.
@@ -442,6 +497,9 @@ extension PanelState {
             return [Line(name: "Auslastung", value: percent(memory?.share)),
                     Line(name: "Belegt", value: gigabytes(memory.map { Double($0.used) }), addition: memory.map { "von \(size($0.total))" }),
                     Line(name: "Frei", value: gigabytes(memory.map { Double($0.total) - Double($0.used) }))]
+        case .cooling:
+            let temperatures = reported.contains(.cpuTemperature) ? [Line(name: "CPU", value: temperature(readings.temperatures.cpu))] : []
+            return temperatures + readings.fans.prefix(2).map { Line(name: settings.fans.name(of: $0), value: speed($0.rpm), id: $0.id) }
         case .power:
             let power = readings.power
             var lines = [Line(name: "Verbrauch", value: watts(power?.system))]
@@ -476,6 +534,8 @@ extension PanelState {
             return chip
         case .memory:
             return readings.memory.map { size($0.total) } ?? ""
+        case .cooling:
+            return history.reported.isDisjoint(with: [.cpuTemperature, .gpuTemperature]) ? "Drehzahl" : "Temperatur und Drehzahl"
         case .power:
             return readings.power?.system == nil ? "gerade kein Messwert" : "Verbrauch"
         }
@@ -483,6 +543,24 @@ extension PanelState {
 
     /// The last value of the display stays on, or there would be nothing left to click.
     func canToggle(_ section: Section) -> Bool { settings.sections != [section] }
+
+    /// The switches for the display.
+    var fanSources: [PanelSource] {
+        let shown = settings.sections.contains(.fans) ? settings.fans.visible(readings.fans).map(\.id) : []
+        return readings.fans.map { fan in
+            PanelSource(id: fan.id, name: settings.fans.name(of: fan), isOn: shown.contains(fan.id), canToggle: shown != [fan.id] || canToggle(.fans))
+        }
+    }
+
+    func entries(of list: PanelList) -> [PanelEntry] {
+        guard list == .fanNames else {
+            return list.choices.map { PanelEntry(name: $0.name, detail: $0.detail, title: $0.title, action: .choose($0), isOn: settings.contains($0)) }
+        }
+        return readings.fans.map { fan in
+            let name = settings.fans.name(of: fan)
+            return PanelEntry(name: name, detail: name == fan.name ? nil : fan.name, title: name, action: .editFanName(fan.id))
+        }
+    }
 
     func isEnabled(_ choice: PanelChoice) -> Bool {
         switch choice {

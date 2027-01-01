@@ -1,4 +1,4 @@
-//! Reads load, memory and temperature of the graphics cards. Same source as the Task Manager; needs no admin rights.
+//! Reads load, memory, temperature and fan of the graphics cards. Same source as the Task Manager; needs no admin rights.
 
 use crate::measure::{Memory, busiest};
 use std::collections::{HashMap, HashSet};
@@ -14,6 +14,8 @@ pub struct Gpu {
     pub memory: Option<Memory>,
     /// In °C. Only there if asked for.
     pub temperature: Option<f64>,
+    /// Revolutions per minute. Only there if asked for. 0 can also mean that the card has no fan or does not report it.
+    pub fan: Option<f64>,
 }
 
 /// Windows gives each adapter a number until the next restart.
@@ -40,20 +42,21 @@ impl GpuReader {
             self.previous.insert(id, (engines, time));
 
             let size = adapter.memory_size();
-            let gpu = Gpu { id, name: adapter.name(), load, memory: adapter.memory(statistics.NbSegments, &size), temperature: None };
+            let gpu =
+                Gpu { id, name: adapter.name(), load, memory: adapter.memory(statistics.NbSegments, &size), temperature: None, fan: None };
             gpus.push((size.DedicatedVideoMemorySize, gpu));
         }
         gpus.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
         gpus.into_iter().map(|(_, gpu)| gpu).collect()
     }
 
-    /// Windows keeps the other values itself, but asks the driver for this one. That might wake a card that sleeps to save
-    /// the battery, so it is for when someone looks at the temperature.
-    pub fn read_temperatures(&mut self, gpus: &mut [Gpu]) {
+    /// Windows keeps the other values itself, but asks the driver for these. That might wake a card that sleeps to save
+    /// the battery, so it is for when someone looks at them.
+    pub fn read_sensors(&mut self, gpus: &mut [Gpu]) {
         for adapter in Adapter::all() {
             let id = adapter.id();
             if let Some(gpu) = gpus.iter_mut().find(|gpu| gpu.id == id) {
-                gpu.temperature = adapter.temperature();
+                (gpu.temperature, gpu.fan) = adapter.sensors();
                 self.thermometers.extend(gpu.temperature.map(|_| id));
             }
         }
@@ -121,10 +124,13 @@ impl Adapter {
         String::from_utf16_lossy(text.split(|unit| *unit == 0).next().unwrap_or_default())
     }
 
-    fn temperature(&self) -> Option<f64> {
-        let data = self.query::<D3DKMT_ADAPTER_PERFDATA>(KMTQAITYPE_ADAPTERPERFDATA)?;
+    /// Temperature and speed of the fan.
+    fn sensors(&self) -> (Option<f64>, Option<f64>) {
+        const FASTEST: u32 = 30_000;
+        let Some(data) = self.query::<D3DKMT_ADAPTER_PERFDATA>(KMTQAITYPE_ADAPTERPERFDATA) else { return (None, None) };
         // In tenths of a degree. Zero means that the driver does not report it.
-        (data.Temperature > 0).then(|| f64::from(data.Temperature) / 10.0)
+        let temperature = (data.Temperature > 0).then(|| f64::from(data.Temperature) / 10.0);
+        (temperature, (data.FanRPM < FASTEST).then(|| data.FanRPM.into()))
     }
 
     fn memory_size(&self) -> D3DKMT_SEGMENTSIZEINFO {
@@ -181,7 +187,7 @@ mod tests {
         assert!(reader.read(0.0).iter().all(|gpu| gpu.load.is_none()));
         std::thread::sleep(std::time::Duration::from_secs(1));
         let mut gpus = reader.read(start.elapsed().as_secs_f64());
-        reader.read_temperatures(&mut gpus);
+        reader.read_sensors(&mut gpus);
         for gpu in gpus {
             println!("{gpu:?}");
             assert_eq!(reader.has_thermometer(&gpu), gpu.temperature.is_some());

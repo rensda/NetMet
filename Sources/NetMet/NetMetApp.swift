@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private let gpuReader = GPUReader()
     private let temperatureReader = TemperatureReader()
     private let powerReader = PowerReader()
+    private let fanReader = FanReader()
     private var readings = Readings()
     private var timer: Timer?
     /// The same values as in `readings`, but always for the longest time that the panel can show.
@@ -244,6 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         readings.gpu = gpuReader.read()
         readings.temperatures = temperatureReader.read()
         readings.power = powerReader.read()
+        readings.fans = fanReader.read()
         readings.recordLoads()
         sample.cpu = readings.cpu
         sample.cores = coreMeter.update()
@@ -253,6 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         sample.cpuTemperature = readings.temperatures.cpu
         sample.gpuTemperature = readings.temperatures.gpu
         sample.power = readings.power?.system
+        sample.fans = readings.fans.map(\.rpm)
         panelHistory.append(sample)
         // Something was connected or taken away.
         if panel.isOpen, Set(adapters.keys) != connectedAdapters || Set(disks.keys) != connectedDisks { readNames() }
@@ -263,9 +266,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     /// The display as it is set up right now.
     private var look: StatusImage {
         StatusImage(
-            readings: readings, sections: Section.visible(), order: segmentOrder, badge: pendingUpdate != nil,
+            readings: readings, sections: Section.visible(hasFans: !readings.fans.isEmpty), order: segmentOrder, badge: pendingUpdate != nil,
             design: .current, icons: .current, layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current,
-            bandwidthUnit: .current, temperatureUnit: .current, videoMemoryUnit: .current
+            bandwidthUnit: .current, temperatureUnit: .current, videoMemoryUnit: .current, fans: FanSettings(defaults: .standard)
         )
     }
 
@@ -313,7 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             state.readings = readings
             state.history = panelHistory.shown(in: .current)
             // The images are only made again if they would look different.
-            let settings = PanelSettings()
+            let settings = PanelSettings(sections: look.sections)
             if state.page != .look {
                 state.previews = [:]
             } else if state.previews.isEmpty || state.settings != settings {
@@ -344,7 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
 
     private func perform(_ action: PanelAction) {
         switch action {
-        case .show, .toggle, .open, .endRecording:
+        case .show, .toggle, .open, .editFanName, .endRecording:
             updatePanel()
         case .choose(let choice):
             let interval = RefreshRate.current.seconds
@@ -357,7 +360,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             updateImage()
             if case .timeRange = choice { panel.view.updateLabels() }
         case .toggleSection(let section):
-            Section.toggle(section)
+            Section.toggle(section, hasFans: !readings.fans.isEmpty)
+            updateImage()
+        case .toggleFan(let id):
+            FanSettings.toggle(id, of: readings.fans)
+            updateImage()
+        case .renameFan(let id, let name):
+            guard let fan = readings.fans.first(where: { $0.id == id }) else { return }
+            var settings = FanSettings(defaults: .standard)
+            settings.rename(fan, to: name)
+            settings.save()
             updateImage()
         case .toggleAdapter(let id):
             adapterSelection.toggle(id)

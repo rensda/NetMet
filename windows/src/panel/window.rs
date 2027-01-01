@@ -402,6 +402,9 @@ impl App {
             if let Some(recorder) = &mut panel.recorder {
                 recorder.cancel(&mut self.hotkey);
             }
+            if let Effect::Perform(action) = panel.state.end_rename() {
+                self.perform(action);
+            }
             DEVICE.set(panel.state.device());
             // SAFETY: The window belongs to this thread. Its messages find the app borrowed and do nothing.
             let _ = unsafe { DestroyWindow(panel.window) };
@@ -432,7 +435,7 @@ impl App {
             if panel.service == Service::Outdated {
                 panel.state.show(Page::Device(Device::Cpu));
             }
-            self.read_gpu_temperatures();
+            self.read_gpu_sensors();
         }
     }
 
@@ -611,6 +614,8 @@ impl App {
             // Held down, they would switch on and off all the time.
             WM_KEYDOWN if [VK_RETURN, VK_SPACE].contains(&VIRTUAL_KEY(wparam.0 as u16)) && lparam.0 >> 30 & 1 != 0 => Effect::None,
             WM_KEYDOWN => panel.state.key(key(VIRTUAL_KEY(wparam.0 as u16))?, scene),
+            // Two of them make one sign that is not in the first plane. Names do without those.
+            WM_CHAR => char::from_u32(wparam.0 as u32).map_or(Effect::None, |sign| panel.state.write(sign)),
             WM_TIMER if wparam.0 == HINT => {
                 // SAFETY: The timer belongs to this window.
                 let _ = unsafe { KillTimer(Some(window), HINT) };
@@ -655,7 +660,8 @@ fn key(key: VIRTUAL_KEY) -> Option<Key> {
         VK_DOWN => Key::Arrow(0.0, 1.0),
         VK_PRIOR => Key::PageUp,
         VK_NEXT => Key::PageDown,
-        VK_SPACE | VK_RETURN => Key::Press,
+        VK_SPACE => Key::Press,
+        VK_RETURN => Key::Enter,
         VK_ESCAPE => Key::Escape,
         _ => return None,
     })
@@ -750,8 +756,8 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
             automation::announce(window);
             return LRESULT(0);
         }
-        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_CAPTURECHANGED | WM_MOUSEWHEEL | WM_KEYDOWN | WM_TIMER | USE
-        | FOCUS | SLIDE | CLOSE => {
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_CAPTURECHANGED | WM_MOUSEWHEEL | WM_KEYDOWN | WM_CHAR
+        | WM_TIMER | USE | FOCUS | SLIDE | CLOSE => {
             let ask = with_app(|app| app.panel_message(message, wparam, lparam).map(|ask| (app.window, ask)));
             // Outside of the app, because they send messages of their own.
             // SAFETY: Plain calls.

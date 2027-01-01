@@ -1,8 +1,9 @@
-use super::pages::{Corner, Facts, Frame, HEIGHT, LOWEST, WIDTH, devices, disk_title, scene};
+use super::pages::{Corner, Facts, Frame, HEIGHT, LOWEST, NEW_NAME, WIDTH, devices, disk_title, scene};
 use super::paint::{Pictures, Ruler, paint};
 use super::scene::{Element, Mark, Picture};
 use super::*;
 use crate::draw::{Artist, Image, Readings, tests::look};
+use crate::fans::Fan;
 use crate::gpu::Gpu;
 use crate::history::{Excerpt, GpuSample, History, Sample};
 use crate::look::{self, Choice, Colors, CpuView, Design, Graph, Layout, Look, Refresh, Section, TimeRange, VideoMemoryUnit};
@@ -68,6 +69,10 @@ impl Fixture {
                 cpu: Some(0.06 + 0.04 * noise + 0.4 * peak(23.0, 3.0)),
                 cores: Vec::new(),
                 cpu_temperature: Some(82.0 + 7.0 * (x / 60.0) + 3.0 * peak(24.0, 6.0)),
+                board_temperature: Some(38.0),
+                fans: [2850.0, 1180.0, 0.0, 820.0, 790.0, 640.0]
+                    .map(|speed| (speed * (1.0 + 0.01 * noise + if speed > 2000.0 { 0.0 } else { 0.35 * peak(28.0, 9.0) })) as f32)
+                    .to_vec(),
                 memory: Some(0.43 + 0.01 * (x / 9.0).sin()),
                 gpus: vec![GpuSample {
                     id: GPU,
@@ -82,8 +87,9 @@ impl Fixture {
         readings.cpu = Some(0.08);
         readings.memory = Some(gigabytes(13.7, 32));
         let name = "NVIDIA GeForce RTX 4070".to_string();
-        readings.gpus = vec![Gpu { id: GPU, name, load: Some(0.01), memory: Some(gigabytes(2.9, 12)), temperature: Some(45.0) }];
-        readings.sensors = Some(Sensors { cpu: Some(89.0), board: Some(38.0), board_sensor: None, memory: vec![Some(41.3), Some(42.6)] });
+        readings.gpus =
+            vec![Gpu { id: GPU, name, load: Some(0.01), memory: Some(gigabytes(2.9, 12)), temperature: Some(45.0), fan: Some(0.0) }];
+        readings.sensors = Some(Sensors { cpu: Some(89.0), board: Some(38.0), memory: vec![Some(41.3), Some(42.6)], ..Default::default() });
         let adapter = |name: &str, description: &str, is_connected| Adapter {
             id: name.to_lowercase(),
             name: name.into(),
@@ -131,6 +137,8 @@ impl Fixture {
                 cpu: Some(0.06 + 0.06 * noise + 0.5 * busy),
                 cores: Vec::new(),
                 cpu_temperature: Some(60.0 + 3.0 * (x / 300.0).sin() + 15.0 * busy),
+                board_temperature: Some(38.0),
+                fans: vec![2850.0, (900.0 + 500.0 * busy) as f32],
                 memory: Some(0.43 + 0.05 * (x / 500.0).sin()),
                 gpus: vec![GpuSample {
                     id: GPU,
@@ -209,18 +217,21 @@ fn on(page: Page) -> State {
     state
 }
 
-const PAGES: [Page; 10] = [
+const PAGES: [Page; 11] = [
     Page::Device(Device::Network),
     Page::Device(Device::Disk),
     Page::Device(Device::Cpu),
     Page::Device(Device::Gpu),
     Page::Device(Device::Memory),
+    Page::Device(Device::Cooling),
     Page::Device(Device::Power),
     Page::Looks,
     Page::Units,
     Page::Overlay,
     Page::System,
 ];
+
+const COOLING: Page = Page::Device(Device::Cooling);
 
 fn middle(scene: &Scene, key: &str) -> (f32, f32) {
     scene.find(key).unwrap_or_else(|| panic!("no {key}")).visible().middle()
@@ -260,27 +271,28 @@ fn everything_stays_inside_and_nothing_to_click_overlaps() {
             let scene = fixture.scene_in(frame, &on(page));
             let whole = Area::new(0.0, 0.0, frame.width, frame.height);
             for element in &scene.elements {
-                let Area { left, top, right, bottom } = element.area;
+                // The rest of a long list waits below.
+                let Area { left, top, right, bottom } = if element.clip.is_some() { element.visible() } else { element.area };
                 assert!(
                     left >= 0.0 && top >= 0.0 && right <= frame.width && bottom <= frame.height,
                     "{page:?}: {} {:?}",
                     element.key,
                     element.area
                 );
-                assert!(!element.visible().is_empty(), "{page:?}: {}", element.key);
+                assert!(element.clip.is_some() || !element.visible().is_empty(), "{page:?}: {}", element.key);
             }
             let active: Vec<_> = scene.elements.iter().filter(|element| !matches!(element.act, Act::None)).collect();
             for (index, a) in active.iter().enumerate() {
                 for b in &active[index + 1..] {
                     assert_ne!(a.key, b.key, "{page:?}");
                     assert_ne!(a.id(), b.id(), "{page:?}: {} {}", a.key, b.key);
-                    let common = a.area.cut(&b.area);
+                    let common = a.visible().cut(&b.visible());
                     assert!(common.width() < 0.1 || common.height() < 0.1, "{page:?}: {} on {}", a.key, b.key);
                 }
             }
             for mark in &scene.marks {
                 if let Mark::Text { text, place, .. } = mark {
-                    assert!(whole.contains(*place), "{page:?}: {text} at {place:?}");
+                    assert!(whole.contains(*place) || place.1 > frame.height, "{page:?}: {text} at {place:?}");
                 }
             }
         }
@@ -385,13 +397,13 @@ fn every_setting_can_be_reached() {
     let fixture = Fixture::new();
     let mut found: Vec<String> = Vec::new();
     for page in PAGES {
-        for list in [None, Some(List::Unit), Some(List::Range), Some(List::Refresh)] {
+        for list in [None, Some(List::Unit), Some(List::Range), Some(List::Refresh), Some(List::Fans)] {
             let state = State { list, ..on(page) };
             found.extend(keys(&fixture.scene(&state)).into_iter().map(String::from));
         }
     }
     let mut wanted = vec!["startup", "update", "reset-order", "overlay", "transparency", "shortcut", "sensors", "maximize", "quit"];
-    wanted.extend(["adapter:tailscale", "disk:1"]);
+    wanted.extend(["adapter:tailscale", "disk:1", "rename", "fan:/fan/5", "rename:/fan/5"]);
     wanted.iter().for_each(|key| assert!(found.iter().any(|other| other == key), "{key}"));
     fn all<C: Choice>(prefix: &str) -> Vec<String> {
         C::ALL.iter().map(|choice| format!("{prefix}:{}", choice.1)).collect()
@@ -424,13 +436,14 @@ fn what_the_device_lacks_is_not_there() {
     fixture.readings.gpus.clear();
     fixture.readings.has_gpu_temperature = false;
     fixture.readings.sensors = None;
+    fixture.readings.fans.clear();
     fixture.service = Service::Unavailable;
     fixture.can_update = false;
     let tabs =
         |scene: &Scene| scene.elements.iter().filter(|element| element.role == Role::Tab).map(|tab| tab.key.clone()).collect::<Vec<_>>();
     let system = fixture.scene(&on(Page::System));
     assert_eq!(tabs(&system), ["tab:network", "tab:cpu", "tab:memory"]);
-    for key in ["update", "section:gpu", "section:disk", "section:cpuTemperature", "section:power"] {
+    for key in ["update", "section:gpu", "section:disk", "section:cpuTemperature", "section:fans", "section:power"] {
         assert!(!has(&system, key), "{key}");
     }
     let cpu = fixture.scene(&on(Page::Device(Device::Cpu)));
@@ -481,6 +494,132 @@ fn every_memory_module_has_a_row() {
     assert!(has(&fixture.scene(&page), "sensors"));
     fixture.service = Service::Unavailable;
     assert!(!has(&fixture.scene(&page), "sensors"));
+}
+
+/// The names of the charts of the fans.
+fn charts(scene: &Scene) -> Vec<&str> {
+    scene.elements.iter().filter(|element| element.key.starts_with("chart:")).map(|element| element.name.as_str()).collect()
+}
+
+#[test]
+fn every_fan_has_a_chart_next_to_what_it_cools() {
+    let mut fixture = Fixture::new();
+    let scene = fixture.scene(&on(COOLING));
+    let names = ["CPU", "AIO-Pumpe", "CPU-Lüfter", "GPU", "Grafikkarte", "Mainboard", "Gehäuse 1", "Gehäuse 2", "Gehäuse 3"];
+    let found: Vec<_> = charts(&scene).into_iter().map(|name| name.split(": ").next().unwrap().to_string()).collect();
+    assert_eq!(found, names);
+    assert!(charts(&scene).contains(&"Grafikkarte: steht"));
+    assert_eq!(scene.find("tab:cooling").unwrap().name, "Kühlung: 89°, 1.180");
+
+    // Without a single thermometer, and with what has no fan.
+    fixture.readings.sensors = None;
+    fixture.readings.has_gpu_temperature = false;
+    fixture.readings.fans.retain(|fan| fan.id == "/fan/3");
+    let scene = fixture.scene(&on(COOLING));
+    assert_eq!(charts(&scene).len(), 1);
+    assert!(!has(&scene, "value:CPU") && !has(&scene, "temperature:celsius"));
+    assert_eq!(scene.find("chart:/fan/3").unwrap().area.width(), scene.plot.unwrap().width(), "as wide as the page");
+}
+
+#[test]
+fn any_number_of_fans_fits() {
+    let mut fixture = Fixture::new();
+    let one = fixture.readings.fans.pop().unwrap();
+    for count in [1, 2, 5, 9, 16, 30] {
+        fixture.readings.fans = (0..count).map(|index| Fan { id: format!("/fan/{index}"), ..one.clone() }).collect();
+        for size in [(WIDTH, HEIGHT), (1400.0, 900.0)] {
+            let scene = fixture.scene_in(sized(size.0, size.1), &on(COOLING));
+            let areas: Vec<_> =
+                scene.elements.iter().filter(|element| element.key.starts_with("chart:/fan")).map(|element| element.area).collect();
+            assert_eq!(areas.len(), count);
+            let plot = scene.plot.unwrap();
+            for (index, area) in areas.iter().enumerate() {
+                assert!(area.height() > 20.0 + 15.0 && area.width() > 40.0, "{count}: {area:?}");
+                assert!(area.left >= plot.left && area.right <= plot.right + 0.1 && area.bottom <= plot.bottom + 0.1, "{count}: {area:?}");
+                assert!(!areas[index + 1..].iter().any(|other| {
+                    other.left < area.right - 0.1 && area.left < other.right - 0.1 && other.top < area.bottom && area.top < other.bottom
+                }));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_mouse_reads_all_fans_at_one_moment() {
+    let fixture = Fixture::new();
+    let scene = fixture.scene(&on(COOLING));
+    let area = scene.find("chart:/fan/3").unwrap().area;
+    let now = charts(&scene).into_iter().map(String::from).collect::<Vec<_>>();
+    let then = fixture.scene(&State { mouse: Some((area.middle().0, area.bottom - 4.0)), ..on(COOLING) });
+    assert_ne!(now, charts(&then));
+    assert!(texts(&then).iter().any(|text| text.starts_with("Werte vor ")), "{:?}", texts(&then));
+}
+
+#[test]
+fn fans_are_switched_one_by_one() {
+    let mut fixture = Fixture::new();
+    let mut state = on(COOLING);
+    let is_on = |fixture: &Fixture, id: usize| fixture.scene(&on(COOLING)).find(&format!("fan:/fan/{id}")).unwrap().on;
+    assert_eq!([0, 1, 2].map(|id| is_on(&fixture, id)), [true, true, false], "those of the CPU by themselves");
+    assert!(matches!(click(&fixture, &mut state, "fan:/fan/2"), Effect::Perform(Action::Fan(id)) if id == "/fan/2"));
+    fixture.look.sections = vec![Section::Fans];
+    fixture.look.fans = look::List(vec!["/fan/2".into()]);
+    assert_eq!([0, 2].map(|id| is_on(&fixture, id)), [false, true]);
+    assert!(matches!(click(&fixture, &mut state, "fan:/fan/2"), Effect::Draw), "the last one stays on");
+    fixture.look.sections = vec![Section::Cpu];
+    assert_eq!([0, 2].map(|id| is_on(&fixture, id)), [false, false]);
+}
+
+#[test]
+fn a_fan_gets_another_name() {
+    let fixture = Fixture::new();
+    let mut state = on(COOLING);
+    let start = |state: &mut State| {
+        click(&fixture, state, "rename");
+        assert!(matches!(click(&fixture, state, "rename:/fan/3"), Effect::Draw));
+        assert_eq!(fixture.scene(state).find(NEW_NAME).unwrap().name, "Neuer Name: Gehäuse 1");
+    };
+    let write = |state: &mut State, text: &str| text.chars().for_each(|sign| drop(state.write(sign)));
+    let renamed =
+        |effect: Effect, name: &str| matches!(effect, Effect::Perform(Action::RenameFan(id, new)) if id == "/fan/3" && new == name);
+    let press = |state: &mut State, key: Key| state.key(key, &fixture.scene(state));
+
+    start(&mut state);
+    write(&mut state, "\r Vornx\u{8} links");
+    assert!(renamed(press(&mut state, Key::Enter), "Vorn links"));
+    assert!(state.rename.is_none());
+
+    // Without a letter and with escape, all stays as it is. The panel does not close.
+    start(&mut state);
+    assert!(matches!(press(&mut state, Key::Enter), Effect::Draw));
+    start(&mut state);
+    write(&mut state, "Hinten");
+    assert!(matches!(press(&mut state, Key::Escape), Effect::Draw));
+    assert!(state.rename.is_none());
+
+    // An empty one brings back the standard name. A click into the field does not end it, one beside it does.
+    start(&mut state);
+    write(&mut state, "\u{8}");
+    let scene = fixture.scene(&state);
+    state.press(middle(&scene, NEW_NAME), &scene, &fixture.look.order);
+    assert!(state.rename.is_some());
+    assert!(renamed(state.press((400.0, 200.0), &scene, &fixture.look.order), ""));
+
+    start(&mut state);
+    write(&mut state, &"W".repeat(40));
+    assert!(renamed(state.end_rename(), &"W".repeat(24)));
+    assert!(matches!(state.write('a'), Effect::None), "nothing is being renamed");
+}
+
+#[test]
+fn an_old_service_can_be_updated_from_the_fans() {
+    let mut fixture = Fixture::new();
+    fixture.service = Service::Outdated;
+    let scene = fixture.scene(&on(COOLING));
+    assert!(has(&scene, "sensors-update") && has(&scene, "rename"));
+    fixture.service = Service::Missing;
+    fixture.readings.sensors = None;
+    assert!(has(&fixture.scene(&on(COOLING)), "sensors"));
 }
 
 #[test]
@@ -765,7 +904,7 @@ fn a_dragged_tab_rearranges_the_devices() {
     assert!(matches!(follow(&mut state, &mut fixture, start.0 - 3.0), Effect::None), "maybe just a click");
     follow(&mut state, &mut fixture, start.0 - 250.0);
     use Device::*;
-    assert_eq!(fixture.devices(), [Cpu, Network, Disk, Gpu, Memory]);
+    assert_eq!(fixture.devices(), [Cpu, Network, Disk, Gpu, Memory, Cooling]);
     assert_eq!(state.shifts.iter().map(|shift| shift.0).collect::<Vec<_>>(), [Network, Disk], "they slide to their places");
     assert!(state.shifts.iter().all(|shift| shift.1 < 0.0));
     assert!(!state.animate(Instant::now() + MOVE_TIME) && state.shifts.is_empty());
@@ -781,7 +920,7 @@ fn a_dragged_tab_rearranges_the_devices() {
     assert_eq!(fixture.devices()[0], Memory);
     let Effect::Restore(order) = state.key(Key::Escape, &scene) else { panic!("not restored") };
     fixture.look.order = order;
-    assert_eq!(fixture.devices(), [Cpu, Network, Disk, Gpu, Memory]);
+    assert_eq!(fixture.devices(), [Cpu, Network, Disk, Gpu, Memory, Cooling]);
     assert!(state.lifted.is_none());
 }
 
@@ -1223,6 +1362,27 @@ fn every_page_can_be_drawn() {
     let unknown = |fixture: &mut Fixture| fixture.cpu_view = CpuView::Cores;
     scenes.push((Box::new(unknown), on(Page::Device(Device::Cpu))));
 
+    let at_fan = State { mouse: Some((420.0, 390.0)), ..on(COOLING) };
+    scenes.push((Box::new(|_| {}), at_fan));
+    scenes.push((Box::new(|_| {}), State { list: Some(List::Fans), hover: Some("rename:/fan/3".into()), ..on(COOLING) }));
+    let rename = |name: &str, is_old| Some(Rename { id: "/fan/3".into(), name: name.into(), is_old });
+    scenes.push((Box::new(|_| {}), State { rename: rename("Gehäuse 1", true), ..on(COOLING) }));
+    scenes.push((Box::new(|_| {}), State { rename: rename("Vorn lin", false), ..on(COOLING) }));
+    let all_tabs = |fixture: &mut Fixture| {
+        fixture.readings.power = Some(Power::OnBattery(Some(12.4)));
+        fixture.service = Service::Outdated;
+        fixture.readings.fans.truncate(2);
+    };
+    scenes.push((Box::new(all_tabs), on(COOLING)));
+    let many_fans = |fixture: &mut Fixture| {
+        let last = fixture.readings.fans.pop().unwrap();
+        fixture.readings.fans.extend((4..14).map(|index| {
+            let name = format!("Gehäuse {index} hinten oben");
+            Fan { id: format!("/fan/{index}"), name, place: index % 6, ..last.clone() }
+        }));
+    };
+    scenes.push((Box::new(many_fans), on(COOLING)));
+
     let scale = std::env::var("NETMET_PANEL_SCALE").map_or(1.0, |scale| scale.parse().unwrap());
     let (width, height) = ((WIDTH * scale) as usize, (HEIGHT * scale) as usize);
     let gap = 20;
@@ -1334,6 +1494,18 @@ fn long_values_do_not_run_into_anything() {
         check(&fixture, &on(Page::Device(Device::Power)));
     }
     fixture.look.temperature = TemperatureUnit::Fahrenheit;
+    fixture.readings.fans[3].name = "W".repeat(24);
+    for count in [1, 4, 6] {
+        for (sensors, service) in [(true, Service::Current), (true, Service::Outdated), (false, Service::Missing)] {
+            fixture.service = service;
+            fixture.readings.sensors = sensors.then(|| Sensors { cpu: Some(99.0), ..Default::default() });
+            let all = fixture.readings.fans.clone();
+            fixture.readings.fans.drain(..6 - count);
+            check(&fixture, &on(COOLING));
+            check(&fixture, &State { mouse: Some((420.0, 390.0)), ..on(COOLING) });
+            fixture.readings.fans = all;
+        }
+    }
     for count in [0, 1, 2, 4, 8] {
         fixture.readings.sensors = Some(Sensors { memory: vec![Some(99.0); count], ..Default::default() });
         for service in [Service::Missing, Service::Outdated, Service::Current] {

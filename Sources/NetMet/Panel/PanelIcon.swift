@@ -2,7 +2,7 @@ import AppKit
 
 /// The icons of the panel's controls, from Lucide (ISC). See licenses/icons.txt. The two overlapping squares are drawn like those of Windows.
 enum PanelIcon: CaseIterable {
-    case palette, ruler, pictureInPicture, settings, power, history, timer, chevronDown, check, grip, maximize, restore
+    case palette, ruler, pictureInPicture, settings, power, history, timer, chevronDown, check, grip, maximize, restore, pencil
 
     /// Lines on the same grid as in `Icon`.
     func path(in rect: NSRect, lineWidth: CGFloat) -> NSBezierPath {
@@ -22,6 +22,7 @@ enum PanelIcon: CaseIterable {
         case .timer: "M10 2 L14 2 M12 14 L15 11 M4 14 C4 18.42 7.58 22 12 22 C16.42 22 20 18.42 20 14 C20 9.58 16.42 6 12 6 C7.58 6 4 9.58 4 14 Z"
         case .chevronDown: "M6 9 L12 15 L18 9"
         case .check: "M20 6 L9 17 L4 12"
+        case .pencil: "M21.17 6.81 C22.27 5.71 22.28 3.93 21.17 2.83 C20.07 1.72 18.29 1.72 17.19 2.83 L3.84 16.17 C3.61 16.41 3.44 16.69 3.34 17 L2.02 21.36 C1.97 21.53 2.02 21.72 2.15 21.85 C2.28 21.98 2.47 22.03 2.64 21.98 L7 20.66 C7.31 20.56 7.6 20.39 7.83 20.16 Z M15 5 L19 9"
         case .maximize: "M5 3 L19 3 C20.1 3 21 3.9 21 5 L21 19 C21 20.1 20.1 21 19 21 L5 21 C3.9 21 3 20.1 3 19 L3 5 C3 3.9 3.9 3 5 3 Z"
         case .restore: "M5 8 L14 8 C15.1 8 16 8.9 16 10 L16 19 C16 20.1 15.1 21 14 21 L5 21 C3.9 21 3 20.1 3 19 L3 10 C3 8.9 3.9 8 5 8 Z M8 8 L8 5 C8 3.9 8.9 3 10 3 L19 3 C20.1 3 21 3.9 21 5 L21 14 C21 15.1 20.1 16 19 16 L16 16"
         case .grip: "M11 9 C11 9.55 11.45 10 12 10 C12.55 10 13 9.55 13 9 C13 8.45 12.55 8 12 8 C11.45 8 11 8.45 11 9 Z M18 9 C18 9.55 18.45 10 19 10 C19.55 10 20 9.55 20 9 C20 8.45 19.55 8 19 8 C18.45 8 18 8.45 18 9 Z M4 9 C4 9.55 4.45 10 5 10 C5.55 10 6 9.55 6 9 C6 8.45 5.55 8 5 8 C4.45 8 4 8.45 4 9 Z M11 15 C11 15.55 11.45 16 12 16 C12.55 16 13 15.55 13 15 C13 14.45 12.55 14 12 14 C11.45 14 11 14.45 11 15 Z M18 15 C18 15.55 18.45 16 19 16 C19.55 16 20 15.55 20 15 C20 14.45 19.55 14 19 14 C18.45 14 18 14.45 18 15 Z M4 15 C4 15.55 4.45 16 5 16 C5.55 16 6 15.55 6 15 C6 14.45 5.55 14 5 14 C4.45 14 4 14.45 4 15 Z"

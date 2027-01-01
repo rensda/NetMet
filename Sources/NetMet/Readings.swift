@@ -11,6 +11,8 @@ struct Readings {
     var gpu: GPUReading?
     var temperatures = Temperatures()
     var power: PowerReading?
+    /// Empty if this Mac has none.
+    var fans: [Fan] = []
     var loads = LoadHistories()
 }
 
@@ -19,6 +21,8 @@ struct LoadHistories {
     var memory = LoadHistory()
     var gpu = LoadHistory()
     var videoMemory = LoadHistory()
+    /// The most recent speeds of every fan by its ID, oldest first.
+    var fans: [String: [Double]] = [:]
 }
 
 extension Readings {
@@ -28,6 +32,10 @@ extension Readings {
         loads.memory.append(memory?.share)
         loads.gpu.append(gpu?.load)
         loads.videoMemory.append(gpu?.memory?.share)
+        for fan in fans {
+            guard let rpm = fan.rpm else { continue }
+            loads.fans[fan.id] = Array(((loads.fans[fan.id] ?? []) + [rpm]).suffix(RateHistory.capacity))
+        }
     }
 }
 

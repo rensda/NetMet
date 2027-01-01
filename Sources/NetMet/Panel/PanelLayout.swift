@@ -4,7 +4,7 @@ import AppKit
 struct PanelLayout {
     /// Of the whole panel, with its border.
     let size: NSSize
-    /// How many adapters or disks the list of the device has.
+    /// How many adapters, disks or fans the list of the device has.
     let sources: Int
 
     static let standard = PanelLayout(size: PanelScene.size, sources: 0)
@@ -51,6 +51,7 @@ struct PanelLayout {
         case .disk: [96, 264, 174]
         case .cpu: [136, 182, 216]
         case .gpu, .memory: [184, 176, 174]
+        case .cooling: [172, 192, 170]
         case .power: [208, 176, 150]
         }
         let stretch = (contentWidth + gap) / (widths.reduce(0, +) + CGFloat(widths.count) * gap)

@@ -12,6 +12,11 @@ enum PanelAxis {
         return steps.first { value <= $0 * (1 + 1e-9) } ?? 10 * power
     }
 
+    /// For a fan: the next step of 500 that is not below `peak`.
+    static func speed(peak: Double) -> Double {
+        max(500, (peak / 500).rounded(.up) * 500)
+    }
+
     struct RateScale: Equatable {
         /// At the edge of the chart, in bytes per second and in the unit of the axis.
         var bytesPerSecond: Double
@@ -158,6 +163,15 @@ struct PanelChart {
             if let total = state.readings.memory?.total {
                 let gigabytes = Double(total) / Double(1 << 30)
                 right = Axis(unit: "GB", labels: (0...4).map { text((gigabytes * Double(4 - $0) / 4 * 10).rounded() / 10) })
+            }
+        case .cooling:
+            // Every fan has a chart and a scale of its own, see `PanelCooling`.
+            left = Axis(unit: RPMFormatter.unit, labels: [])
+            series = state.readings.fans.enumerated().map { index, fan in
+                let speeds = samples.map { index < $0.fans.count ? $0.fans[index] : nil }
+                let scale = PanelAxis.speed(peak: (index < extremes.fans.count ? extremes.fans[index] : nil)?.upperBound ?? 0)
+                let name = state.settings.fans.name(of: fan)
+                return Series(name: name, label: name, shares: speeds.map { $0.map { $0 / scale } }, value: { state.speed(speeds[$0]) })
             }
         case .power:
             let watts = samples.map(\.power)
