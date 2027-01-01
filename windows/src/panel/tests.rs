@@ -8,7 +8,11 @@ use crate::gpu::Gpu;
 use crate::health::{Drives, Health};
 use crate::history::{Excerpt, GpuSample, History, Sample};
 use crate::language::{Language, tr};
-use crate::look::{self, Choice, Colors, CpuView, Design, DiskView, Graph, Layout, Look, Refresh, Section, TimeRange, VideoMemoryUnit};
+use crate::links::{Frames, LinkSample, Packets, Wifi};
+use crate::look::{
+    self, Choice, Colors, CpuHeat, CpuView, Design, DiskView, Graph, Layout, Look, NetworkView, Refresh, Section, TimeRange,
+    VideoMemoryUnit,
+};
 use crate::measure::{BandwidthUnit, Battery, ByteCounters, Formatter, Memory, Power, Rate, TemperatureUnit};
 use crate::sensors::{Sensors, Service};
 use crate::sources::{Adapter, Disk};
@@ -21,6 +25,8 @@ struct Fixture {
     look: Look,
     refresh: Refresh,
     cpu_view: CpuView,
+    cpu_heat: CpuHeat,
+    network_view: NetworkView,
     disk_view: DiskView,
     has_threads: bool,
     adapters: Vec<Adapter>,
@@ -71,11 +77,12 @@ impl Fixture {
             history.push(Sample {
                 time: x,
                 network: Some(network),
+                links: Vec::new(),
                 disk: Some(disk),
                 cpu: Some(0.06 + 0.04 * noise + 0.4 * peak(23.0, 3.0)),
                 cores: Vec::new(),
-                cpu_temperature: Some(82.0 + 7.0 * (x / 60.0) + 3.0 * peak(24.0, 6.0)),
-                board_temperature: Some(38.0),
+                cpu_temperature: Some(54.0 + 5.0 * (x / 60.0) + 3.0 * peak(24.0, 6.0)),
+                package_temperature: Some(82.0 + 7.0 * (x / 60.0) + 3.0 * peak(24.0, 6.0)),
                 fans: [2850.0, 1180.0, 0.0, 820.0, 790.0, 640.0]
                     .map(|speed| (speed * (1.0 + 0.01 * noise + if speed > 2000.0 { 0.0 } else { 0.35 * peak(28.0, 9.0) })) as f32)
                     .to_vec(),
@@ -97,13 +104,19 @@ impl Fixture {
         let name = "NVIDIA GeForce RTX 4070".to_string();
         readings.gpus =
             vec![Gpu { id: GPU, name, load: Some(0.01), memory: Some(gigabytes(2.9, 12)), temperature: Some(45.0), fan: Some(0.0) }];
-        readings.sensors = Some(Sensors { cpu: Some(89.0), board: Some(38.0), memory: vec![Some(41.3), Some(42.6)], ..Default::default() });
+        readings.sensors = Some(Sensors {
+            cpu: Some(59.0),
+            package: Some(89.0),
+            has_package: true,
+            memory: vec![Some(41.3), Some(42.6)],
+            fans: Vec::new(),
+        });
         let adapter = |name: &str, description: &str, is_connected| Adapter {
             id: name.to_lowercase(),
             name: name.into(),
             description: description.into(),
             is_connected,
-            counters: ByteCounters::default(),
+            ..Default::default()
         };
         let disk = |number: u32, name: &str| Disk { id: number.to_string(), name: name.into(), number, counters: ByteCounters::default() };
         Self {
@@ -112,6 +125,8 @@ impl Fixture {
             look: Look { design: Design::Tiles, ..look(Section::ALL.iter().map(|section| section.0).collect()) },
             refresh: Refresh::One,
             cpu_view: CpuView::Total,
+            cpu_heat: CpuHeat::Cpu,
+            network_view: NetworkView::Bandwidth,
             disk_view: DiskView::Traffic,
             has_threads: false,
             adapters: vec![
@@ -146,12 +161,13 @@ impl Fixture {
             history.push(Sample {
                 time: x,
                 network: Some(rate),
+                links: Vec::new(),
                 disk: Some(rate),
                 cpu: Some(0.06 + 0.06 * noise + 0.5 * busy),
                 cores: Vec::new(),
                 drives: vec![(44.0 + 9.0 * busy) as f32, 41.0],
                 cpu_temperature: Some(60.0 + 3.0 * (x / 300.0).sin() + 15.0 * busy),
-                board_temperature: Some(38.0),
+                package_temperature: Some(68.0 + 4.0 * (x / 300.0).sin() + 18.0 * busy),
                 fans: vec![2850.0, (900.0 + 500.0 * busy) as f32],
                 memory: Some(0.43 + 0.05 * (x / 500.0).sin()),
                 modules: vec![Some((40.0 + 3.0 * busy) as f32), Some((44.0 + 4.0 * busy) as f32)],
@@ -183,6 +199,37 @@ impl Fixture {
         self
     }
 
+    /// Shows how well Ethernet and Wi-Fi work, with a bad phase of the latter.
+    fn with_quality(mut self) -> Self {
+        let span = self.history.range.seconds();
+        for sample in &mut self.history.samples {
+            let x = sample.time / span * 60.0;
+            let noise = 0.5 + 0.5 * (x * 1.9).sin() * (x * 0.7).cos();
+            let bad = (-((x % 60.0 - 38.0) / 5.0).powi(2)).exp();
+            let ethernet = LinkSample { id: "ethernet".into(), packets: 900, lost: u32::from(sample.time == 20.0), ..Default::default() };
+            let wifi = LinkSample {
+                id: "wlan".into(),
+                packets: 1000,
+                lost: (30.0 * bad) as u32,
+                errors: (4.0 * bad).round() as u32,
+                frames: 500,
+                repeated: Some((25.0 + 20.0 * noise + 150.0 * bad) as u32),
+                signal: Some((-56.0 - 3.0 * noise - 18.0 * bad) as f32),
+            };
+            sample.links = vec![ethernet, wifi];
+        }
+        for (adapter, speeds) in self.adapters.iter_mut().zip([(2_500_000_000, 2_500_000_000), (1_201_000_000, 864_800_000)]) {
+            (adapter.receive_speed, adapter.send_speed) = (Some(speeds.0), Some(speeds.1));
+        }
+        self.adapters[0].packets = Packets { received_lost: 12, sent_lost: 3, ..Default::default() };
+        self.adapters[1].packets =
+            Packets { received_lost: 1_284, sent_lost: 31, received_errors: 187, sent_errors: 4, ..Default::default() };
+        let frames = Some(Frames { sent: 2_418_007, repeated: 184_221 });
+        self.adapters[1].wifi = Some(Wifi { signal: Some(-57.0), frames, ..Default::default() });
+        self.network_view = NetworkView::Quality;
+        self
+    }
+
     /// Memory modules with these temperatures, which were a little lower before.
     fn set_modules(&mut self, modules: &[Option<f64>]) {
         for sample in &mut self.history.samples {
@@ -204,6 +251,8 @@ impl Fixture {
             formatter: GERMAN.with(|formatter| *formatter),
             refresh: self.refresh,
             cpu_view: self.cpu_view,
+            cpu_heat: self.cpu_heat,
+            network_view: self.network_view,
             disk_view: self.disk_view,
             drives: &self.drives,
             has_threads: self.has_threads,
@@ -366,7 +415,7 @@ fn a_higher_panel_shows_more_of_a_long_list() {
     for index in 0..4 {
         let name = format!("Ethernet {index}");
         let (id, description) = (name.clone(), "USB".into());
-        fixture.adapters.push(Adapter { id, name, description, is_connected: false, counters: Default::default() });
+        fixture.adapters.push(Adapter { id, name, description, is_connected: false, ..Default::default() });
     }
     let state = on(Page::Device(Device::Network));
     for (height, overflow) in [(HEIGHT, 120.0), (HEIGHT + 100.0, 70.0), (HEIGHT + 256.0, 0.0), (1000.0, 0.0)] {
@@ -489,6 +538,8 @@ fn every_setting_can_be_reached() {
             all::<TimeRange>("range"),
             all::<CpuView>("view"),
             all::<Language>("language"),
+            all::<CpuHeat>("heat"),
+            all::<NetworkView>("view"),
             all::<DiskView>("disk-view"),
         ]
         .concat(),
@@ -519,7 +570,7 @@ fn what_the_device_lacks_is_not_there() {
         assert!(!has(&system, key), "{key}");
     }
     let cpu = fixture.scene(&on(Page::Device(Device::Cpu)));
-    for key in ["sensors", "value:Temperatur", "value:Mainboard", "temperature:celsius"] {
+    for key in ["sensors", "value:Temperatur", "value:CPU", "value:CPU Package", "heat:package", "temperature:celsius"] {
         assert!(!has(&cpu, key), "{key}");
     }
     assert!(!has(&fixture.scene(&on(Page::Units)), "vram:percent"));
@@ -577,11 +628,24 @@ fn charts(scene: &Scene) -> Vec<&str> {
 fn every_fan_has_a_line_of_its_own() {
     let mut fixture = Fixture::new();
     let scene = fixture.scene(&on(COOLING));
-    let names = ["CPU", "GPU", "Mainboard", "SSD", "AIO-Pumpe", "CPU-Lüfter", "Grafikkarte", "Gehäuse 1", "Gehäuse 2", "Gehäuse 3"];
+    let names = [
+        "CPU",
+        "CPU Package",
+        "GPU",
+        "SSD",
+        "RAM 1",
+        "RAM 2",
+        "AIO-Pumpe",
+        "CPU-Lüfter",
+        "Grafikkarte",
+        "Gehäuse 1",
+        "Gehäuse 2",
+        "Gehäuse 3",
+    ];
     let found: Vec<_> = charts(&scene).into_iter().map(|name| name.split(": ").next().unwrap().to_string()).collect();
     assert_eq!(found, names);
     assert!(charts(&scene).contains(&"Grafikkarte: steht"));
-    assert_eq!(scene.find("tab:cooling").unwrap().name, "Kühlung: 89°, 1.180");
+    assert_eq!(scene.find("tab:cooling").unwrap().name, "Kühlung: 59°, 1.180");
     for id in 0..6 {
         let [line, name, switch] = ["chart", "rename", "fan"].map(|kind| scene.find(&format!("{kind}:/fan/{id}")).unwrap().visible());
         assert_eq!((line.left, line.right), (21.0, WIDTH - 21.0), "over the whole width");
@@ -601,15 +665,41 @@ fn every_fan_has_a_line_of_its_own() {
 }
 
 #[test]
+fn the_cooling_page_shows_every_memory_module() {
+    let mut fixture = Fixture::new();
+    let page = on(COOLING);
+    for count in [0, 1, 2, 3, 4, 8] {
+        let modules: Vec<_> = (0..count).map(|index| (index != 2).then_some(40.0 + index as f64)).collect();
+        fixture.set_modules(&modules);
+        let scene = fixture.scene(&page);
+        let tiles: Vec<_> = scene.elements.iter().filter(|element| element.key.starts_with("chart:RAM")).collect();
+        assert_eq!(tiles.len(), count);
+        if count == 1 {
+            assert_eq!(tiles[0].name, "RAM: 40 °C");
+        }
+        if count > 2 {
+            assert_eq!([&tiles[0].name, &tiles[2].name], ["RAM 1: 40 °C", "RAM 3: –"]);
+        }
+        let gpu = scene.find("chart:GPU").unwrap().area;
+        let fan = scene.find("chart:/fan/0").unwrap().area;
+        for (index, tile) in tiles.iter().enumerate() {
+            assert!(tile.area.left >= 21.0 && tile.area.right <= WIDTH - 21.0, "{count}: {:?}", tile.area);
+            assert!(tile.area.top > gpu.bottom && tile.area.bottom < fan.top, "{count}: {:?}", tile.area);
+            assert!(tiles[..index].iter().all(|other| other.area.cut(&tile.area).is_empty()), "{count}: {index}");
+        }
+    }
+}
+
+#[test]
 fn any_number_of_fans_fits() {
     let mut fixture = Fixture::new();
     let one = fixture.readings.fans.pop().unwrap();
-    for count in [1, 2, 7, 9, 16, 30] {
+    for count in [1, 2, 7, 8, 9, 16, 30] {
         fixture.readings.fans = (0..count).map(|index| Fan { id: format!("/fan/{index}"), ..one.clone() }).collect();
         for (width, height) in [(WIDTH, HEIGHT), (WIDTH, LOWEST), (1400.0, 900.0)] {
             let mut state = on(COOLING);
             let scene = fixture.scene_in(sized(width, height), &state);
-            assert_eq!(scene.column_overflow > 0.0, count > if height > 800.0 { 16 } else { 9 }, "{count}: {height}");
+            assert_eq!(scene.column_overflow > 0.0, count > if height > 800.0 { 15 } else { 8 }, "{count}: {height}");
             let areas: Vec<_> = (0..count).map(|index| scene.find(&format!("chart:/fan/{index}")).unwrap().area).collect();
             assert!(areas.iter().all(|area| (36.0..=96.0).contains(&area.height())), "{count}: {areas:?}");
             assert!(areas.windows(2).all(|pair| (pair[0].bottom - pair[1].top).abs() < 0.01), "one below the other");
@@ -629,7 +719,7 @@ fn the_mouse_reads_all_fans_at_one_moment() {
     let fixture = Fixture::new();
     let scene = fixture.scene(&on(COOLING));
     let now = charts(&scene).into_iter().map(String::from).collect::<Vec<_>>();
-    for key in ["chart:/fan/3", "chart:CPU"] {
+    for key in ["chart:/fan/3", "chart:CPU", "chart:RAM 2"] {
         let area = scene.find(key).unwrap().area;
         let then = fixture.scene(&State { mouse: Some((area.middle().0 + 30.0, area.middle().1)), ..on(COOLING) });
         assert_ne!(now, charts(&then), "{key}");
@@ -758,7 +848,7 @@ fn an_old_service_can_be_updated_from_the_fans() {
     fixture.service = Service::Outdated;
     let scene = fixture.scene(&on(COOLING));
     let link = scene.find("sensors-update").unwrap().area;
-    for key in ["chart:Mainboard", "chart:/fan/0"] {
+    for key in ["chart:GPU", "chart:/fan/0"] {
         assert!(link.cut(&scene.find(key).unwrap().area).is_empty(), "{key}");
     }
     fixture.service = Service::Missing;
@@ -916,13 +1006,7 @@ fn many_adapters_scroll() {
     let mut fixture = Fixture::new();
     for index in 0..4 {
         let name = format!("Ethernet {index} mit einem sehr langen Namen");
-        fixture.adapters.push(Adapter {
-            id: name.clone(),
-            name,
-            description: "USB".into(),
-            is_connected: false,
-            counters: Default::default(),
-        });
+        fixture.adapters.push(Adapter { id: name.clone(), name, description: "USB".into(), is_connected: false, ..Default::default() });
     }
     let mut state = on(Page::Device(Device::Network));
     let scene = fixture.scene(&state);
@@ -951,11 +1035,11 @@ fn a_low_panel_scrolls_between_tabs_and_buttons() {
     let layout = |state: &State| scene(&fixture.facts(), state, low(400.0), &|text, size, _| text.chars().count() as f32 * size * 0.5);
     let before = layout(&state);
     assert_eq!(before.page_overflow, 247.0);
-    assert!(before.find("section:power").is_none() && before.find("section:boardTemperature").unwrap().visible().is_empty());
+    assert!(before.find("section:power").is_none() && before.find("section:packageTemperature").unwrap().visible().is_empty());
     assert_eq!(before.find("quit").unwrap().area.bottom, 392.0);
     state.wheel((300.0, 300.0), -100.0, &before);
     let after = layout(&state);
-    assert_eq!(after.find("section:boardTemperature").unwrap().visible().height(), 32.0);
+    assert_eq!(after.find("section:packageTemperature").unwrap().visible().height(), 32.0);
     assert_eq!(after.find("tab:cpu").unwrap().area, before.find("tab:cpu").unwrap().area);
 }
 
@@ -964,13 +1048,7 @@ fn the_list_of_adapters_can_be_used_on_a_low_panel() {
     let mut fixture = Fixture::new();
     for index in 0..4 {
         let name = format!("Ethernet {index}");
-        fixture.adapters.push(Adapter {
-            id: name.clone(),
-            name,
-            description: "USB".into(),
-            is_connected: false,
-            counters: Default::default(),
-        });
+        fixture.adapters.push(Adapter { id: name.clone(), name, description: "USB".into(), is_connected: false, ..Default::default() });
     }
     for height in [400.0, 492.0, 545.0] {
         let layout = |state: &State| scene(&fixture.facts(), state, low(height), &|text, size, _| text.chars().count() as f32 * size * 0.5);
@@ -1149,16 +1227,16 @@ fn a_dragged_tab_takes_only_its_own_segment_along() {
     state.press(middle(&scene, "tab:memory"), &scene, &Order::default());
     let Effect::Arrange(order) = state.move_mouse((0.0, 50.0), &scene, &fixture.devices(), 4.0) else { panic!() };
     use crate::segments::Segment::*;
-    let mut groups = [[Network], [Temperature], [Board], [Memory]];
+    let mut groups = [[Network], [Temperature], [Fans], [Memory]];
     order.sort(&mut groups, |group| group);
-    assert_eq!(groups, [[Memory], [Network], [Temperature], [Board]]);
+    assert_eq!(groups, [[Memory], [Network], [Temperature], [Fans]]);
 }
 
 #[test]
 fn a_tab_that_comes_back_changes_nothing() {
     let mut fixture = Fixture::new();
     fixture.readings.power = Some(Power::OnBattery(Some(12.4)));
-    for chosen in [Order::default(), Order::starting_with(&[crate::segments::Segment::Board])] {
+    for chosen in [Order::default(), Order::starting_with(&[crate::segments::Segment::Temperature])] {
         fixture.look.order = chosen.clone();
         let mut state = on(Page::Device(Device::Network));
         let scene = fixture.scene(&state);
@@ -1380,6 +1458,97 @@ fn the_cooling_page_shows_the_warmest_drive() {
 }
 
 #[test]
+fn the_chart_shows_the_chosen_temperature() {
+    let mut fixture = Fixture::new();
+    let mut state = on(Page::Device(Device::Cpu));
+    let scene = fixture.scene(&state);
+    let (first, last) = (scene.find("heat:cpu").unwrap(), scene.find("heat:package").unwrap());
+    assert!(first.on && !last.on && last.name == "Temperatur: CPU Package");
+    assert!(first.area.left > scene.find("view:cores").unwrap().area.right && last.area.right < scene.find("range").unwrap().area.left);
+    assert_eq!(scene.find("value:CPU").unwrap().name, "CPU: 59 °C");
+    assert_eq!(scene.find("value:CPU Package").unwrap().name, "CPU Package: 89 °C");
+    assert!(scene.find("extremes").unwrap().name.ends_with("Temperatur: Minimum 54 °C, Maximum 59 °C"));
+    let effect = click(&fixture, &mut state, "heat:package");
+    assert!(matches!(effect, Effect::Perform(Action::CpuHeat(CpuHeat::Package))), "{effect:?}");
+    fixture.cpu_heat = CpuHeat::Package;
+    let scene = fixture.scene(&state);
+    assert!(scene.find("heat:package").unwrap().on);
+    assert!(scene.find("extremes").unwrap().name.ends_with("Package: Minimum 82 °C, Maximum 89 °C"));
+    // The charts of the cores have no temperature.
+    fixture.cpu_view = CpuView::Cores;
+    assert!(!has(&fixture.scene(&state), "heat:cpu"));
+
+    // A processor with a single temperature, or a service that only knows one.
+    fixture.cpu_view = CpuView::Total;
+    fixture.readings.sensors = Some(Sensors { cpu: Some(59.0), ..Default::default() });
+    let scene = fixture.scene(&state);
+    for key in ["heat:cpu", "heat:package", "value:CPU Package", "section:packageTemperature"] {
+        assert!(!has(&scene, key), "{key}");
+    }
+    assert_eq!(scene.find("value:Temperatur").unwrap().name, "Temperatur: 59 °C");
+    assert!(scene.find("extremes").unwrap().name.ends_with("Temperatur: Minimum 54 °C, Maximum 59 °C"));
+}
+
+#[test]
+fn the_network_can_show_how_well_it_works() {
+    let mut fixture = Fixture::new().with_quality();
+    fixture.network_view = NetworkView::Bandwidth;
+    let mut state = on(Page::Device(Device::Network));
+    assert!(!has(&fixture.scene(&state), "link:wlan:signal"));
+    let effect = click(&fixture, &mut state, "view:quality");
+    assert!(matches!(effect, Effect::Perform(Action::NetworkView(NetworkView::Quality))), "{effect:?}");
+    fixture.network_view = NetworkView::Quality;
+    let scene = fixture.scene(&state);
+    let name = |scene: &Scene, key: &str| scene.find(key).unwrap_or_else(|| panic!("no {key}")).name.clone();
+    assert_eq!(name(&scene, "link:ethernet"), "Ethernet: Link 2,5 Gbit/s");
+    assert_eq!(name(&scene, "link:wlan"), "WLAN: Link ↓ 1,2 Gbit/s  ↑ 864,8 Mbit/s");
+    assert_eq!(name(&scene, "link:ethernet:loss"), "Paketverlust: < 0,01 %, ↓ 12  ↑ 3");
+    assert_eq!(name(&scene, "link:wlan:signal"), "Signal: −57 dBm, −76 bis −56");
+    assert!(name(&scene, "link:wlan:repeated").ends_with(", ↑ 184.221"));
+    assert!(!has(&scene, "link:ethernet:signal"), "a cable has no signal");
+    assert!(!has(&scene, "link:tailscale"), "not connected");
+    assert!(has(&scene, "adapter:wlan") && has(&scene, "value:Upload"), "the settings stay");
+
+    // The mouse reads all values of the same moment.
+    let plot = scene.find("link:wlan:signal").unwrap().area;
+    state.mouse = Some((plot.left + plot.width() * 38.0 / 60.0, plot.middle().1));
+    let marked = fixture.scene(&state);
+    assert!(name(&marked, "link:wlan:signal").starts_with("Signal: −76 dBm"), "{}", name(&marked, "link:wlan:signal"));
+    assert!(name(&marked, "link:wlan:errors").starts_with("Fehler: 4,"));
+    assert!(texts(&marked).contains(&"Werte vor 22 s"), "{:?}", texts(&marked));
+}
+
+#[test]
+fn a_driver_without_these_values_gets_a_dash() {
+    let mut fixture = Fixture::new().with_quality();
+    fixture.adapters[1].wifi = Some(Wifi::default());
+    for link in fixture.history.samples.iter_mut().flat_map(|sample| &mut sample.links) {
+        (link.repeated, link.signal) = (None, None);
+    }
+    let scene = fixture.scene(&on(Page::Device(Device::Network)));
+    assert_eq!(scene.find("link:wlan:repeated").unwrap().name, "Wiederholt: –, nicht gemeldet");
+    assert_eq!(scene.find("link:wlan:signal").unwrap().name, "Signal: –");
+}
+
+#[test]
+fn the_quality_says_when_there_is_no_adapter_or_no_room() {
+    let mut fixture = Fixture::new().with_quality();
+    for index in 2..9 {
+        let name = format!("Ethernet {index}");
+        fixture.adapters.push(Adapter { id: name.clone(), name, is_connected: true, ..Default::default() });
+    }
+    let state = on(Page::Device(Device::Network));
+    let blocks = |scene: &Scene| scene.elements.iter().filter(|element| element.key.ends_with(":loss")).count();
+    let scene = fixture.scene(&state);
+    assert_eq!(blocks(&scene), 3);
+    assert!(texts(&scene).contains(&"6 weitere bei größerem Fenster"));
+    assert_eq!(blocks(&fixture.scene_in(sized(1000.0, 1300.0), &state)), 9);
+    fixture.adapters.iter_mut().for_each(|adapter| adapter.is_connected = false);
+    let scene = fixture.scene(&state);
+    assert!(has(&scene, "no-link") && blocks(&scene) == 0);
+}
+
+#[test]
 fn every_core_has_a_chart() {
     let state = on(Page::Device(Device::Cpu));
     let mut fixture = Fixture::new().with_cores(8);
@@ -1542,7 +1711,7 @@ fn everything_is_translated() {
     const SAME: &str = "Design Icons Icon Graph Standard Orange Pink Indigo Overlay System Version Updates Upload Download Ethernet WLAN Tailscale \
                         Intel Wi-Fi Controller Samsung SSD PRO WD Blue NVIDIA GeForce RTX CPU GPU RAM VRAM Mainboard Thread Minimum Maximum Min Max \
                         Celsius Fahrenheit Serif Bahnschrift DIN Calibri Verdana Trebuchet MS Lucide Deutsch English Alt \
-                        kbit Mbit Gbit kB MB GB TB NetMet PawnIO";
+                        Package Link Signal dBm kbit Mbit Gbit kB MB GB TB NetMet PawnIO";
     let fixture = |change: fn(&mut Fixture)| {
         let mut fixture = Fixture::new();
         for (index, fan) in fixture.readings.fans.iter_mut().enumerate() {
@@ -1573,7 +1742,6 @@ fn everything_is_translated() {
         fixture(|fixture| fixture.set_modules(&[Some(41.0), None, Some(42.0)])),
         fixture(|fixture| {
             fixture.set_modules(&[Some(41.0)]);
-            fixture.readings.sensors.as_mut().unwrap().board_sensor = Some("#1".into());
             *fixture = Fixture {
                 look: fixture.look.clone(),
                 readings: std::mem::replace(&mut fixture.readings, Fixture::new().readings),
@@ -1582,6 +1750,22 @@ fn everything_is_translated() {
         }),
         fixture(|fixture| fixture.readings.memory = None),
         fixture(|fixture| fixture.disk_view = DiskView::Health),
+        fixture(|fixture| fixture.cpu_heat = CpuHeat::Package),
+        fixture(|fixture| fixture.readings.sensors = Some(Sensors { cpu: Some(59.0), ..Default::default() })),
+        fixture(|_| {}).with_quality(),
+        {
+            let mut fixture = fixture(|_| {}).with_quality();
+            fixture.adapters[1].wifi = Some(Wifi::default());
+            for index in 2..20 {
+                let name = index.to_string();
+                fixture.adapters.push(Adapter { id: name.clone(), name, is_connected: true, ..Default::default() });
+            }
+            fixture
+        },
+        fixture(|fixture| {
+            fixture.network_view = NetworkView::Quality;
+            fixture.adapters.iter_mut().for_each(|adapter| adapter.is_connected = false);
+        }),
         fixture(|fixture| {
             fixture.look.temperature = TemperatureUnit::Fahrenheit;
             fixture.disk_view = DiskView::Health;
@@ -1740,13 +1924,7 @@ fn every_page_can_be_drawn() {
         fixture.look.layout = Layout::Combined;
         for index in 2..6 {
             let name = format!("Ethernet {index}");
-            fixture.adapters.push(Adapter {
-                id: name.clone(),
-                name,
-                description: "USB".into(),
-                is_connected: true,
-                counters: Default::default(),
-            });
+            fixture.adapters.push(Adapter { id: name.clone(), name, description: "USB".into(), is_connected: true, ..Default::default() });
         }
     };
     scenes.push((Box::new(crowded), on(Page::Device(Device::Network))));
@@ -1778,6 +1956,24 @@ fn every_page_can_be_drawn() {
     scenes.push((Box::new(many), on(Page::Device(Device::Cpu))));
     let unknown = |fixture: &mut Fixture| fixture.cpu_view = CpuView::Cores;
     scenes.push((Box::new(unknown), on(Page::Device(Device::Cpu))));
+
+    let package = |fixture: &mut Fixture| fixture.cpu_heat = CpuHeat::Package;
+    scenes.push((Box::new(package), State { mouse: Some((300.0, 300.0)), ..on(Page::Device(Device::Cpu)) }));
+    let hot = |fixture: &mut Fixture| {
+        fixture.look.temperature = TemperatureUnit::Fahrenheit;
+        fixture.cpu_heat = CpuHeat::Package;
+    };
+    scenes.push((Box::new(hot), on(Page::Device(Device::Cpu))));
+    let single = |fixture: &mut Fixture| fixture.readings.sensors = Some(Sensors { cpu: Some(59.0), ..Default::default() });
+    scenes.push((Box::new(single), on(Page::Device(Device::Cpu))));
+    let quality = |fixture: &mut Fixture| *fixture = Fixture { dark: fixture.dark, ..Fixture::new().with_quality() };
+    scenes.push((Box::new(quality), on(Page::Device(Device::Network))));
+    scenes.push((Box::new(quality), State { mouse: Some((400.0, 375.0)), ..on(Page::Device(Device::Network)) }));
+    let only_wifi = move |fixture: &mut Fixture| {
+        quality(fixture);
+        fixture.adapters[0].is_connected = false;
+    };
+    scenes.push((Box::new(only_wifi), on(Page::Device(Device::Network))));
 
     let at_fan = State { mouse: Some((420.0, 390.0)), ..on(COOLING) };
     scenes.push((Box::new(|_| {}), at_fan));
@@ -1816,6 +2012,13 @@ fn every_page_can_be_drawn() {
     scenes.push((Box::new(move |fixture| hide(fixture, 6)), on(COOLING)));
     scenes.push((Box::new(full_board), State { hover: Some("rename:/fan/1".into()), ..on(COOLING) }));
 
+    let four = |fixture: &mut Fixture| {
+        fixture.set_modules(&[Some(41.3), None, Some(42.6), Some(80.2)]);
+        fixture.look.temperature = TemperatureUnit::Fahrenheit;
+    };
+    scenes.push((Box::new(four), State { mouse: Some((420.0, 390.0)), ..on(COOLING) }));
+    let eight = |fixture: &mut Fixture| fixture.set_modules(&(0..8).map(|index| Some(40.0 + 3.0 * f64::from(index))).collect::<Vec<_>>());
+    scenes.push((Box::new(eight), on(COOLING)));
     let health = |fixture: &mut Fixture| fixture.disk_view = DiskView::Health;
     scenes.push((Box::new(health), on(DISK)));
     let failing = |fixture: &mut Fixture| {
@@ -1942,6 +2145,9 @@ fn check_long_values() {
             }
         }
     }
+    let quality = Fixture::new().with_quality();
+    check(&quality, &on(Page::Device(Device::Network)));
+    check(&quality, &State { mouse: Some((400.0, 375.0)), ..on(Page::Device(Device::Network)) });
     let mut fixture = Fixture::new();
     for power in [Power::PluggedIn(Some(136.2)), Power::PluggedIn(Some(0.0)), Power::PluggedIn(Some(-36.2)), Power::OnBattery(Some(112.4))]
     {
@@ -1971,6 +2177,8 @@ fn check_long_values() {
             check(&fixture, &on(Page::Device(Device::Memory)));
             check(&fixture, &State { mouse: Some((300.0, 300.0)), ..on(Page::Device(Device::Memory)) });
             check(&fixture, &on(Page::Device(Device::Cpu)));
+            check(&fixture, &on(COOLING));
+            check(&fixture, &State { mouse: Some((420.0, 390.0)), ..on(COOLING) });
         }
     }
 }

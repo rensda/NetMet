@@ -32,7 +32,7 @@
               <RegistryValue Root="HKCU" Key="Software\NetMet" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
               <File Id="NetMet.exe" Name="NetMet.exe" Source="$(var.Build)/NetMet.exe" />
               <File Id="WinSparkle.dll" Name="WinSparkle.dll" Source="$(var.Build)/WinSparkle.dll" />
-              <!-- Only runs once the user sets up the service for the temperature of CPU, mainboard and memory in the menu. -->
+              <!-- Only runs once the user sets up the service for the temperature of CPU and memory in the menu. -->
               <File Id="NetMetSensors.exe" Name="NetMetSensors.exe" Source="$(var.Build)/NetMetSensors.exe" />
               <File Id="PawnIO_setup.exe" Name="PawnIO_setup.exe" Source="$(var.Build)/PawnIO_setup.exe" />
               <File Id="LICENSE.txt" Name="LICENSE.txt" Source="$(var.Build)/LICENSE.txt" />

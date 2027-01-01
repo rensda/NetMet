@@ -15,7 +15,7 @@ Bandbreite = Bandwidth
 CPU-Temperatur = CPU temperature
 GPU-Temperatur = GPU temperature
 RAM-Temperatur = RAM temperature
-Mainboard-Temperatur = Mainboard temperature
+CPU-Package-Temperatur = CPU package temperature
 Lüfter = Fans
 Strom in Watt = Power in watts
 
@@ -154,6 +154,23 @@ Riegel {} = Module {}
 Kein Riegel erkannt = No module found
 Sensor „{}“ = Sensor “{}”
 
+# Quality of the network
+Qualität = Quality
+Paketverlust = Packet loss
+Anteil der Pakete, die der Adapter verworfen hat = Share of the packets that the adapter has dropped
+Fehler = Errors
+Pakete, die beschädigt waren oder sich nicht senden ließen = Packets that were damaged or could not be sent
+Wiederholt = Repeated
+Anteil der WLAN-Pakete, die mehr als einen Versuch brauchten = Share of the Wi-Fi packets that needed more than one attempt
+nicht gemeldet = not reported
+Empfangsstärke: je näher an 0, desto besser = Signal strength: the closer to 0, the better
+immer {} = always {}
+{} bis {} = {} to {}
+Rauschen {} = Noise {}
+{} weitere bei größerem Fenster = {} more in a larger window
+↓ ↑ Zählerstand insgesamt = ↓ ↑ Total count
+{} Adapter = {} adapters
+
 # Condition of the drives
 Durchsatz = Throughput
 Verschleiß = Wear
@@ -208,7 +225,7 @@ Keine Festplatte eingeschaltet = No disk switched on
 Keine Festplatte gefunden = No disk found
 Nicht gefunden = Not found
 Temperaturen messen … = Measure temperatures …
-Die Temperatur von CPU, Mainboard und RAM und die Drehzahl der Lüfter gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein: = Windows only hands the temperature of CPU, mainboard and RAM and the speed of the fans to a driver. NetMet sets this up once:
+Die Temperatur von CPU und RAM und die Drehzahl der Lüfter gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein: = Windows only hands the temperature of CPU and RAM and the speed of the fans to a driver. NetMet sets this up once:
 • den Treiber PawnIO (Open Source) = • the driver PawnIO (open source)
 • den Dienst „NetMet Sensoren“, der mit Systemrechten läuft = • the service “NetMet Sensoren”, which runs with system rights
 Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit wieder. = Windows will now ask for administrator rights. Both can be removed again at any time.

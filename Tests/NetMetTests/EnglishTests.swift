@@ -11,7 +11,7 @@ final class EnglishTests: XCTestCase {
         "CPU", "GPU", "RAM", "VRAM", "Upload", "Download", "Overlay", "System", "Updates", "Version", "Min", "Max",
         "Icons", "Graph", "Standard", "Orange", "Pink", "Lucide", "Deutsch", "English",
         "Avenir", "Next", "Helvetica", "Neue", "Futura", "DIN", "Optima", "American", "Typewriter",
-        "Celsius", "Fahrenheit", "C", "F", "W", "kB", "MB", "GB", "TB", "SSD", "kbit", "Mbit", "Gbit", "s",
+        "Celsius", "Fahrenheit", "C", "F", "W", "kB", "MB", "GB", "TB", "SSD", "Link", "Signal", "dBm", "kbit", "Mbit", "Gbit", "s",
     ]
 
     override func tearDown() async throws {

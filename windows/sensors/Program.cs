@@ -1,4 +1,4 @@
-// Measures the temperature of CPU, mainboard and memory and the speed of fans for NetMet. Windows only hands them to a driver, and only an
+// Measures the temperature of CPU and memory and the speed of fans for NetMet. Windows only hands them to a driver, and only an
 // administrator may ask that driver, so this runs as a service apart from NetMet itself. The program next to NetMet only
 // sets up: it contains the one that gets installed, see NetMetSensors.csproj.
 //   NetMetSensors install [silent]              sets up the driver and the service, or replaces an older service
@@ -27,8 +27,8 @@ static class Program {
                     Tell(Setup.Install(), silent);
                     return 0;
                 case "uninstall":
-                    if (!silent && Ask(Texts.Pick("Den Dienst „NetMet Sensoren“ entfernen? NetMet zeigt dann für alle Benutzer dieses PCs keine Temperatur von CPU, Mainboard und RAM und keine Drehzahl der daran angeschlossenen Lüfter mehr an.",
-                        "Remove the service “NetMet Sensoren”? NetMet will then no longer show the temperature of CPU, mainboard and RAM or the speed of the fans connected to the mainboard, for all users of this PC.")) != DialogResult.Yes) return 0;
+                    if (!silent && Ask(Texts.Pick("Den Dienst „NetMet Sensoren“ entfernen? NetMet zeigt dann für alle Benutzer dieses PCs keine Temperatur von CPU und RAM und keine Drehzahl der am Mainboard angeschlossenen Lüfter mehr an.",
+                        "Remove the service “NetMet Sensoren”? NetMet will then no longer show the temperature of CPU and RAM or the speed of the fans connected to the mainboard, for all users of this PC.")) != DialogResult.Yes) return 0;
                     var driver = Setup.InstalledDriver && (silent ? arguments.Contains("driver") : Ask(Texts.Pick("Auch den Treiber PawnIO entfernen, den NetMet eingerichtet hat? Andere Messprogramme wie LibreHardwareMonitor brauchen ihn vielleicht.",
                         "Also remove the driver PawnIO, which NetMet has set up? Other monitoring programs such as LibreHardwareMonitor may need it.")) == DialogResult.Yes);
                     Tell(Setup.Uninstall(driver), silent);

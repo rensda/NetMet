@@ -2,7 +2,7 @@
 
 Zeigt Netzwerkbandbreite, Festplatte, CPU, RAM, GPU, Temperaturen, Lüfter und Stromverbrauch live in der macOS-Menüleiste und in der Taskleiste von Windows 11.
 
-![Die neun Designs von NetMet mit Icons, jeweils mit Werten für Netzwerk, Festplatte, CPU, GPU, RAM, Mainboard und Strom](docs/display.png)
+![Die neun Designs von NetMet mit Icons, jeweils mit Werten für Netzwerk, Festplatte, CPU, GPU, RAM, Lüftern und Strom](docs/display.png)
 
 Auf dem Mac nur für Apple Silicon, ab macOS 13.
 
@@ -45,9 +45,10 @@ Größer gezogen bekommt jeder Verlauf mehr Platz, hier die Auslastung der einze
 
 - **Oben** steht je Gerät ein Reiter mit aktuellem Wert und kleinem Verlauf.
 - **In der Mitte** zeigt ein Diagramm den Verlauf des gewählten Geräts. Wie weit er zurückreicht, steht darüber zur Auswahl: 1, 5, 15, 30 oder 60 Minuten. Das gilt auch für die kleinen Verläufe in den Reitern. Die Zeile über dem Diagramm nennt zu jeder Kurve den kleinsten und den größten Messwert in diesem Zeitraum. Steht die Maus im Diagramm, erscheinen die Werte zu diesem Zeitpunkt.
-- **Neben dem Titel „CPU“** lässt sich von „Gesamt“ auf „Kerne“ umschalten. Dann zeigt jeder Kern seine eigene Auslastung mit eigenem Verlauf im gewählten Zeitraum. Steht die Maus in einem der Verläufe, zeigen alle Kerne die Werte zu diesem Zeitpunkt. Kleinsten und größten Messwert nennt nur „Gesamt“.
+- **Neben dem Titel „CPU“** lässt sich von „Gesamt“ auf „Kerne“ umschalten. Dann zeigt jeder Kern seine eigene Auslastung mit eigenem Verlauf im gewählten Zeitraum. Steht die Maus in einem der Verläufe, zeigen alle Kerne die Werte zu diesem Zeitpunkt. Kleinsten und größten Messwert nennt nur „Gesamt“. Unter Windows wählt „CPU“ oder „CPU Package“ daneben, welche Temperatur das Diagramm zeigt.
+- **Neben dem Titel „Netzwerk“** lässt sich von „Bandbreite“ auf „Qualität“ umschalten. Dann hat jeder angehakte und verbundene Adapter eine eigene Zeile mit Linkgeschwindigkeit, Paketverlust und Fehlern, bei WLAN auch mit Signalstärke in dBm und unter Windows mit wiederholten Paketen, jeweils mit Verlauf im gewählten Zeitraum. Steht die Maus in einem der Verläufe, zeigen alle die Werte zu diesem Zeitpunkt.
 - **Neben dem Titel „Festplatte“** lässt sich von „Durchsatz“ auf „Zustand“ umschalten. Dann hat jedes Laufwerk eine eigene Zeile: Temperatur mit Verlauf im gewählten Zeitraum, Verschleiß in Prozent und die Datenmenge, die es in seinem ganzen Leben geschrieben hat. Warnt ein Laufwerk selbst, etwa weil es nur noch lesbar ist, steht das orange unter seinem Namen. Meldet kein Laufwerk etwas, fehlt die Auswahl.
-- **Beim Reiter „Kühlung“** stehen oben die Temperaturen, auch die der wärmsten SSD, darunter hat jeder Lüfter und die Pumpe einer Wasserkühlung eine eigene Zeile: Name, Verlauf, Drehzahl und rechts der Schalter für die Leiste. Ein Klick auf den Namen ändert ihn: Enter speichert, Tab speichert und springt zum nächsten Lüfter, Esc bricht ab, ein leerer Name stellt den ursprünglichen wieder her. Das Auge am Ende der Zeile blendet einen Lüfter überall aus; über „ausgeblendete anzeigen“ oben in der Liste kommt er zurück. Der Reiter erscheint nur, wenn das Gerät Drehzahlen meldet.
+- **Beim Reiter „Kühlung“** stehen oben die Temperaturen, auch die der wärmsten SSD und unter Windows die jedes RAM-Riegels, darunter hat jeder Lüfter und die Pumpe einer Wasserkühlung eine eigene Zeile: Name, Verlauf, Drehzahl und rechts der Schalter für die Leiste. Ein Klick auf den Namen ändert ihn: Enter speichert, Tab speichert und springt zum nächsten Lüfter, Esc bricht ab, ein leerer Name stellt den ursprünglichen wieder her. Das Auge am Ende der Zeile blendet einen Lüfter überall aus; über „ausgeblendete anzeigen“ oben in der Liste kommt er zurück. Der Reiter erscheint nur, wenn das Gerät Drehzahlen meldet.
 - **Beim Reiter „Strom“** steht auf Geräten mit Akku, wie lange er noch reicht, in welchem Zustand er ist und wie viele Ladezyklen er hinter sich hat. Den Reiter gibt es unter Windows nur mit Akku.
 - **Darunter** stehen die genauen Werte und die Einstellungen des Geräts, zum Beispiel welche Netzwerkadapter und welche Laufwerke zählen. Neue Adapter und Laufwerke zählen automatisch mit.
 - **Unten** führen „Aussehen“, „Einheiten“, „Overlay“ und „System“ zu den übrigen Einstellungen. Ein zweiter Klick führt zurück zum Diagramm.
@@ -63,8 +64,8 @@ Unter „System“ lässt sich jeder Wert der Anzeige einzeln ein- und ausschalt
 | GPU | Grafikkarten-Icon, Prozent | aus |
 | VRAM | beim Grafikkarten-Icon, GB oder Prozent | aus |
 | Temperatur von CPU und GPU | beim Icon des Geräts, Grad | aus |
+| Temperatur des CPU Package (nur Windows) | beim Prozessor-Icon hinter der CPU-Temperatur, Grad | aus |
 | Temperatur des RAM (nur Windows) | beim Speicher-Icon, Grad je Riegel | aus |
-| Temperatur des Mainboards (nur Windows) | Platinen-Icon, Grad | aus |
 | Lüfter | Lüfter-Icon, Umdrehungen pro Minute | aus |
 | Strom | Blitz oder Stecker, Watt | an |
 
@@ -129,11 +130,11 @@ Spiele im exklusiven Vollbild geben den Bildschirm unter Windows nicht frei, dor
 
 ### Temperaturen und Lüfter unter Windows
 
-Die Temperatur von CPU, RAM und Mainboard und die Drehzahl der Lüfter am Mainboard gibt Windows nur an einen Treiber heraus. NetMet bringt dafür einen eigenen Dienst mit, der erst auf Wunsch eingerichtet wird: im Leistungsmonitor beim Reiter „CPU“ oder „RAM“ auf „Temperaturen messen …“ klicken. Windows fragt einmal nach Administratorrechten.
+Die Temperatur von CPU und RAM und die Drehzahl der Lüfter am Mainboard gibt Windows nur an einen Treiber heraus. NetMet bringt dafür einen eigenen Dienst mit, der erst auf Wunsch eingerichtet wird: im Leistungsmonitor beim Reiter „CPU“ oder „RAM“ auf „Temperaturen messen …“ klicken. Windows fragt einmal nach Administratorrechten.
 
 Die Dateien von NetMet tragen keine von Windows anerkannte Signatur, und ihr Ordner gehört dem angemeldeten Benutzer. Wer Administratorrechte erteilt, sollte dem Benutzerkonto also trauen, denn Schadsoftware dort könnte die Datei vorher austauschen.
 
-Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt Temperaturen und Drehzahlen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Bringt ein Update einen neueren Dienst mit, bietet der Leistungsmonitor dort an, ihn zu aktualisieren; auch das braucht Administratorrechte. Wer den Dienst schon vor der RAM-Temperatur oder den Lüftern eingerichtet hat, muss ihn dafür einmal aktualisieren. Er liest die Drehzahlen nur und steuert keine Lüfter. Das Netzwerk nutzt er nicht, und Eingaben von anderen Programmen nimmt er nicht an.
+Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt Temperaturen und Drehzahlen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Bringt ein Update einen neueren Dienst mit, bietet der Leistungsmonitor dort an, ihn zu aktualisieren; auch das braucht Administratorrechte. Wer den Dienst schon vor der RAM-Temperatur, den Lüftern oder den zwei CPU-Temperaturen eingerichtet hat, muss ihn dafür einmal aktualisieren. Er liest die Drehzahlen nur und steuert keine Lüfter. Das Netzwerk nutzt er nicht, und Eingaben von anderen Programmen nimmt er nicht an.
 
 Entfernen lässt sich beides mit einem weiteren Klick auf dieselbe Stelle oder in den Windows-Einstellungen unter „NetMet Sensoren“. Hat NetMet den Treiber dabei selbst installiert, fragt es, ob auch er weg soll, denn andere Messprogramme können ihn ebenfalls nutzen. Sonst lässt er sich in den Windows-Einstellungen unter „PawnIO“ entfernen.
 
@@ -159,6 +160,15 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 
 **Bandbreite:** Der Verkehr der angehakten Adapter: WLAN, Ethernet und USB-Tethering, auch im lokalen Netz. Die Einheit ist wählbar. Bei „Automatisch“ (kbit/s, Mbit/s oder Gbit/s, auf Wunsch kB/s, MB/s oder GB/s) richtet sie sich nach dem höchsten Wert der letzten 10 Sekunden, bei getrennter Anzeige für Upload und Download einzeln. VPN-Verkehr wird nicht doppelt gezählt.
 
+**Qualität der Verbindung:** Die Werte kommen von den Adaptern selbst, NetMet schickt dafür nichts ins Netz.
+
+- **Linkgeschwindigkeit:** Was Adapter und Gegenstelle ausgehandelt haben, nicht der tatsächliche Durchsatz. Bei WLAN ändert sie sich laufend; der Mac nennt dort nur die Senderate.
+- **Paketverlust:** Der Anteil der Pakete im gewählten Zeitraum, die der Adapter oder das System verworfen hat, obwohl sie nicht beschädigt waren. Was unterwegs im Internet verloren geht, sieht ein Adapter nicht. Manche Treiber zählen hier auch Pakete mit, die nur aussortiert wurden.
+- **Fehler:** Die Anzahl der Pakete im gewählten Zeitraum, die beschädigt ankamen oder sich nicht senden ließen.
+- **Zählerstand:** Unter Paketverlust und Fehlern steht mit ↓ und ↑, was das System insgesamt gezählt hat, normalerweise seit dem letzten Start.
+- **Signal (nur WLAN):** Die Empfangsstärke in dBm, auf dem Mac dazu das Rauschen. Je näher der Wert an 0 liegt, desto stärker ist das Signal. NetMet fragt dafür weder den Namen noch die Kennung des WLANs ab und braucht deshalb keinen Zugriff auf den Standort.
+- **Wiederholt (nur WLAN unter Windows):** Der Anteil der gesendeten WLAN-Pakete, die mehr als einen Versuch brauchten. Ob das gezählt wird, hängt vom WLAN-Treiber ab. Ein Strich heißt, dass er nichts meldet; bleibt der Wert dauerhaft bei 0, zählt er die Wiederholungen womöglich nicht. Für macOS ist keine dokumentierte Schnittstelle bekannt, dort fehlt der Wert.
+
 **CPU:** Die Auslastung aller Kerne zusammen, im Leistungsmonitor auf Wunsch auch die jedes einzelnen Kerns. Die Kerne stehen dort in der Reihenfolge, in der macOS sie meldet.
 
 **RAM:** Belegter Speicher wie in der Aktivitätsanzeige, also ohne Dateicache.
@@ -171,7 +181,7 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 
 **VRAM:** Macs mit Apple Silicon haben keinen eigenen Grafikspeicher. NetMet zeigt deshalb, wie viel vom gemeinsamen Speicher die GPU gerade belegt.
 
-**Temperatur:** Der Durchschnitt der Sensoren in den CPU-Kernen und in der GPU. Einen Wert für das Mainboard gibt es auf dem Mac nicht: Dafür ist kein Sensor bekannt, der sich sicher zuordnen lässt. Auch eine RAM-Temperatur gibt es dort nicht: Der Speicher ist fest auf dem Chipgehäuse verlötet, Riegel gibt es keine, und ein dokumentierter Sensor ist nicht bekannt.
+**Temperatur:** Der Durchschnitt der Sensoren in den CPU-Kernen und in der GPU. Einen eigenen Wert für das CPU Package gibt es nur unter Windows. Eine RAM-Temperatur gibt es auf dem Mac nicht: Der Speicher ist fest auf dem Chipgehäuse verlötet, Riegel gibt es keine, und ein dokumentierter Sensor ist nicht bekannt.
 
 **Lüfter:** Die Drehzahl jedes eingebauten Lüfters. Auf Macs ohne Lüfter, etwa dem MacBook Air, fehlt der Reiter „Kühlung“.
 
@@ -190,8 +200,8 @@ Unter Windows gilt abweichend:
 - **GPU:** Die Auslastung des am stärksten beschäftigten Teils der Grafikkarte.
 - **VRAM:** Der belegte Speicher der Grafikkarte. Hat sie weniger als 1 GB eigenen, wie bei Grafik im Prozessor, zählt der gemeinsam genutzte Speicher mit.
 - **GPU-Temperatur:** Kommt vom Grafiktreiber. Meldet er keine, ist der Wert ausgeblendet.
-- **Temperatur von CPU und Mainboard:** Kommen vom Dienst „NetMet Sensoren“ und sind ohne ihn ausgeblendet. Nicht jedes Mainboard verrät, welcher Sensor der richtige ist. NetMet nimmt dann den ersten mit einem glaubwürdigen Wert und nennt im Leistungsmonitor seinen Namen.
-- **RAM-Temperatur:** Kommt ebenfalls vom Dienst „NetMet Sensoren“, mit einem Wert je verbautem Riegel. Im Leistungsmonitor stehen die Werte beim Reiter „RAM“ in der Spalte „Temperatur“ als „Riegel 1“, „Riegel 2“ und so weiter, und das Diagramm zeigt für bis zu acht Riegel je eine gepunktete Linie in einer eigenen Farbe, ab dem fünften wiederholen sich die Farben. Die Skala rechts steht dann in Grad statt in GB. Die Nummern folgen der Reihenfolge, in der sich die Riegel melden, und müssen nicht zur Beschriftung auf dem Mainboard passen. Hat ein Riegel keinen Temperatursensor, was bei DDR4 häufig ist, steht dort ein Strich. Findet der Dienst keinen Riegel, etwa bei fest verlötetem Speicher in Notebooks, ist der Wert ausgeblendet.
+- **Temperatur von CPU und CPU Package:** Kommen vom Dienst „NetMet Sensoren“ und sind ohne ihn ausgeblendet. „CPU“ ist der Durchschnitt der Kerne: bei Intel „Core Average“, bei AMD Ryzen die Temperatur der Chiplets mit den Kernen (CCD, Tdie). „CPU Package“ ist der Wert für den ganzen Prozessor: bei Intel „CPU Package“, bei AMD Ryzen „Tctl/Tdie“. Das Package ist meist wärmer. Andere Programme und das BIOS können unter „CPU“ einen anderen Sensor meinen. Meldet der Prozessor nur eine Temperatur, zeigt NetMet nur diese, ohne Umschalter. In der Taskleiste steht sie bei „Nur Text“ hinter „CPU“ und das Package hinter „PKG“.
+- **RAM-Temperatur:** Kommt ebenfalls vom Dienst „NetMet Sensoren“, mit einem Wert je verbautem Riegel. Im Leistungsmonitor stehen die Werte beim Reiter „RAM“ in der Spalte „Temperatur“ als „Riegel 1“, „Riegel 2“ und so weiter, und das Diagramm zeigt für bis zu acht Riegel je eine gepunktete Linie in einer eigenen Farbe, ab dem fünften wiederholen sich die Farben. Die Skala rechts steht dann in Grad statt in GB. Der Reiter „Kühlung“ zeigt dieselben Werte als „RAM 1“, „RAM 2“ und so weiter. Die Nummern folgen der Reihenfolge, in der sich die Riegel melden, und müssen nicht zur Beschriftung auf dem Mainboard passen. Hat ein Riegel keinen Temperatursensor, was bei DDR4 häufig ist, steht dort ein Strich. Findet der Dienst keinen Riegel, etwa bei fest verlötetem Speicher in Notebooks, ist der Wert ausgeblendet.
 - **Lüfter und Pumpe:** Was an den Lüfteranschlüssen des Mainboards steckt, liest der Dienst „NetMet Sensoren“, auch die Pumpe einer Wasserkühlung, deren Tachokabel dort angeschlossen ist. Über USB fragt NetMet keine Geräte ab. Ein Anschluss erscheint, sobald sich dort etwas gedreht hat. Die Namen richten sich nach dem Modell des Mainboards, zum Beispiel „CPU-Lüfter“ oder „AIO-Pumpe“. Ist das Modell nicht bekannt, sind die Anschlüsse nur nummeriert. Welcher Lüfter wirklich an einem Anschluss steckt, kann NetMet nicht erkennen. Den Lüfter der Grafikkarte meldet der Grafiktreiber, auch ohne den Dienst. Meldet er keinen, fehlt der Lüfter.
 - **Mehrere Grafikkarten:** In der Taskleiste steht die mit dem meisten eigenen Speicher, im Leistungsmonitor lassen sich alle auswählen.
 - **Strom:** Nur auf Geräten mit Akku. Im Akkubetrieb steht dort der Verbrauch des ganzen Geräts, am Netzteil die Ladeleistung. Den Verbrauch am Netzteil misst NetMet unter Windows nicht. Ohne Akku ist der Wert ausgeblendet.
