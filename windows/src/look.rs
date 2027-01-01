@@ -350,6 +350,19 @@ impl Choice for CpuHeat {
     const ALL: &'static [(Self, &'static str, &'static str)] = &[(Self::Cpu, "cpu", "CPU"), (Self::Package, "package", "CPU Package")];
 }
 
+/// What the chart of the drives shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DiskView {
+    Traffic,
+    Health,
+}
+
+impl Choice for DiskView {
+    const KEY: &'static str = "diskView";
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Traffic, "traffic", "Durchsatz"), (Self::Health, "health", "Zustand")];
+}
+
 impl Choice for BandwidthUnit {
     const KEY: &'static str = "bandwidthUnit";
     const ALL: &'static [(Self, &'static str, &'static str)] = &[

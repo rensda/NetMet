@@ -9,12 +9,16 @@ public struct PowerReading: Equatable {
     /// What the power adapter can deliver at most.
     public var adapterRating: Int?
     public var isConnected: Bool
+    /// Nil on a Mac without a battery.
+    public var condition: BatteryReading?
 
-    public init(system: Double? = nil, input: Double? = nil, battery: Double? = nil, adapterRating: Int? = nil, isConnected: Bool = false) {
+    public init(system: Double? = nil, input: Double? = nil, battery: Double? = nil, adapterRating: Int? = nil, isConnected: Bool = false,
+                condition: BatteryReading? = nil) {
         self.system = system
         self.input = input
         self.battery = battery
         self.adapterRating = adapterRating
         self.isConnected = isConnected
+        self.condition = condition
     }
 }

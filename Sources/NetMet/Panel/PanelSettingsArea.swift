@@ -58,8 +58,14 @@ extension PanelScene {
             break
         case .power:
             lines(width: current.width, unitWidth: 64)
-            heading("Anzeige", x: middle.x, y: headingY)
-            sectionSwitch(.power, title: "In der Menüleiste", row: 0, x: middle.x, width: middle.width)
+            let battery = state.batteryLines
+            if !battery.isEmpty {
+                heading("Akku", x: middle.x, y: headingY)
+                lines(battery, x: middle.x, width: middle.width, unitWidth: 26)
+            }
+            let display = battery.isEmpty ? middle : last
+            heading("Anzeige", x: display.x, y: headingY)
+            sectionSwitch(.power, title: "In der Menüleiste", row: 0, x: display.x, width: display.width)
         }
     }
 
@@ -85,13 +91,13 @@ extension PanelScene {
     }
 
     /// The name on the left, the number at the right edge and behind it the unit.
-    private func lines(width: CGFloat, unitWidth: CGFloat) {
-        for (index, line) in state.lines(of: state.device).enumerated() {
+    private func lines(_ lines: [PanelState.Line]? = nil, x: CGFloat = PanelScene.margin, width: CGFloat, unitWidth: CGFloat) {
+        for (index, line) in (lines ?? state.lines(of: state.device)).enumerated() {
             let top = rowY(index)
             let baseline = PanelFont.baseline(PanelFont.title, top: top - 3, height: Self.rowHeight)
-            let end = Self.margin + width - unitWidth - 4
-            canvas.text(line.name, x: Self.margin, baseline: baseline, PanelFont.text, PanelColor.dim)
-            add(line, NSRect(x: Self.margin, y: top, width: width, height: Self.rowHeight))
+            let end = x + width - unitWidth - 4
+            canvas.text(line.name, x: x, baseline: baseline, PanelFont.text, PanelColor.dim)
+            add(line, NSRect(x: x, y: top, width: width, height: Self.rowHeight))
             guard let value = line.value else { continue }
             canvas.text(value.number, x: end, baseline: baseline, PanelFont.title, value.isMissing ? PanelColor.dim : PanelColor.text(value.heat), align: .right)
             if !value.isMissing { canvas.text(line.addition ?? value.unit, x: end + 4, baseline: baseline, PanelFont.small, PanelColor.dim) }
