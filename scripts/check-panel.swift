@@ -160,12 +160,14 @@ let other = NSWindow(contentRect: NSRect(x: isLeft ? room.minX + 5 : room.maxX -
 other.backgroundColor = .systemTeal
 other.level = .floating
 other.orderFrontRegardless()
-@MainActor func clickElsewhere() {
+func clickElsewhere() {
     click(CGPoint(x: isLeft ? room.minX + 25 : room.maxX - 25, y: frame.midY))
     // Takes the click, and with it the keyboard.
-    let end = Date() + 1.5
-    while Date() < end {
-        if let event = app.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { app.sendEvent(event) }
+    MainActor.assumeIsolated {
+        let end = Date() + 1.5
+        while Date() < end {
+            if let event = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+        }
     }
 }
 func pin(_ frame: CGRect) { click(CGPoint(x: frame.maxX - 13 - quitWidth - 64, y: frame.maxY - 23)) }
