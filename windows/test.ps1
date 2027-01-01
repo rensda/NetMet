@@ -760,6 +760,15 @@ try {
         WaitFor 'The fan has its new name' 5 { Measured; (Item 'chart:/lpc/test/fan/1').Current.Name -match '^Vorn: ' }
         Assert ((Value $settings fanNames) -eq "/lpc/test/fan/1`tVorn") 'The new name is stored'
         Measured
+        ClickItem 'hide:/lpc/test/fan/2'
+        WaitFor 'A fan can be hidden' 5 { Measured; -not (Item 'chart:/lpc/test/fan/2') }
+        Assert ((Value $settings hiddenFans) -eq '/lpc/test/fan/2') 'The hidden fan is stored'
+        ClickItem hidden-fans
+        WaitFor 'The hidden fans can be listed' 5 { Measured; Item 'chart:/lpc/test/fan/2' }
+        PanelScreenshot panel-hidden-fans
+        ClickItem 'hide:/lpc/test/fan/2'
+        WaitFor 'A hidden fan comes back' 5 { Measured; (Item 'chart:/lpc/test/fan/2') -and -not (Item hidden-fans) }
+        Measured
         PanelScreenshot panel-fans
         ClosePanel
         TaskbarScreenshot taskbar-fans

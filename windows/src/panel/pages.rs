@@ -124,7 +124,9 @@ pub fn devices(readings: &Readings, look: &Look) -> Vec<Device> {
         (Device::Cooling, Section::Fans),
         (Device::Power, Section::Power),
     ];
-    let present = all.iter().filter(|(_, section)| readings.has(*section));
+    // With all fans hidden, the tab is the way to bring them back.
+    let has_tab = |section| readings.has(section) || section == Section::Fans && !readings.hidden_fans.is_empty();
+    let present = all.iter().filter(|(_, section)| has_tab(*section));
     let mut devices: Vec<_> = present.map(|(device, _)| (*device, [device.segment()])).collect();
     look.order.sort(&mut devices, |device| &device.1);
     devices.into_iter().map(|device| device.0).collect()
@@ -828,11 +830,13 @@ fn small_curve(b: &mut Builder, history: &Excerpt, plot: &Plot, series: &Series,
 /// The temperatures at the top, and below them a line for every fan: name, curve, speed and the switch for the taskbar.
 fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom: f32) {
     const SWITCH: f32 = 48.0;
+    const EYE: f32 = 28.0;
     const GAP: f32 = 12.0;
     let colors = b.colors;
     let Facts { history, readings, .. } = facts;
     let Some(newest) = history.samples.last() else { return };
-    let fans = &readings.fans;
+    let hidden = if b.state.shows_hidden_fans { &readings.hidden_fans[..] } else { &[] };
+    let fans: Vec<_> = readings.fans.iter().chain(hidden).collect();
 
     type Temperature = fn(&Sample) -> Option<f64>;
     let temperatures: [(Section, Icon, u32, &str, Temperature); 3] = [
@@ -861,7 +865,8 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
         ..lines
     };
     let speed = b.width("9.999", NORMAL, true) + 3.0 + b.width("U/min", SMALL, false);
-    let speeds_right = b.right - SWITCH - GAP;
+    let switches_right = b.right - EYE - 2.0;
+    let speeds_right = switches_right - SWITCH - GAP;
     let curves = Area { left: (names.right + 2.0 * GAP).round(), right: (speeds_right - speed - GAP).round(), ..lines };
     b.scene.plot = Some(Area { top: if has_strip { strip.top } else { lines.top }, ..lines });
 
@@ -916,8 +921,27 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
 
     let at = baseline(head, 20.0, SMALL);
     b.text("Lüfter", SMALL, false, (b.left, at), colors.dim);
-    const SWITCHES: &str = "In der Taskleiste";
-    b.text_to(SWITCHES, SMALL, false, (b.right, at), colors.dim);
+    b.text_to("In der Taskleiste", SMALL, false, (switches_right, at), colors.dim);
+    if !readings.hidden_fans.is_empty() {
+        const KEY: &str = "hidden-fans";
+        let text = if b.state.shows_hidden_fans {
+            "Ausgeblendete verbergen".into()
+        } else {
+            format!("{} ausgeblendete anzeigen", readings.hidden_fans.len())
+        };
+        let left = b.left + b.width("Lüfter", SMALL, false) + 14.0;
+        let area = Area::new(left - 6.0, head, b.width(&text, SMALL, false) + 12.0, 20.0);
+        b.hover(KEY, area);
+        b.text(&text, SMALL, false, (left, at), colors.accent);
+        b.element(KEY, text, Role::Button, area, Act::HiddenFans);
+    }
+    if fans.is_empty() {
+        const NOTHING: &str = "Alle Lüfter sind ausgeblendet";
+        let area = Area { bottom: lines.top + 120.0, ..lines };
+        b.centered(NOTHING, NORMAL, false, area, colors.dim);
+        b.info("no-fans", NOTHING, area);
+        return;
+    }
 
     let in_taskbar = if facts.look.shows(Section::Fans) { readings.shown_fans(facts.look) } else { Vec::new() };
     let is_only = is_last(facts, Section::Fans);
@@ -929,29 +953,35 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
             b.block(Area { bottom: line.top + 1.0, ..line }, 0.0, colors.divider);
             let text = speed_text(facts.formatter, shown.fan(fan.place));
             b.info(&format!("chart:{}", fan.id), &format!("{}: {text}", fan.name), line);
-            b.icon(fan.icon(), 16.0, (line.left, line.middle().1), device_color(Device::Cooling, colors));
-            fan_name(b, fan, Area { left: names.left, right: names.right, ..line });
+            let is_hidden = index >= readings.fans.len();
+            let on = in_taskbar.contains(fan);
+            let is_needed = on && in_taskbar.len() == 1 && is_only;
+            b.enabled(!is_hidden, |b| {
+                b.icon(fan.icon(), 16.0, (line.left, line.middle().1), device_color(Device::Cooling, colors));
+                fan_name(b, fan, Area { left: names.left, right: names.right, ..line });
 
-            b.block(plot.area, 3.0, colors.panel);
-            let series = Series { width: 1.5, ..speeds(history, fan) };
-            small_curve(b, history, &plot, &series, device_color(Device::Cooling, colors), marked);
+                b.block(plot.area, 3.0, colors.panel);
+                let series = Series { width: 1.5, ..speeds(history, fan) };
+                small_curve(b, history, &plot, &series, device_color(Device::Cooling, colors), marked);
 
-            let (number, unit) = split(&text);
-            let at = baseline(line.top, line.height(), NORMAL);
-            let right = if unit.is_empty() { speeds_right } else { b.text_to(unit, SMALL, false, (speeds_right, at), colors.dim) - 3.0 };
-            b.text_to(number, NORMAL, true, (right, at), if number == MISSING { colors.dim } else { colors.text });
-
-            let on = in_taskbar.contains(&fan);
-            let enabled = !(on && in_taskbar.len() == 1 && is_only);
-            let area = Area { left: line.right - SWITCH, ..line };
-            b.switch(area, &format!("fan:{}", fan.id), ("", ""), on, enabled, Action::Fan(fan.id.clone())).name =
-                format!("{} in der Taskleiste", fan.name);
+                let (number, unit) = split(&text);
+                let at = baseline(line.top, line.height(), NORMAL);
+                let right =
+                    if unit.is_empty() { speeds_right } else { b.text_to(unit, SMALL, false, (speeds_right, at), colors.dim) - 3.0 };
+                b.text_to(number, NORMAL, true, (right, at), if number == MISSING { colors.dim } else { colors.text });
+            });
+            if !is_hidden {
+                let area = Area { left: switches_right - SWITCH, right: switches_right, ..line };
+                b.switch(area, &format!("fan:{}", fan.id), ("", ""), on, !is_needed, Action::Fan(fan.id.clone())).name =
+                    format!("{} in der Taskleiste", fan.name);
+            }
+            hide_button(b, fan, is_hidden, !is_needed, Area::new(line.right - EYE + 6.0, line.middle().1 - 14.0, EYE, 28.0));
         }
     };
     if overflow > 0.0 {
         // The circles of the switches grow a little under the mouse.
-        b.clipped(Scroller::Column, lines, content);
-        let track = Area::new(b.right + 5.0, lines.top, 11.0, lines.height());
+        b.clipped(Scroller::Column, Area { left: lines.left - 6.0, right: lines.right + 6.0, ..lines }, content);
+        let track = Area::new(b.right + 6.0, lines.top, 11.0, lines.height());
         scroll_bar(b, "scroll:column", Scroller::Column, track, scroll, overflow);
     } else {
         content(b);
@@ -966,6 +996,25 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
         if when == times[times.len() - 1] { String::new() } else { format!("Werte {when}") }
     });
     b.text(&middle, SMALL, false, (curves.middle().0 - b.width(&middle, SMALL, false) / 2.0, at), colors.dim);
+}
+
+/// An eye that hides a fan everywhere, or brings it back.
+fn hide_button(b: &mut Builder, fan: &Fan, is_hidden: bool, enabled: bool, area: Area) {
+    let key = format!("hide:{}", fan.id);
+    if enabled {
+        b.hover(&key, area);
+    }
+    let color = if b.is_hovered(&key) { b.colors.text } else { b.colors.dim };
+    let icon = if is_hidden { Icon::EyeOff } else { Icon::Eye };
+    b.enabled(enabled, |b| b.icon(icon, 16.0, (area.left + 6.0, area.middle().1), color));
+    let (verb, hint) = match (is_hidden, enabled) {
+        (true, _) => ("einblenden", "Wieder einblenden"),
+        (false, true) => ("ausblenden", "Komplett ausblenden"),
+        (false, false) => ("ausblenden", "Bleibt, weil sonst nichts in der Taskleiste steht"),
+    };
+    let action = Act::Perform(Action::HideFan(fan.id.clone()));
+    let element = b.element(key, format!("{} {verb}", fan.name), Role::Button, area, action);
+    (element.enabled, element.hint) = (enabled, Some(hint.into()));
 }
 
 /// A click on the name of a fan makes it the field for a new one.
@@ -2063,6 +2112,7 @@ pub fn example(look: &Look) -> (Readings, Look) {
         has_gpu_temperature: false,
         sensors: None,
         power: None,
+        hidden_fans: Vec::new(),
         fans: Vec::new(),
         loads,
     };

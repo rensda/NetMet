@@ -59,6 +59,8 @@ pub struct State {
     pub records: bool,
     /// The keyboard writes the name of a fan.
     pub rename: Option<Rename>,
+    /// The page for the fans also shows the hidden ones.
+    pub shows_hidden_fans: bool,
     grab: Option<Grab>,
     moves: Vec<Move>,
 }
@@ -151,6 +153,7 @@ impl State {
             weights: Vec::new(),
             records: false,
             rename: None,
+            shows_hidden_fans: false,
             grab: None,
             moves: Vec::new(),
         }
@@ -487,6 +490,7 @@ impl State {
                 // The field takes the place of the name, which gets the focus back.
                 self.focus = Some(format!("rename:{id}"));
             }
+            Act::HiddenFans => self.shows_hidden_fans = !self.shows_hidden_fans,
             Act::Record => self.records = true,
             Act::Maximize => return Effect::Maximize,
             Act::None | Act::Slide | Act::Scroll(..) => {}
@@ -502,6 +506,7 @@ impl State {
         self.list = None;
         self.records = false;
         self.rename = None;
+        self.shows_hidden_fans = false;
         (self.page_scroll, self.column_scroll) = (0.0, 0.0);
     }
 
