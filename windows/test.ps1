@@ -780,7 +780,7 @@ try {
         function Measured { Set-ItemProperty $values Updated ([Environment]::TickCount64) -Type QWord }
         Measured
         OpenPanel tab:memory
-        WaitFor 'The panel shows every memory module' 10 { Measured; (Item 'value:Riegel 4').Current.Name -match '4[23] °C' }
+        WaitFor 'The panel shows every memory module' 10 { Measured; (Item 'value:Riegel 4') -and (Item 'value:Riegel 4').Current.Name -match '4[23] °C' }
         Assert ((Item 'value:Riegel 1').Current.Name -match '41 °C') 'The first memory module has its temperature'
         Assert ((Item 'value:Riegel 2').Current.Name -match 'kein Messwert') 'A memory module without a sensor has none'
         Measured
@@ -790,7 +790,7 @@ try {
         Measured
         WaitFor 'The fans get a tab' 10 { Measured; Item tab:cooling }
         ClickItem tab:cooling
-        WaitFor 'The panel shows the speed of every fan' 10 { Measured; (Item 'chart:/lpc/test/fan/0').Current.Name -match '2[.,]?850 U/min' }
+        WaitFor 'The panel shows the speed of every fan' 10 { Measured; (Item 'chart:/lpc/test/fan/0') -and (Item 'chart:/lpc/test/fan/0').Current.Name -match '2[.,]?850 U/min' }
         Assert ((Item 'chart:/lpc/test/fan/2').Current.Name -match '–$') 'A fan without a value has a dash'
         ClickItem 'fan:/lpc/test/fan/1'
         WaitFor 'A fan can be shown in the taskbar' 5 { Measured; @(Value $settings shownFans) -contains '/lpc/test/fan/1' }
