@@ -338,6 +338,19 @@ impl Choice for CpuView {
     const ALL: &'static [(Self, &'static str, &'static str)] = &[(Self::Total, "total", "Gesamt"), (Self::Cores, "cores", "Kerne")];
 }
 
+/// What the chart of the drives shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DiskView {
+    Traffic,
+    Health,
+}
+
+impl Choice for DiskView {
+    const KEY: &'static str = "diskView";
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Traffic, "traffic", "Durchsatz"), (Self::Health, "health", "Zustand")];
+}
+
 impl Choice for BandwidthUnit {
     const KEY: &'static str = "bandwidthUnit";
     const ALL: &'static [(Self, &'static str, &'static str)] = &[

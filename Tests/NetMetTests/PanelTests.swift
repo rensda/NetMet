@@ -55,7 +55,8 @@ final class PanelSceneTests: XCTestCase {
         }
         state.readings = Readings(cpu: 0.08, memory: MemoryUsage(used: UInt64(7.7 * gigabyte), total: UInt64(18 * gigabyte)),
                                   gpu: GPUReading(load: 0.01, memory: MemoryUsage(used: UInt64(2.9 * gigabyte), total: UInt64(18 * gigabyte))),
-                                  temperatures: Temperatures(cpu: 54, gpu: 45), power: PowerReading(system: 8.4, input: 45.2, battery: 36.8, adapterRating: 96, isConnected: true))
+                                  temperatures: Temperatures(cpu: 54, gpu: 45), power: PowerReading(system: 8.4, input: 45.2, battery: 36.8, adapterRating: 96, isConnected: true,
+                                                                                                     condition: BatteryReading(wear: BatteryWear(capacity: 0.92, cycles: 212), time: .untilFull(74))))
         for second in 0..<60 {
             state.readings.history.append(state.history.samples[second + 1].network ?? .zero)
             state.readings.diskHistory.append(state.history.samples[second + 1].disk ?? .zero)
@@ -77,6 +78,7 @@ final class PanelSceneTests: XCTestCase {
         state.settings.refreshRate = .one
         state.settings.timeRange = .one
         state.settings.cpuView = .total
+        state.settings.diskView = .traffic
         state.settings.sections = Set(Section.allCases).subtracting([.power, .fans])
         state.settings.fans = FanSettings()
         state.overlaySections = state.settings.sections
@@ -105,6 +107,26 @@ final class PanelSceneTests: XCTestCase {
         state.settings.fans.shown = ["F0", "F1"]
         state.settings.sections.insert(.fans)
         state.overlaySections.insert(.fans)
+        return state
+    }
+
+    /// The same with drives that tell about their condition, and with one behind USB that does not.
+    static func withHealth(_ given: PanelState? = nil) -> PanelState {
+        var state = given ?? demo()
+        let samples = state.history.samples
+        state.history = PanelHistory()
+        for var sample in samples {
+            sample.drives = [39 + 3 * sin(sample.time / 9), 52 + 8 * sin(sample.time / 14), nil]
+            state.history.append(sample)
+        }
+        let latest = state.history.samples.last?.drives ?? []
+        state.disks = [PanelSource(id: "1", name: "APPLE SSD AP0512Z", detail: "Macintosh HD"), PanelSource(id: "2", name: "Samsung SSD 990", detail: "Fotos"),
+                       PanelSource(id: "3", name: "Samsung PSSD T7", detail: "Backup", isOn: false)]
+        state.readings.drives = [DriveHealth(id: "1", temperature: latest.first ?? nil, wear: 0.04, written: 56_579_395_584_000),
+                                 DriveHealth(id: "2", temperature: latest.dropFirst().first ?? nil, wear: 1.07, written: 812_400_000_000, warning: "Reserve fast verbraucht"),
+                                 DriveHealth(id: "3")]
+        state.device = .disk
+        state.settings.diskView = .health
         return state
     }
 
@@ -253,6 +275,30 @@ final class PanelSceneTests: XCTestCase {
             state.settings.cpuView = .cores
             state.history = PanelHistory()
             state.history.append(PanelSample(time: 0))
+        }
+        add("disk-traffic") {
+            $0 = withHealth($0)
+            $0.settings.diskView = .traffic
+        }
+        add("disk-health") { $0 = withHealth($0) }
+        add("disk-health-readout") {
+            $0 = withHealth($0)
+            $0.settings.temperatureUnit = .fahrenheit
+            $0.mouse = NSPoint(x: 330, y: 250)
+        }
+        // More drives than rows, the longest name, and a very busy one.
+        for count in [1, 7, 14] {
+            add("disk-health-\(count)") { state in
+                state = withHealth(state)
+                state.disks = (1...count).map { PanelSource(id: "\($0)", name: $0 == 1 ? "Belkin USB-C 2.5 Gigabit Festplatte" : "Samsung SSD \($0)", detail: "Daten \($0)") }
+                state.readings.drives[0].written = 1_250_000_000_000_000
+                state.readings.drives[0].temperature = 104
+            }
+        }
+        add("cooling-ssd") {
+            $0 = withHealth(withFans(4, $0))
+            $0.device = .cooling
+            $0.mouse = NSPoint(x: 560, y: 170)
         }
         add("network-drag") {
             $0.order = $0.order(moving: .cpu, to: 0)
@@ -433,8 +479,8 @@ final class PanelSceneTests: XCTestCase {
             let canvas = PanelCanvas(context: nil)
             PanelScene(state: state, canvas: canvas).draw()
             let item = canvas.items.first { $0.id == "extremes" }
-            // The charts of the cores and fans have no such line.
-            if name.hasPrefix("network-empty") || state.showsCores || state.device == .cooling {
+            // The charts of the cores, drives and fans have no such line.
+            if name.hasPrefix("network-empty") || state.showsCores || state.showsHealth || state.device == .cooling {
                 XCTAssertNil(item, name)
                 continue
             }
@@ -564,6 +610,7 @@ final class PanelSceneTests: XCTestCase {
         expected.formUnion(TimeRange.allCases.map { PanelChoice.timeRange($0).id })
         expected.formUnion(RefreshRate.allCases.map { PanelChoice.refreshRate($0).id })
         expected.formUnion(CPUView.allCases.map { PanelChoice.cpuView($0).id })
+        expected.formUnion(DiskView.allCases.map { PanelChoice.diskView($0).id })
         XCTAssertEqual(choices, expected)
         XCTAssertEqual(sections, Set(Section.allCases.map(\.rawValue)))
         XCTAssertEqual(overlaySections, Set(Section.allCases))
@@ -589,6 +636,48 @@ final class PanelSceneTests: XCTestCase {
         let value = PercentFormatter.string(Double(state.history.samples[30].cores[6]))
         XCTAssertTrue(scene().runs.contains { $0.text == "Kern 7, vor 30 s: \(value)" }, "\(scene().runs.map(\.text))")
         XCTAssertEqual(scene().items.first { $0.id == "core.7" }?.value, value)
+    }
+
+    func testTheMouseReadsADrive() throws {
+        var state = Self.withHealth()
+        func scene() -> PanelCanvas {
+            let canvas = PanelCanvas(context: nil)
+            PanelScene(state: state, canvas: canvas).draw()
+            return canvas
+        }
+        func rows() -> [PanelItem] { scene().items.filter { $0.id.hasPrefix("health.") } }
+        XCTAssertFalse(scene().items.contains { $0.id == "chart" })
+        XCTAssertEqual(rows().map(\.label), ["APPLE SSD AP0512Z (Macintosh HD)", "Samsung SSD 990 (Fotos)", "Samsung PSSD T7 (Backup)"])
+        let now = state.temperature(state.history.samples.last?.drives[0]).text
+        XCTAssertEqual(rows()[0].value, "Temperatur \(now), Verschleiß 4 %, geschrieben 56,6 TB")
+        XCTAssertEqual(rows()[1].value?.hasPrefix("Reserve fast verbraucht, "), true)
+        XCTAssertEqual(rows()[1].value?.hasSuffix("Verschleiß 107 %, geschrieben 812 GB"), true)
+        XCTAssertEqual(rows()[2].value, "Temperatur kein Messwert, Verschleiß kein Messwert, geschrieben kein Messwert")
+        let row = rows()[1].frame
+        state.mouse = NSPoint(x: row.midX, y: row.midY)
+        XCTAssertEqual(PanelScene.grid(state)?.contains(state.mouse ?? .zero), true)
+        XCTAssertTrue(scene().runs.contains { $0.text.hasPrefix("vor ") && $0.text != "vor 60 s" }, "\(scene().runs.map(\.text))")
+        // Without any values there is no second view.
+        state.readings.drives = [DriveHealth(id: "1")]
+        XCTAssertFalse(state.showsHealth)
+        XCTAssertFalse(scene().items.contains { $0.id.hasPrefix("diskView.") })
+        XCTAssertTrue(scene().items.contains { $0.id == "chart" })
+    }
+
+    func testEveryDriveHasARowOrIsCounted() {
+        for size in [PanelScene.size, NSSize(width: 1000, height: 900)] {
+            let layout = PanelLayout(size: size, sources: 0)
+            let frame = PanelCores.frame(in: layout)
+            for count in 1...40 {
+                let places = PanelDrives(count: count, in: layout)
+                XCTAssertEqual(places.rest == nil, places.rows.count == count)
+                XCTAssertTrue(places.rows.allSatisfy { frame.contains($0) && PanelDrives.rowHeights.contains($0.height) }, "\(count)")
+                XCTAssertLessThanOrEqual(places.rest?.maxY ?? 0, frame.maxY)
+                XCTAssertEqual(places.rest?.minY ?? places.list.maxY, places.list.maxY)
+            }
+        }
+        XCTAssertEqual(PanelDrives(count: 3).rows.map(\.height), [72, 72, 72])
+        XCTAssertEqual(PanelDrives(count: 11).rows.count, 9)
     }
 
     func testTheLastValueOfTheDisplayStaysOn() {

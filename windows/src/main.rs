@@ -7,6 +7,7 @@ mod draw;
 mod fans;
 mod frames;
 mod gpu;
+mod health;
 mod history;
 mod icons;
 mod look;
@@ -26,9 +27,12 @@ use draw::{Artist, Loads, Readings};
 use fans::{Fans, Kind};
 use frames::FrameMeter;
 use gpu::GpuReader;
+use health::Drives;
 use history::{GpuSample, History, Sample};
 use icons::IconSet;
-use look::{Choice, Colors, CpuView, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
+use look::{
+    Choice, Colors, CpuView, Design, DiskView, Font, Graph, Layout, List, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight,
+};
 use measure::{BandwidthUnit, CoreMeter, CpuMeter, Formatter, Power, RateHistory, RateMeter, TemperatureUnit};
 use overlay::Overlay;
 use panel::Panel;
@@ -64,6 +68,8 @@ const HIDDEN_ADAPTERS: &str = "hiddenAdapters";
 const HIDDEN_DISKS: &str = "hiddenDisks";
 /// In seconds, while no one looks at the temperature of the graphics cards.
 const GPU_INTERVAL: f64 = 5.0;
+/// In seconds. A battery wears out slowly.
+const BATTERY_INTERVAL: f64 = 60.0;
 
 struct App {
     window: HWND,
@@ -79,6 +85,7 @@ struct App {
     /// How far the curves of the panel look back.
     time_range: TimeRange,
     cpu_view: CpuView,
+    disk_view: DiskView,
     hidden_adapters: List,
     hidden_disks: List,
     dark: bool,
@@ -101,8 +108,12 @@ struct App {
     /// As of the last refresh.
     adapters: Vec<sources::Adapter>,
     disks: Vec<sources::Disk>,
+    /// What the drives report about themselves.
+    drives: Drives,
     /// When the temperature and the fan of the graphics cards were read.
     last_gpu_reading: f64,
+    packs: Vec<measure::Pack>,
+    last_battery_reading: f64,
     panel: Option<Panel>,
     /// Where the groups in the taskbar are.
     slots: Vec<Slot>,
@@ -133,6 +144,7 @@ enum Action {
     Refresh(Refresh),
     TimeRange(TimeRange),
     CpuView(CpuView),
+    DiskView(DiskView),
     Overlay,
     /// Shows or hides a section in the overlay only.
     OverlaySection(Section),
@@ -202,6 +214,7 @@ fn main() -> Result<()> {
             refresh,
             time_range: TimeRange::load(),
             cpu_view: CpuView::load(),
+            disk_view: DiskView::load(),
             hidden_adapters: List::load(HIDDEN_ADAPTERS),
             hidden_disks: List::load(HIDDEN_DISKS),
             dark: taskbar_is_dark(),
@@ -227,6 +240,7 @@ fn main() -> Result<()> {
                 has_gpu_temperature: false,
                 sensors: None,
                 power: None,
+                battery: None,
                 frame_rate: None,
                 hidden_fans: Vec::new(),
                 fans: Vec::new(),
@@ -235,7 +249,10 @@ fn main() -> Result<()> {
             past: History::default(),
             adapters: Vec::new(),
             disks: Vec::new(),
+            drives: Drives::default(),
             last_gpu_reading: f64::MIN,
+            packs: Vec::new(),
+            last_battery_reading: f64::MIN,
             panel: None,
             slots: Vec::new(),
             drag: None,
@@ -280,7 +297,7 @@ unsafe extern "system" fn main_procedure(window: HWND, message: u32, wparam: WPA
         // A plugged in cable shows at once, even at a slow refresh rate.
         WM_POWERBROADCAST if wparam.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
             with_app(|app| {
-                app.readings.power = sources::power();
+                app.read_power();
                 app.draw();
                 app.draw_panel();
             });
@@ -421,10 +438,18 @@ impl App {
         let counters = self.disks.iter().map(|disk| (disk.id.clone(), disk.counters)).collect();
         self.readings.has_disk = !self.disks.is_empty();
         self.readings.disk.push(self.disk_meter.update(counters, time, |id| !self.hidden_disks.contains(id)));
+        // On battery, a drive may sleep while nobody looks.
+        if self.drives.is_due(time) && (self.panel.is_some() || !matches!(self.readings.power, Some(Power::OnBattery(_)))) {
+            self.drives.read(&self.disks, time);
+        }
         self.readings.cpu = sources::cpu_ticks().and_then(|ticks| self.cpu_meter.update(ticks));
         let cores = sources::core_ticks().map_or(Vec::new(), |ticks| self.core_meter.update(&ticks));
         self.readings.memory = sources::memory();
-        self.readings.power = sources::power();
+        if time - self.last_battery_reading >= BATTERY_INTERVAL {
+            self.last_battery_reading = time;
+            self.packs = sources::battery_packs();
+        }
+        self.read_power();
         self.readings.frame_rate = self.frame_meter.read(self.wants_frame_rate());
         let before = std::mem::replace(&mut self.readings.gpus, self.gpu_reader.read(time));
         if self.wants_gpu_sensors(time) {
@@ -444,6 +469,10 @@ impl App {
         self.draw();
         self.look_for_panel();
         self.draw_panel();
+    }
+
+    fn read_power(&mut self) {
+        (self.readings.power, self.readings.battery) = sources::power(&self.packs).unzip();
     }
 
     /// Takes a fan to the taskbar or away from it.
@@ -506,6 +535,7 @@ impl App {
                 .into_iter()
                 .map(|speed| speed.map_or(f32::NAN, |speed| speed as f32))
                 .collect(),
+            drives: self.drives.temperatures(&self.disks, time, health::INTERVAL + self.refresh.seconds()),
             memory: memory.map(|memory| memory.share()),
             modules: sensors.iter().flat_map(|sensors| &sensors.memory).map(|celsius| celsius.map(|celsius| celsius as f32)).collect(),
             gpus: gpus.collect(),
@@ -682,6 +712,7 @@ impl App {
             }
             Action::TimeRange(choice) => choose(&mut self.time_range, choice),
             Action::CpuView(choice) => choose(&mut self.cpu_view, choice),
+            Action::DiskView(choice) => choose(&mut self.disk_view, choice),
             Action::Overlay => self.overlay.toggle(),
             Action::OverlaySection(section) => {
                 let look = self.overlay.look(&self.look, &self.readings);

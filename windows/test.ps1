@@ -563,6 +563,23 @@ try {
     WaitFor 'The chart shows the whole CPU again' 5 { (Value $settings cpuView) -eq 'total' -and -not (Item core:1) }
     ClosePanel
 
+    Step 'Condition of the drives'
+    OpenPanel tab:disk
+    # The drives of a virtual machine may report nothing. Then there is no such choice.
+    if (Item disk-view:health) {
+        Assert (IsOn (Item disk-view:traffic)) 'At first the chart shows the traffic'
+        ClickItem disk-view:health
+        WaitFor 'NetMet remembers the view' 5 { (Value $settings diskView) -eq 'health' }
+        WaitFor 'Every drive has a line' 5 { @(Items | Where-Object { $_.Current.AutomationId -like 'drive:*' -and $_.Current.Name -match ': (–|-?\d+ °C), Verschleiß (–|\d+ %), geschrieben ' }).Count -ge 1 }
+        PanelScreenshot panel-drives
+        ClickItem disk-view:traffic
+        WaitFor 'The chart shows the traffic again' 5 { (Value $settings diskView) -eq 'traffic' -and (Item extremes) }
+    } else {
+        Write-Host 'No drive reports its condition'
+        PanelScreenshot panel-drives
+    }
+    ClosePanel
+
     Step 'Size of the panel'
     OpenPanel tab:cpu
     $standard = Bounds (Panel)

@@ -4,7 +4,9 @@ use crate::fans::{self, Fan, Kind};
 use crate::gpu::Gpu;
 use crate::icons::{Icon, IconSet};
 use crate::look::{Design, Font, Graph, Layout, Look, Section, VideoMemoryUnit, Weight};
-use crate::measure::{BandwidthUnit, Formatter, LoadHistory, Memory, Power, Rate, RateHistory, TemperatureUnit, frame_rate, percent};
+use crate::measure::{
+    BandwidthUnit, Battery, Formatter, LoadHistory, Memory, Power, Rate, RateHistory, TemperatureUnit, frame_rate, percent,
+};
 use crate::segments::{Segment, Slot};
 use crate::sensors::Sensors;
 use windows::Win32::Foundation::RECT;
@@ -33,6 +35,8 @@ pub struct Readings {
     pub sensors: Option<Sensors>,
     /// None on a device without a battery.
     pub power: Option<Power>,
+    /// Likewise.
+    pub battery: Option<Battery>,
     /// Of the program in front. None while it draws nothing or the overlay does not show it.
     pub frame_rate: Option<f64>,
     /// From the pump to those of the case. Empty if none has been found.
@@ -780,6 +784,7 @@ pub mod tests {
             has_gpu_temperature: true,
             sensors: Some(sensors),
             power,
+            battery: None,
             frame_rate: Some(144.0),
             hidden_fans: Vec::new(),
             fans: crate::fans::tests::example(),

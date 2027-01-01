@@ -41,7 +41,17 @@ struct PanelCooling {
 extension PanelState {
     /// The devices with a thermometer.
     var thermometers: [PanelDevice] {
-        [(PanelDevice.cpu, PanelHistory.Extra.cpuTemperature), (.gpu, .gpuTemperature)].filter { history.reported.contains($0.1) }.map(\.0)
+        [(PanelDevice.cpu, PanelHistory.Extra.cpuTemperature), (.gpu, .gpuTemperature), (.disk, .driveTemperature)].filter { history.reported.contains($0.1) }.map(\.0)
+    }
+
+    /// Of a device with a thermometer. Of several drives, the warmest one counts.
+    func temperature(of device: PanelDevice, in sample: PanelSample) -> Double? {
+        switch device {
+        case .cpu: sample.cpuTemperature
+        case .gpu: sample.gpuTemperature
+        case .disk: sample.drives.compactMap { $0 }.max()
+        default: nil
+        }
     }
 
     var cooling: PanelCooling { PanelCooling(temperatures: thermometers.count, fans: listedFans.count, in: layout) }
@@ -141,18 +151,26 @@ extension PanelScene {
 
     /// Icon and name, below them the temperature, and next to both the curve.
     private func tile(_ device: PanelDevice, _ frame: NSRect, chart: NSRect, mark: Int?) {
-        let values = state.history.samples.map { device == .cpu ? $0.cpuTemperature : $0.gpuTemperature }
+        let title = device == .disk ? "SSD" : device.title
+        let values = state.history.samples.map { state.temperature(of: device, in: $0) }
         let value = state.temperature(values.indices.contains(mark ?? values.count - 1) ? values[mark ?? values.count - 1] : nil)
-        let series = PanelChart.Series(name: device.title, label: "", stroke: .dotted, isFilled: false, shares: values.map { $0.map { $0 / 100 } },
+        let series = PanelChart.Series(name: title, label: "", stroke: .dotted, isFilled: false, shares: values.map { $0.map { $0 / 100 } },
                                        value: { state.temperature(values[$0]) })
         curve(series, PanelColor.device(device), chart, mark: mark)
         canvas.border(frame, PanelColor.divider, radius: 6)
         canvas.icon(device.icon, NSRect(x: frame.minX + 10, y: frame.minY + 9, width: 14, height: 14), PanelColor.device(device))
-        canvas.text(device.title, x: frame.minX + 29, baseline: PanelFont.baseline(PanelFont.small, top: frame.minY + 8, height: 16), PanelFont.small, PanelColor.dim)
+        canvas.text(title, x: frame.minX + 29, baseline: PanelFont.baseline(PanelFont.small, top: frame.minY + 8, height: 16), PanelFont.small, PanelColor.dim)
         let baseline = PanelFont.baseline(PanelFont.bold, top: frame.minY + 26, height: 18)
         let end = frame.minX + 10 + canvas.text(value.number, x: frame.minX + 10, baseline: baseline, PanelFont.bold, value.isMissing ? PanelColor.dim : PanelColor.text(value.heat))
         canvas.text(value.unit, x: end + 3, baseline: baseline, PanelFont.small, PanelColor.dim)
-        canvas.add(PanelItem(id: "cooling.\(device.rawValue)", role: .text, frame: frame, label: device.title, value: value.text))
+        canvas.add(PanelItem(id: "cooling.\(device.rawValue)", role: .text, frame: frame, label: title, value: value.text, help: device == .disk ? warmestDrive : nil))
+    }
+
+    /// Only if there are several with a thermometer.
+    private var warmestDrive: String? {
+        let drives = state.readings.drives.filter { $0.temperature != nil }
+        guard drives.count > 1, let warmest = drives.max(by: { ($0.temperature ?? 0) < ($1.temperature ?? 0) }) else { return nil }
+        return "Wärmstes Laufwerk: \(state.disks.first { $0.id == warmest.id }?.title ?? "unbekannt")"
     }
 
     private func row(_ fan: PanelSource, _ series: PanelChart.Series, _ row: NSRect, _ columns: Columns, chart: NSRect, mark: Int?) {
@@ -228,7 +246,7 @@ extension PanelScene {
         canvas.add(PanelItem(id: Self.nameField, role: .textField, frame: frame, label: "Neuer Name für \(old)", value: renaming.text))
     }
 
-    private func curve(_ series: PanelChart.Series, _ color: NSColor, _ chart: NSRect, mark: Int?) {
+    func curve(_ series: PanelChart.Series, _ color: NSColor, _ chart: NSRect, mark: Int?) {
         let ages = state.history.ages
         canvas.fill(NSRect(x: chart.minX, y: chart.maxY - 1, width: chart.width, height: 1), PanelColor.grid)
         if let mark {

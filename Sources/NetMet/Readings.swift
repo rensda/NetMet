@@ -13,6 +13,8 @@ struct Readings {
     var power: PowerReading?
     /// Empty if this Mac has none.
     var fans: [Fan] = []
+    /// The places stay the same while NetMet runs, see `DriveHealthReader`.
+    var drives: [DriveHealth] = []
     var loads = LoadHistories()
 }
 
