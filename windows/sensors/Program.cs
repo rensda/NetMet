@@ -1,4 +1,4 @@
-// Measures the temperature of CPU and mainboard for NetMet. Windows only hands them to a driver, and only an
+// Measures the temperature of CPU, mainboard and memory for NetMet. Windows only hands them to a driver, and only an
 // administrator may ask that driver, so this runs as a service apart from NetMet itself. The program next to NetMet only
 // sets up: it contains the one that gets installed, see NetMetSensors.csproj.
 //   NetMetSensors install [silent]              sets up the driver and the service, or replaces an older service
@@ -27,7 +27,7 @@ static class Program {
                     Tell(Setup.Install(), silent);
                     return 0;
                 case "uninstall":
-                    if (!silent && Ask("Den Dienst „NetMet Sensoren“ entfernen? NetMet zeigt dann für alle Benutzer dieses PCs keine Temperatur von CPU und Mainboard mehr an.") != DialogResult.Yes) return 0;
+                    if (!silent && Ask("Den Dienst „NetMet Sensoren“ entfernen? NetMet zeigt dann für alle Benutzer dieses PCs keine Temperatur von CPU, Mainboard und RAM mehr an.") != DialogResult.Yes) return 0;
                     var driver = Setup.InstalledDriver && (silent ? arguments.Contains("driver") : Ask("Auch den Treiber PawnIO entfernen, den NetMet eingerichtet hat? Andere Messprogramme wie LibreHardwareMonitor brauchen ihn vielleicht.") == DialogResult.Yes);
                     Tell(Setup.Uninstall(driver), silent);
                     return 0;

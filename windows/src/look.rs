@@ -380,12 +380,13 @@ pub enum Section {
     VideoMemory,
     CpuTemperature,
     GpuTemperature,
+    MemoryTemperature,
     BoardTemperature,
     Power,
 }
 
 impl Section {
-    pub const ALL: [(Self, &'static str, &'static str); 10] = [
+    pub const ALL: [(Self, &'static str, &'static str); 11] = [
         (Self::Network, "network", "Bandbreite"),
         (Self::Disk, "disk", "Festplatte"),
         (Self::Cpu, "cpu", "CPU"),
@@ -394,6 +395,7 @@ impl Section {
         (Self::VideoMemory, "videoMemory", "VRAM"),
         (Self::CpuTemperature, "cpuTemperature", "CPU-Temperatur"),
         (Self::GpuTemperature, "gpuTemperature", "GPU-Temperatur"),
+        (Self::MemoryTemperature, "memoryTemperature", "RAM-Temperatur"),
         (Self::BoardTemperature, "boardTemperature", "Mainboard-Temperatur"),
         (Self::Power, "power", "Strom in Watt"),
     ];

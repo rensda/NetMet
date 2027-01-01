@@ -27,7 +27,7 @@ pub struct Readings {
     pub gpus: Vec<Gpu>,
     /// Whether the first one has ever reported a temperature.
     pub has_gpu_temperature: bool,
-    /// None if the service for CPU and mainboard temperature is not set up.
+    /// None if the service for the temperature of CPU, mainboard and memory is not set up.
     pub sensors: Option<Sensors>,
     /// None on a device without a battery.
     pub power: Option<Power>,
@@ -61,6 +61,7 @@ impl Readings {
             Section::Gpu | Section::VideoMemory => !self.gpus.is_empty(),
             Section::GpuTemperature => self.has_gpu_temperature,
             Section::CpuTemperature | Section::BoardTemperature => self.sensors.is_some(),
+            Section::MemoryTemperature => self.sensors.as_ref().is_some_and(|sensors| !sensors.memory.is_empty()),
             Section::Power => self.power.is_some(),
         }
     }
@@ -109,6 +110,9 @@ const CELSIUS_SAMPLES: &[&str] = &["100 °C", "111 °C", "122 °C", "133 °C", "
 const FAHRENHEIT_SAMPLES: &[&str] = &["200 °F", "211 °F", "222 °F", "233 °F", "244 °F", "255 °F", "266 °F", "277 °F", "288 °F", "299 °F"];
 /// Negative while the battery helps out a power supply that is too weak.
 const WATT_SAMPLES: &[&str] = &["-11,1 W", "-22,2 W", "-33,3 W", "-44,4 W", "-55,5 W", "-66,6 W", "-77,7 W", "-88,8 W", "-99,9 W"];
+
+/// More do not answer on one bus.
+const MODULES: [&str; 8] = ["RAM 1", "RAM 2", "RAM 3", "RAM 4", "RAM 5", "RAM 6", "RAM 7", "RAM 8"];
 
 /// How all texts of one display are set, apart from their size.
 #[derive(Clone, Copy)]
@@ -616,13 +620,21 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
     };
     let samples: &[&str] = if look.temperature == TemperatureUnit::Celsius { CELSIUS_SAMPLES } else { FAHRENHEIT_SAMPLES };
     let sensors = readings.sensors.as_ref();
-    let temperatures = [
+    let modules = sensors.map_or(&[][..], |sensors| &sensors.memory);
+    let module_lines = modules.iter().enumerate().map(|(index, celsius)| {
+        let label = if modules.len() == 1 { "RAM" } else { MODULES.get(index).copied().unwrap_or("RAM") };
+        line(Section::MemoryTemperature, label, degrees(*celsius), secondary)
+    });
+    let mut temperatures: Vec<_> = [
         line(Section::CpuTemperature, "CPU", degrees(sensors.and_then(|sensors| sensors.cpu)), secondary),
         line(Section::GpuTemperature, "GPU", degrees(gpu.and_then(|gpu| gpu.temperature)), secondary),
-        line(Section::BoardTemperature, "MB", degrees(sensors.and_then(|sensors| sensors.board)), secondary),
-    ];
-    let mut temperatures: Vec<_> = temperatures.into_iter().flatten().collect();
-    // Three fill one column and start another one in the same size.
+    ]
+    .into_iter()
+    .chain(module_lines)
+    .chain([line(Section::BoardTemperature, "MB", degrees(sensors.and_then(|sensors| sensors.board)), secondary)])
+    .flatten()
+    .collect();
+    // Two fill a column. All columns have the same size.
     let (small, large) = look.size.units();
     let size = if temperatures.len() == 1 { large } else { small };
     while !temperatures.is_empty() {
@@ -630,7 +642,7 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
         if let Some(lower) = lines.get_mut(1) {
             lower.color = primary;
         }
-        // The mainboard comes last. It shares a column unless there are three.
+        // The mainboard comes last. It shares a column unless their number is odd.
         let has_board = temperatures.is_empty() && shows(Section::BoardTemperature);
         let segments = match (has_board, lines.len()) {
             (false, _) => vec![Segment::Temperature],
@@ -685,7 +697,7 @@ pub mod tests {
             loads.video_memory.push(Some(0.2));
         }
         let gpu = Gpu { load: Some(0.34), memory: memory(3, 16), temperature: Some(48.2), ..Default::default() };
-        let sensors = Sensors { cpu: Some(61.5), board: Some(34.0), board_sensor: None };
+        let sensors = Sensors { cpu: Some(61.5), board: Some(34.0), board_sensor: None, memory: vec![Some(41.3), Some(42.6)] };
         Readings {
             history,
             disk,
@@ -732,6 +744,11 @@ pub mod tests {
             [vec!["62 °C", "48 °C"], vec!["34 °C"]]
         );
         assert_eq!(texts(&readings, &look(vec![CpuTemperature, BoardTemperature])), [["62 °C", "34 °C"]]);
+        // One line for each memory module.
+        assert_eq!(
+            texts(&readings, &look(vec![CpuTemperature, MemoryTemperature, BoardTemperature])),
+            [["62 °C", "41 °C"], ["43 °C", "34 °C"]]
+        );
         let fahrenheit = Look { temperature: TemperatureUnit::Fahrenheit, ..look(vec![GpuTemperature]) };
         assert_eq!(texts(&readings, &fahrenheit), [["119 °F"]]);
     }
@@ -814,7 +831,7 @@ pub mod tests {
         looks.extend(Colors::ALL.iter().map(|colors| (Look { colors: colors.0, ..standard.clone() }, Some(Power::OnBattery(Some(8.4))))));
         looks.extend(Font::ALL.iter().map(|font| (Look { font: font.0, ..standard.clone() }, Some(Power::PluggedIn(Some(36.2))))));
         let everything = look(Section::ALL.iter().map(|section| section.0).collect());
-        let temperatures = [Section::CpuTemperature, Section::GpuTemperature, Section::BoardTemperature];
+        let temperatures = [Section::CpuTemperature, Section::GpuTemperature, Section::BoardTemperature, Section::MemoryTemperature];
         let power = Some(Power::OnBattery(Some(8.4)));
         for temperature in [TemperatureUnit::Celsius, TemperatureUnit::Fahrenheit] {
             for colors in [Colors::Automatic, Colors::BlueOrange] {
@@ -822,7 +839,7 @@ pub mod tests {
                     if temperature == TemperatureUnit::Celsius { VideoMemoryUnit::Gigabytes } else { VideoMemoryUnit::Percent };
                 looks.push((Look { temperature, video_memory, colors, ..everything.clone() }, power));
             }
-            looks.extend((1..=3).map(|count| (Look { temperature, ..look(temperatures[..count].to_vec()) }, None)));
+            looks.extend((1..=temperatures.len()).map(|count| (Look { temperature, ..look(temperatures[..count].to_vec()) }, None)));
         }
         looks.push((look(vec![Section::Disk, Section::Gpu]), None));
         looks.extend(Size::ALL.iter().map(|size| (Look { size: size.0, ..everything.clone() }, power)));

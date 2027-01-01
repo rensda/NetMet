@@ -18,7 +18,7 @@ fetch() { # <url> <sha256> <file>
 }
 fetch vslavik/winsparkle/releases/download/v0.9.4/WinSparkle-0.9.4.zip \
     6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976 winsparkle.zip
-# The driver that reads the temperature of CPU and mainboard. A newer version also needs a new sensors/version.txt.
+# The driver that reads the temperature of CPU, mainboard and memory. A newer version also needs a new sensors/version.txt.
 driver=1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032
 fetch namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe "$driver" PawnIO_setup.exe
 unzip -q "$work/winsparkle.zip" 'WinSparkle-0.9.4/*' -d "$work"

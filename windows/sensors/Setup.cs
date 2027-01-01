@@ -91,7 +91,7 @@ static class Setup {
         // It starts with Windows, even if someone had switched it off. The driver only answers to the system and to
         // administrators, so no smaller account will do.
         Run("sc.exe", $"{(ServiceExists ? "config" : "create")} {ServiceName} binPath= \"\\\"{Exe}\\\" service\" start= auto DisplayName= \"NetMet Sensoren\"");
-        Run("sc.exe", $"description {ServiceName} \"Misst die Temperatur von CPU und Mainboard für NetMet.\"");
+        Run("sc.exe", $"description {ServiceName} \"Misst die Temperatur von CPU, Mainboard und RAM für NetMet.\"");
         // Windows repeats the last action after every further crash.
         Run("sc.exe", $"failure {ServiceName} reset= 86400 actions= restart/60000/restart/60000/restart/600000");
         // Of all the rights of the system account, the service keeps only the one that every program has.

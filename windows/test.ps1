@@ -732,6 +732,21 @@ try {
         OpenPanel tab:cpu
         WaitFor 'The panel shows that the service is set up' 5 { (Item sensors) -and (IsOn (Item sensors)) }
         ClosePanel
+        # A virtual machine has no memory modules, so this takes the place of the service.
+        Stop-Service NetMetSensors
+        [void](New-Item $values -Force)
+        Set-ItemProperty $values Memory ([string[]]('413', '-', '380', '425')) -Type MultiString
+        function Measured { Set-ItemProperty $values Updated ([Environment]::TickCount64) -Type QWord }
+        Measured
+        OpenPanel tab:memory
+        WaitFor 'The panel shows every memory module' 10 { Measured; (Item 'value:Riegel 4').Current.Name -match '4[23] °C' }
+        Assert ((Item 'value:Riegel 1').Current.Name -match '41 °C') 'The first memory module has its temperature'
+        Assert ((Item 'value:Riegel 2').Current.Name -match 'kein Messwert') 'A memory module without a sensor has none'
+        Measured
+        PanelScreenshot panel-memory-modules
+        ClosePanel
+        Remove-Item $values -Recurse
+        Start-Service NetMetSensors
         $version = Value $sensorEntry DisplayVersion
         Set-ItemProperty $sensorEntry DisplayVersion 0.9.0
         OpenPanel

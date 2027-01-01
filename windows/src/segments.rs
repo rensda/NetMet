@@ -12,7 +12,7 @@ pub enum Segment {
     Cpu,
     Gpu,
     Memory,
-    /// Only the design with text has a column for the temperatures of CPU and GPU.
+    /// Only the design with text has a column for the temperatures of CPU, GPU and memory.
     Temperature,
     Board,
     Power,
