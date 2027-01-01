@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private let temperatureReader = TemperatureReader()
     private let powerReader = PowerReader()
     private let fanReader = FanReader()
+    private let driveReader = DriveHealthReader()
     private var readings = Readings()
     private var timer: Timer?
     /// The same values as in `readings`, but always for the longest time that the panel can show.
@@ -56,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private var connectedDisks: Set<String> = []
     private lazy var chip = Self.readChip()
     private var lastRefresh = 0.0
+    private var lastDriveReading = -Double.infinity
     private var segmentOrder = SegmentOrder(defaults: .standard)
     private let segmentDrag = SegmentDrag()
     private let adapterSelection = Selection(key: "hiddenAdapters")
@@ -79,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         panel.view.onAction = { [weak self] in self?.perform($0) }
         panel.onOpen = { [weak self] in
             self?.readNames()
+            self?.readDrives()
             self?.updatePanel()
         }
         panel.onClose = { [weak self] in self?.statusItem.button?.highlight(false) }
@@ -222,9 +225,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         readings.loads = LoadHistories()
     }
 
-    @objc private func refresh() {
+    /// In seconds since the start, including sleep.
+    private var now: Double {
         let elapsed = start.duration(to: clock.now).components
-        let time = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+    }
+
+    private func readDrives() {
+        readings.drives = driveReader.read()
+        lastDriveReading = now
+    }
+
+    @objc private func refresh() {
+        let time = now
         let adapters = NetworkCounters.read()
         let rate = meter.update(counters: adapters, time: time, isIncluded: adapterSelection.includes)
         // After sleep the old values no longer lead up to the new ones.
@@ -248,6 +261,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         readings.temperatures = temperatureReader.read()
         readings.power = powerReader.read()
         readings.fans = fanReader.read()
+        // On battery, a drive may rest while nobody looks.
+        let isOnBattery = readings.power.map { $0.battery != nil && !$0.isConnected } ?? false
+        if time - lastDriveReading >= DriveHealthReader.interval, panel.isOpen || !isOnBattery { readDrives() }
         readings.recordLoads()
         sample.cpu = readings.cpu
         sample.cores = coreMeter.update()
@@ -258,6 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         sample.gpuTemperature = readings.temperatures.gpu
         sample.power = readings.power?.system
         sample.fans = readings.fans.map(\.rpm)
+        if time - lastDriveReading <= DriveHealthReader.interval + RefreshRate.current.seconds { sample.drives = readings.drives.map(\.temperature) }
         panelHistory.append(sample)
         // Something was connected or taken away.
         if panel.isOpen, Set(adapters.keys) != connectedAdapters || Set(disks.keys) != connectedDisks { readNames() }

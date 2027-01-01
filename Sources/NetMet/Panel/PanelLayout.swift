@@ -52,7 +52,7 @@ struct PanelLayout {
         case .cpu: [136, 182, 216]
         case .gpu, .memory: [184, 176, 174]
         case .cooling: []
-        case .power: [208, 176, 150]
+        case .power: [200, 164, 170]
         }
         let stretch = (contentWidth + gap) / (widths.reduce(0, +) + CGFloat(widths.count) * gap)
         var columns: [(x: CGFloat, width: CGFloat)] = []
