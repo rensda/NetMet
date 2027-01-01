@@ -449,7 +449,7 @@ fn every_setting_can_be_reached() {
         }
     }
     let mut wanted = vec!["startup", "update", "reset-order", "overlay", "transparency", "shortcut", "sensors", "pin", "maximize", "quit"];
-    wanted.extend(["adapter:tailscale", "disk:1", "fan:/fan/5", "rename:/fan/5"]);
+    wanted.extend(["adapter:tailscale", "disk:1", "hide:/fan/5", "fan:/fan/5", "rename:/fan/5"]);
     wanted.iter().for_each(|key| assert!(found.iter().any(|other| other == key), "{key}"));
     fn all<C: Choice>(prefix: &str) -> Vec<String> {
         C::ALL.iter().map(|choice| format!("{prefix}:{}", choice.1)).collect()
@@ -559,10 +559,11 @@ fn every_fan_has_a_line_of_its_own() {
     for id in 0..6 {
         let [line, name, switch] = ["chart", "rename", "fan"].map(|kind| scene.find(&format!("{kind}:/fan/{id}")).unwrap().visible());
         assert_eq!((line.left, line.right), (21.0, WIDTH - 21.0), "over the whole width");
+        let eye = scene.find(&format!("hide:/fan/{id}")).unwrap().visible();
+        assert!(name.right < switch.left && switch.right < eye.left);
         for part in [name, switch] {
             assert!(part.top >= line.top && part.bottom <= line.bottom && !part.is_empty(), "{id}: {part:?} in {line:?}");
         }
-        assert!(name.right < switch.left);
     }
 
     // Without a single thermometer.
@@ -680,6 +681,48 @@ fn a_click_on_the_name_of_a_fan_changes_it() {
     assert_eq!(name_of(&state), "Neuer Name: AIO-Pumpe");
     press(&mut state, Key::Tab { backwards: true });
     assert!(state.rename.is_none(), "there is none before the first one");
+}
+
+#[test]
+fn a_fan_can_be_hidden_and_brought_back() {
+    let mut fixture = Fixture::new();
+    let mut state = on(COOLING);
+    let hides = |effect: Effect| matches!(effect, Effect::Perform(Action::HideFan(id)) if id == "/fan/4");
+    assert!(!has(&fixture.scene(&state), "hidden-fans"), "nothing is hidden");
+    assert!(hides(click(&fixture, &mut state, "hide:/fan/4")));
+    let fan = fixture.readings.fans.remove(4);
+    fixture.readings.hidden_fans.push(fan);
+
+    let link = |fixture: &Fixture, state: &State| fixture.scene(state).find("hidden-fans").unwrap().name.clone();
+    assert!(!has(&fixture.scene(&state), "chart:/fan/4"));
+    assert_eq!(link(&fixture, &state), "1 ausgeblendete anzeigen");
+    click(&fixture, &mut state, "hidden-fans");
+    assert_eq!(link(&fixture, &state), "Ausgeblendete verbergen");
+    let scene = fixture.scene(&state);
+    assert_eq!(scene.find("hide:/fan/4").unwrap().name, "Gehäuse 2 einblenden");
+    assert!(!has(&scene, "fan:/fan/4") && has(&scene, "rename:/fan/4"), "without a switch, but with a name");
+    assert!(scene.find("chart:/fan/4").unwrap().area.top > scene.find("chart:/fan/5").unwrap().area.top, "at the end");
+    assert!(hides(click(&fixture, &mut state, "hide:/fan/4")));
+    state.show(Page::Units);
+    assert!(!state.shows_hidden_fans, "only until the page is left");
+
+    // The tab stays with all of them hidden, but there is nothing to show in the taskbar.
+    let fans = std::mem::take(&mut fixture.readings.fans);
+    fixture.readings.hidden_fans.extend(fans);
+    let scene = fixture.scene(&on(COOLING));
+    assert!(has(&scene, "tab:cooling") && has(&scene, "no-fans"));
+    assert_eq!(link(&fixture, &on(COOLING)), "6 ausgeblendete anzeigen");
+    assert!(!has(&fixture.scene(&on(Page::System)), "section:fans"));
+}
+
+#[test]
+fn the_last_part_of_the_display_cannot_be_hidden() {
+    let mut fixture = Fixture::new();
+    fixture.look.sections = vec![Section::Fans];
+    fixture.look.fans = look::List(vec!["/fan/2".into()]);
+    let scene = fixture.scene(&on(COOLING));
+    let is_enabled = |id: usize| scene.find(&format!("hide:/fan/{id}")).unwrap().enabled;
+    assert_eq!([1, 2].map(is_enabled), [true, false]);
 }
 
 #[test]
@@ -1522,6 +1565,12 @@ fn every_page_can_be_drawn() {
             ..last.clone()
         }));
     };
+    let hide = |fixture: &mut Fixture, count: usize| {
+        fixture.readings.hidden_fans = fixture.readings.fans.split_off(6 - count);
+    };
+    scenes.push((Box::new(move |fixture| hide(fixture, 2)), State { shows_hidden_fans: true, ..on(COOLING) }));
+    scenes.push((Box::new(move |fixture| hide(fixture, 1)), State { hover: Some("hide:/fan/3".into()), ..on(COOLING) }));
+    scenes.push((Box::new(move |fixture| hide(fixture, 6)), on(COOLING)));
     scenes.push((Box::new(full_board), State { hover: Some("rename:/fan/1".into()), ..on(COOLING) }));
 
     let scale = std::env::var("NETMET_PANEL_SCALE").map_or(1.0, |scale| scale.parse().unwrap());

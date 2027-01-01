@@ -303,6 +303,8 @@ pub enum Act {
     Gpu(Id),
     /// Starts to change the name of a fan, which has this one.
     Rename(String, String),
+    /// Opens or closes the list of hidden fans.
+    HiddenFans,
     /// Waits for new keys for the overlay.
     Record,
     /// Keeps the panel open, or lets it close again with a click elsewhere.

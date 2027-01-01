@@ -142,6 +142,22 @@ final class PanelSceneTests: XCTestCase {
             $0.settings.fans.names = ["F0": "CPU", "F3": "Gehäuse hinten"]
             $0.hovered = PanelScene.id(nameOf: "F3")
         }
+        add("cooling-hidden-shown") {
+            $0 = withFans(7, $0)
+            $0.settings.fans.hidden = ["F1", "F4"]
+            $0.settings.fans.names["F4"] = "Unbekannt"
+            $0.showsHiddenFans = true
+            $0.hovered = PanelScene.id(eyeOf: "F2")
+        }
+        add("cooling-hidden") {
+            $0 = withFans(7, $0)
+            $0.settings.fans.hidden = ["F1", "F4"]
+        }
+        add("cooling-all-hidden") {
+            $0 = withFans(2, $0)
+            $0.settings.fans.hidden = ["F0", "F1"]
+            $0.settings.sections.remove(.fans)
+        }
         // The longest name, more fans than the page shows, no temperatures, and the last value of the display.
         add("cooling-crowded") { state in
             var bare = state
@@ -157,6 +173,17 @@ final class PanelSceneTests: XCTestCase {
             state.readings.fans[1].rpm = 0
             state.readings.fans[2].rpm = nil
             state.sourceScroll = 20
+        }
+        add("cooling-60-minutes") { state in
+            state = withFans(7, state)
+            var history = PanelHistory(range: .sixty)
+            for second in 0...3600 {
+                history.append(PanelSample(time: Double(second), cpu: 0.1, power: 9, fans: (0..<7).map { 1200 + 300 * Double($0) + 400 * sin(Double(second) / 300) }))
+            }
+            state.history = history.shown(in: .sixty)
+            state.settings.timeRange = .sixty
+            state.settings.fans.names["F0"] = "Belkin mit 24 WWWWWWWWWW"
+            state.mouse = NSPoint(x: 330, y: 300)
         }
         add("cooling-seven-tabs") { state in
             state = withFans(2, state)
@@ -990,6 +1017,62 @@ final class PanelViewTests: XCTestCase {
         view.update { $0 = PanelSceneTests.withFans(3) }
         try click("fan.F2")
         XCTAssertEqual(actions, [.toggleFan("F2")])
+    }
+
+    func testFansCanBeHiddenAndBroughtBack() throws {
+        view.update { $0 = PanelSceneTests.withFans(3) }
+        view.onAction = { [unowned self] action in
+            actions.append(action)
+            guard case .hideFan(let id) = action else { return }
+            view.update { state in
+                if state.settings.fans.hidden.contains(id) { state.settings.fans.hidden.removeAll { $0 == id } } else { state.settings.fans.hidden.append(id) }
+            }
+        }
+        func rows() -> [String] { view.items.filter { $0.id.hasPrefix("hide.") }.map(\.label) }
+        XCTAssertFalse(view.items.contains { $0.id == PanelScene.hiddenFans })
+        try click("hide.F1")
+        XCTAssertEqual(actions, [.hideFan("F1")])
+        XCTAssertEqual(rows(), ["Lüfter 1 ausblenden", "Lüfter 3 ausblenden"])
+        // The keyboard can go on with the next one.
+        XCTAssertEqual(view.state.focused, "hide.F2")
+        XCTAssertEqual(view.items.first { $0.id == PanelScene.hiddenFans }?.label, "1 ausgeblendete anzeigen")
+        try click(PanelScene.hiddenFans)
+        XCTAssertEqual(view.items.first { $0.id == PanelScene.hiddenFans }?.label, "Ausgeblendete verbergen")
+        XCTAssertEqual(rows(), ["Lüfter 1 ausblenden", "Lüfter 3 ausblenden", "Lüfter 2 einblenden"])
+        XCTAssertFalse(view.items.contains { $0.id == "fan.F1" })
+        XCTAssertEqual(view.items.first { $0.id == "hide.F1" }?.help, "Wieder einblenden")
+        // They can get a name, too.
+        try startRenaming(1)
+        try type("Pumpe")
+        try press(kVK_Return)
+        XCTAssertEqual(actions, [.renameFan("F1", "Pumpe")])
+        // Leaving the page closes them.
+        try click("page.system")
+        try click("tab.cooling")
+        XCTAssertFalse(view.state.showsHiddenFans)
+        try click(PanelScene.hiddenFans)
+        try click("hide.F1")
+        XCTAssertEqual(rows(), ["Lüfter 1 ausblenden", "Lüfter 2 ausblenden", "Lüfter 3 ausblenden"])
+        for fan in ["F0", "F1", "F2"] { try click("hide.\(fan)") }
+        view.update { $0.showsHiddenFans = false }
+        XCTAssertEqual(rows(), [])
+        XCTAssertEqual(view.state.device, .cooling)
+        XCTAssertEqual(view.items.first { $0.id == "noFans" }?.label, "Alle Lüfter sind ausgeblendet")
+        XCTAssertEqual(view.items.first { $0.id == PanelScene.hiddenFans }?.label, "3 ausgeblendete anzeigen")
+    }
+
+    func testTheLastValueOfTheDisplayCannotBeHidden() throws {
+        view.update {
+            $0 = PanelSceneTests.withFans(2)
+            $0.settings.sections = [.fans]
+            $0.settings.fans.shown = ["F1"]
+        }
+        let eye = try XCTUnwrap(view.items.first { $0.id == "hide.F1" })
+        XCTAssertFalse(eye.isEnabled)
+        XCTAssertEqual(eye.help, "Bleibt, weil sonst nichts in der Menüleiste steht")
+        try click("hide.F1")
+        XCTAssertEqual(actions, [])
+        XCTAssertEqual(view.items.first { $0.id == "hide.F0" }?.help, "Komplett ausblenden")
     }
 
     func testAShortcutBeingRecordedGetsAllKeys() throws {

@@ -34,6 +34,8 @@ pub struct Readings {
     pub power: Option<Power>,
     /// From the pump to those of the case. Empty if none has been found.
     pub fans: Vec<Fan>,
+    /// Those that the user has hidden. Only the panel can show them, to bring them back.
+    pub hidden_fans: Vec<Fan>,
     pub loads: Loads,
 }
 
@@ -55,7 +57,7 @@ impl Readings {
         self.loads.memory.push(self.memory.map(|memory| memory.share()));
         self.loads.gpu.push(gpu.and_then(|gpu| gpu.load));
         self.loads.video_memory.push(gpu.and_then(|gpu| gpu.memory).map(|memory| memory.share()));
-        for fan in &self.fans {
+        for fan in self.fans.iter().chain(&self.hidden_fans) {
             if self.loads.fans.len() <= fan.place {
                 self.loads.fans.resize(fan.place + 1, LoadHistory::default());
             }
@@ -759,6 +761,7 @@ pub mod tests {
             has_gpu_temperature: true,
             sensors: Some(sensors),
             power,
+            hidden_fans: Vec::new(),
             fans: crate::fans::tests::example(),
             loads,
         }
