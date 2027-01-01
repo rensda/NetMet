@@ -295,7 +295,9 @@ extension DesignImage {
     }
 
     /// Every digit, because not every font has digits of equal width.
-    private static let speedSamples = (1...9).map { String(RPMFormatter.string(Double($0 * 1111)).dropLast(RPMFormatter.unit.count + 1)) } + [StatusImage.standstill]
+    private static var speedSamples: [String] {
+        (1...9).map { String(RPMFormatter.string(Double($0 * 1111)).dropLast(RPMFormatter.unit.count + 1)) } + [StatusImage.standstill]
+    }
 
     /// The design with the shortest units has no space for this one.
     private func speedValue(_ rpm: Double?, icon: Icon?) -> Value {

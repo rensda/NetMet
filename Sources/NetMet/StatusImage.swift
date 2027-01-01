@@ -27,7 +27,7 @@ struct StatusImage {
     private static let columnGap: CGFloat = 9
 
     /// What the display says about a fan that does not turn.
-    static let standstill = "steht"
+    static var standstill: String { tr("steht") }
 
     var shownFans: [Fan] { fans.visible(readings.fans) }
 
@@ -151,15 +151,15 @@ struct StatusImage {
             for first in stride(from: 0, to: fans.count, by: 2) {
                 let pair = fans[first..<min(first + 2, fans.count)]
                 let lines = pair.enumerated().map { index, fan in
-                    Line(label: .text(Section.fans.title), text: speed(fan.rpm), name: self.fans.name(of: fan), color: index == 0 ? colors.secondary : colors.primary)
+                    Line(label: .text(Fan.single), text: speed(fan.rpm), name: self.fans.name(of: fan), color: index == 0 ? colors.secondary : colors.primary)
                 }
                 columns.append(Column(lines: lines, samples: speedSamples, isLarge: fans.count == 1, segments: [.fans]))
             }
         }
         if sections.contains(.power) {
-            var lines = [Line(label: .symbol("bolt.fill"), text: watts(readings.power?.system), name: "Verbrauch", color: colors.secondary)]
+            var lines = [Line(label: .symbol("bolt.fill"), text: watts(readings.power?.system), name: tr("Verbrauch"), color: colors.secondary)]
             if let power = readings.power, power.isConnected {
-                lines.append(Line(label: .symbol("powerplug.fill"), text: watts(power.input), name: "Netzteil liefert", color: colors.primary))
+                lines.append(Line(label: .symbol("powerplug.fill"), text: watts(power.input), name: tr("Netzteil liefert"), color: colors.primary))
             }
             // Always small, so that plugging in the cable does not resize the text.
             columns.append(Column(lines: lines, samples: ["99,9 W", "– W"], labelSamples: [.symbol("powerplug.fill")], segments: [.power]))
@@ -203,17 +203,17 @@ struct StatusImage {
         case .separate:
             return [line("↑", "Upload", \.upload, colors.secondary), line("↓", "Download", \.download, colors.primary)]
         case .combined:
-            return [line("↕", "Bandbreite", \.total, colors.primary)]
+            return [line("↕", Section.network.title, \.total, colors.primary)]
         }
     }
 
     private var diskLines: [Line] {
-        // "L" is for "Lesen" and "S" for "Schreiben".
+        // "L" is for "Lesen" and "S" for "Schreiben", in English "R" and "W".
         let read = readings.diskHistory.text(\.download, unit: .bytes)
         let written = readings.diskHistory.text(\.upload, unit: .bytes)
         return [
-            Line(label: .text("L"), text: read, name: "Festplatte liest", color: colors.secondary),
-            Line(label: .text("S"), text: written, name: "Festplatte schreibt", color: colors.primary),
+            Line(label: .text(tr("L")), text: read, name: tr("Festplatte liest"), color: colors.secondary),
+            Line(label: .text(tr("S")), text: written, name: tr("Festplatte schreibt"), color: colors.primary),
         ]
     }
 

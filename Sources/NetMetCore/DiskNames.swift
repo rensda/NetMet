@@ -33,7 +33,7 @@ public enum DiskNames {
 
     static func name(device: [String: Any], volumes: [String], part: String?) -> DiskName {
         let product = ["Vendor Name", "Product Name"].compactMap { PhysicalDisks.text($0, in: device) }.joined(separator: " ")
-        return DiskName(product: product.isEmpty ? "Festplatte" : product, places: volumes.isEmpty ? part.map { [$0] } ?? [] : volumes)
+        return DiskName(product: product.isEmpty ? tr("Festplatte") : product, places: volumes.isEmpty ? part.map { [$0] } ?? [] : volumes)
     }
 
     /// The name of a volume that shows up in the Finder. Asks the system instead of the volume, because

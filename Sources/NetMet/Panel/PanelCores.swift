@@ -1,4 +1,5 @@
 import AppKit
+import NetMetCore
 
 /// Where the small charts of the cores are. The origin is at the top left of the body.
 struct PanelCores {
@@ -57,7 +58,7 @@ struct PanelCores {
 extension PanelScene {
     /// Next to the title of the chart.
     func cpuViews() {
-        let choices = CPUView.allCases.map { (choice: PanelChoice.cpuView($0), title: $0.title) }
+        let choices = CPUView.allCases.map { PanelChoice.cpuView($0) }.map { (choice: $0, title: $0.title) }
         let widths = choices.map { (PanelCanvas.width($0.title, PanelFont.smallBold) + 20).rounded(.up) }
         group("Ansicht", choices, x: Self.margin + PanelCanvas.width(state.device.title, PanelFont.title).rounded(.up) + 16, y: 15, widths: widths, rowHeight: 20)
     }
@@ -67,7 +68,7 @@ extension PanelScene {
         let (samples, ages) = (history.samples, history.ages)
         let frame = PanelCores.frame(in: layout)
         guard let count = samples.last(where: { !$0.cores.isEmpty })?.cores.count else {
-            canvas.text("gerade kein Messwert", x: frame.midX, baseline: frame.midY, PanelFont.text, PanelColor.dim, align: .center)
+            canvas.text(tr("gerade kein Messwert"), x: frame.midX, baseline: frame.midY, PanelFont.text, PanelColor.dim, align: .center)
             return
         }
         let cores = PanelCores(count: count, in: layout)
@@ -78,9 +79,10 @@ extension PanelScene {
 
         // Without enough space only the number stays, then nothing. The longest texts decide, so that all cores look the same.
         let space = cores.cell(0).width - PanelCanvas.width(state.percent(1).text, PanelFont.smallBold) - 6
-        let name = ["Kern ", ""].first { PanelCanvas.width("\($0)\(count)", PanelFont.small) <= space }
+        let names: [(Int) -> String] = [{ tr("Kern {}", $0) }, { "\($0)" }]
+        let name = names.first { PanelCanvas.width($0(count), PanelFont.small) <= space }
 
-        var hint = "jeweils 0 bis 100 %"
+        var hint = tr("jeweils 0 bis 100 %")
         for core in 0..<count {
             let shares: [Double?] = samples.map { core < $0.cores.count ? Double($0.cores[core]) : nil }
             let value = state.percent(shares[shown])
@@ -88,7 +90,7 @@ extension PanelScene {
             if cores.hasText {
                 let cell = cores.cell(core)
                 let baseline = PanelFont.baseline(PanelFont.small, top: cell.minY, height: PanelCores.textHeight)
-                if let name { canvas.text("\(name)\(core + 1)", x: cell.minX, baseline: baseline, PanelFont.small, PanelColor.dim) }
+                if let name { canvas.text(name(core + 1), x: cell.minX, baseline: baseline, PanelFont.small, PanelColor.dim) }
                 canvas.text(value.isMissing ? value.number : value.text, x: cell.maxX, baseline: baseline, PanelFont.smallBold, PanelColor.text, align: .right)
             }
             canvas.fill(NSRect(x: chart.minX, y: chart.midY.rounded(), width: chart.width, height: 1), PanelColor.grid)
@@ -102,8 +104,8 @@ extension PanelScene {
                 }
             }
             canvas.border(chart, PanelColor.grid)
-            if core == hovered { hint = "Kern \(core + 1), \(text(age: ages[shown])): \(value.text)" }
-            canvas.add(PanelItem(id: "core.\(core + 1)", role: .text, frame: cores.cell(core), label: "Kern \(core + 1)", value: value.text))
+            if core == hovered { hint = "\(tr("Kern {}", core + 1)), \(text(age: ages[shown])): \(value.text)" }
+            canvas.add(PanelItem(id: "core.\(core + 1)", role: .text, frame: cores.cell(core), label: tr("Kern {}", core + 1), value: value.text))
         }
 
         footer(below: frame, hint, isHovered: hovered != nil)
