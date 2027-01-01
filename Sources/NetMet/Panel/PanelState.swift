@@ -149,6 +149,7 @@ enum PanelAction: Equatable {
     case toggleOverlay, setTransparency(Double), chooseShortcut, endRecording
     /// `isFinal` is false while the mouse still holds the tab.
     case setOrder(SegmentOrder, isFinal: Bool), resetOrder
+    case exportHistory
     case toggleLoginItem, update, togglePinned, toggleMaximized, quit
 }
 

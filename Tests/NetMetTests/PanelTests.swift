@@ -213,16 +213,19 @@ final class PanelSceneTests: XCTestCase {
             add("cpu-\(range.rawValue)-minutes") { state in
                 state.device = .cpu
                 state.settings.timeRange = range
-                var history = PanelHistory(range: .sixty)
-                for second in 0...3700 {
+                // The long ranges get a sample per minute, with two hours without NetMet.
+                let step = range.isLong ? 60 : 1
+                var history = PanelHistory(range: range.isLong ? .week : .sixty)
+                for index in 0...(range.isLong ? 10_200 : 3700) where !range.isLong || !(9500..<9620).contains(index) {
+                    let second = index * step
                     let place = Double(second)
-                    let load = 0.12 + 0.05 * sin(place / 40) + (second % 700 > 560 ? 0.45 : 0) + 0.06 * sin(place * 1.7)
-                    history.append(PanelSample(time: place, network: Rate(download: load * 250_000, upload: load * 90_000), disk: Rate(download: 0, upload: load * 1_000_000),
+                    let load = 0.12 + 0.05 * sin(place / Double(40 * step)) + (index % 700 > 560 ? 0.45 : 0) + 0.06 * sin(place * 1.7)
+                    history.append(PanelSample(time: place, interval: Double(step), network: Rate(download: load * 250_000, upload: load * 90_000), disk: Rate(download: 0, upload: load * 1_000_000),
                                                cpu: load, memory: 0.43, gpu: load / 3, videoMemory: 0.16, cpuTemperature: 45 + 30 * load, gpuTemperature: 45, power: 6 + 14 * load))
                 }
                 state.history = history.shown(in: range)
                 if range == .fifteen { state.list = .timeRange }
-                if range == .sixty { state.mouse = NSPoint(x: 300, y: 300) }
+                if range == .sixty || range == .week { state.mouse = NSPoint(x: 300, y: 300) }
             }
         }
         add("cpu-cores") {

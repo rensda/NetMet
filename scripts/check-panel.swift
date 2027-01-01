@@ -101,6 +101,11 @@ func chooseRange(_ row: Int, _ minutes: String) {
 }
 chooseRange(1, "5")
 capture("cpu-5-minutes", frame)
+// What is there of it comes from the files that build.yml has written.
+chooseRange(5, "1440")
+capture("cpu-24-hours", frame)
+chooseRange(6, "10080")
+capture("cpu-7-days", frame)
 chooseRange(0, "1")
 
 // The size of the panel.

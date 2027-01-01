@@ -50,6 +50,19 @@ jobs:
         timeout-minutes: 5
         run: |
           mkdir menu menu/light menu/dark
+          # Three days from an earlier run, one minute per line.
+          history="$HOME/Library/Application Support/NetMet/History"
+          mkdir -p "$history"
+          now=$(date +%s)
+          for ((day = now / 86400 - 3; day <= now / 86400; day++)); do
+            awk -v start=$((day * 86400)) -v now="$now" 'BEGIN {
+              printf "\n#1\ttime\tcpu\tcpu.temperature\n"
+              for (time = start; time < start + 86400 && time < now - 600; time += 60) {
+                load = 0.3 + 0.2 * sin(time / 9000)
+                printf "%d\t%.4f/%.4f/%.4f\t%.1f\n", time, load, load / 2, load * 1.5, 40 + 40 * load
+              }
+            }' > "$history/history-$(date -u -r $((day * 86400)) +%Y-%m-%d).tsv"
+          done
           result=0
           for mode in light dark; do
             osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ $mode = dark ] && echo true || echo false)"
@@ -63,6 +76,8 @@ jobs:
             pkill -x NetMet
           done
           osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
+          echo "What NetMet itself has stored:"
+          grep -h -A1 network.down "$history"/*.tsv || result=1
           for file in menu/*.png menu/*/*.png; do
             echo "Picture $file"
             base64 -i "$file"
