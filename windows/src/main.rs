@@ -6,6 +6,7 @@ mod designs;
 mod draw;
 mod fans;
 mod gpu;
+mod health;
 mod history;
 mod icons;
 mod look;
@@ -24,9 +25,12 @@ mod update;
 use draw::{Artist, Loads, Readings};
 use fans::{Fans, Kind};
 use gpu::GpuReader;
+use health::Drives;
 use history::{GpuSample, History, Sample};
 use icons::IconSet;
-use look::{Choice, Colors, CpuView, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
+use look::{
+    Choice, Colors, CpuView, Design, DiskView, Font, Graph, Layout, List, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight,
+};
 use measure::{BandwidthUnit, CoreMeter, CpuMeter, Formatter, Power, RateHistory, RateMeter, TemperatureUnit};
 use overlay::Overlay;
 use panel::Panel;
@@ -79,6 +83,7 @@ struct App {
     /// How far the curves of the panel look back.
     time_range: TimeRange,
     cpu_view: CpuView,
+    disk_view: DiskView,
     hidden_adapters: List,
     hidden_disks: List,
     dark: bool,
@@ -100,6 +105,8 @@ struct App {
     /// As of the last refresh.
     adapters: Vec<sources::Adapter>,
     disks: Vec<sources::Disk>,
+    /// What the drives report about themselves.
+    drives: Drives,
     /// When the temperature and the fan of the graphics cards were read.
     last_gpu_reading: f64,
     packs: Vec<measure::Pack>,
@@ -134,6 +141,7 @@ enum Action {
     Refresh(Refresh),
     TimeRange(TimeRange),
     CpuView(CpuView),
+    DiskView(DiskView),
     Overlay,
     TemperatureUnit(TemperatureUnit),
     VideoMemoryUnit(VideoMemoryUnit),
@@ -199,6 +207,7 @@ fn main() -> Result<()> {
             refresh,
             time_range: TimeRange::load(),
             cpu_view: CpuView::load(),
+            disk_view: DiskView::load(),
             hidden_adapters: List::load(HIDDEN_ADAPTERS),
             hidden_disks: List::load(HIDDEN_DISKS),
             dark: taskbar_is_dark(),
@@ -231,6 +240,7 @@ fn main() -> Result<()> {
             past: History::default(),
             adapters: Vec::new(),
             disks: Vec::new(),
+            drives: Drives::default(),
             last_gpu_reading: f64::MIN,
             packs: Vec::new(),
             last_battery_reading: f64::MIN,
@@ -419,6 +429,10 @@ impl App {
         let counters = self.disks.iter().map(|disk| (disk.id.clone(), disk.counters)).collect();
         self.readings.has_disk = !self.disks.is_empty();
         self.readings.disk.push(self.disk_meter.update(counters, time, |id| !self.hidden_disks.contains(id)));
+        // On battery, a drive may sleep while nobody looks.
+        if self.drives.is_due(time) && (self.panel.is_some() || !matches!(self.readings.power, Some(Power::OnBattery(_)))) {
+            self.drives.read(&self.disks, time);
+        }
         self.readings.cpu = sources::cpu_ticks().and_then(|ticks| self.cpu_meter.update(ticks));
         let cores = sources::core_ticks().map_or(Vec::new(), |ticks| self.core_meter.update(&ticks));
         self.readings.memory = sources::memory();
@@ -501,6 +515,7 @@ impl App {
                 .into_iter()
                 .map(|speed| speed.map_or(f32::NAN, |speed| speed as f32))
                 .collect(),
+            drives: self.drives.temperatures(&self.disks, time, health::INTERVAL + self.refresh.seconds()),
             memory: memory.map(|memory| memory.share()),
             modules: sensors.iter().flat_map(|sensors| &sensors.memory).map(|celsius| celsius.map(|celsius| celsius as f32)).collect(),
             gpus: gpus.collect(),
@@ -677,6 +692,7 @@ impl App {
             }
             Action::TimeRange(choice) => choose(&mut self.time_range, choice),
             Action::CpuView(choice) => choose(&mut self.cpu_view, choice),
+            Action::DiskView(choice) => choose(&mut self.disk_view, choice),
             Action::Overlay => self.overlay.toggle(),
             Action::TemperatureUnit(choice) => choose(&mut self.look.temperature, choice),
             Action::VideoMemoryUnit(choice) => choose(&mut self.look.video_memory, choice),

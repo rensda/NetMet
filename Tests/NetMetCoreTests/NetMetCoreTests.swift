@@ -442,6 +442,55 @@ final class DiskSelectionTests: XCTestCase {
     }
 }
 
+final class DriveHealthTests: XCTestCase {
+    /// The beginning of what a Kingston KC3000 answers.
+    private var kingston: [UInt8] {
+        var page = [UInt8](repeating: 0, count: 512)
+        page.replaceSubrange(0..<6, with: [0x00, 0x43, 0x01, 0x64, 0x0A, 0x04])
+        page.replaceSubrange(48..<52, with: [0x88, 0x32, 0x96, 0x06])
+        return page
+    }
+
+    func testReadsTheHealthLog() {
+        XCTAssertEqual(DriveHealth(id: "a", page: kingston), DriveHealth(id: "a", temperature: 50, wear: 0.04, written: 110_506_632 * 512_000))
+        func warning(_ bits: UInt8) -> String? {
+            var page = kingston
+            page[0] = bits
+            return DriveHealth(id: "a", page: page).warning
+        }
+        XCTAssertEqual([0b10, 0b1, 0b1101].map(warning), [nil, "Reserve fast verbraucht", "nur noch lesbar"])
+        var unknown = kingston
+        unknown.replaceSubrange(1..<3, with: [0, 0])
+        XCTAssertNil(DriveHealth(id: "a", page: unknown).temperature)
+        XCTAssertFalse(DriveHealth(id: "a", page: [UInt8](repeating: 0, count: 512)).hasValues)
+        XCTAssertFalse(DriveHealth(id: "a", page: []).hasValues)
+    }
+
+    func testDrivesKeepTheirPlace() {
+        let reader = DriveHealthReader()
+        XCTAssertEqual(reader.list(["b": kingston, "c": []]).map(\.id), ["b", "c"])
+        let later = reader.list(["a": kingston, "c": []])
+        XCTAssertEqual(later.map(\.id), ["b", "c", "a"])
+        XCTAssertEqual(later.map(\.hasValues), [false, false, true])
+    }
+
+    func testWhatADriveHasWritten() {
+        let sizes: [(gigabytes: Double, text: String)] = [(0, "0 GB"), (812.4, "812 GB"), (999.6, "1.0 TB"), (56_579.4, "56.6 TB"), (99_949, "99.9 TB"), (1_250_000, "1250 TB")]
+        for (gigabytes, text) in sizes {
+            XCTAssertEqual(TerabyteFormatter.string(UInt64(gigabytes * 1e9), locale: Locale(identifier: "en_US")), text)
+        }
+    }
+
+    /// Only prints the result: the disk of a virtual machine reports nothing.
+    func testEveryDriveCanBeAsked() {
+        let start = Date()
+        let drives = DriveHealthReader().read()
+        // Without the IDs, which contain serial numbers.
+        print("drives: \(drives.map { "\($0.temperature ?? .nan) °C, \($0.wear ?? .nan), \($0.written ?? 0), \($0.warning ?? "-")" }), read in \(Date().timeIntervalSince(start)) s")
+        XCTAssertEqual(Set(drives.map(\.id)), Set(DiskCounters.read().keys))
+    }
+}
+
 final class DiskTests: XCTestCase {
     func testDiskImagesAreNoPhysicalDisks() {
         let image = ["Physical Interconnect": "Virtual Interface", "Physical Interconnect Location": "File"]
