@@ -951,7 +951,8 @@ final class PanelViewTests: XCTestCase {
     }
 
     func testAKeyThatIsHeldPressesOnlyOnce() throws {
-        try press(kVK_Tab, kVK_Tab, kVK_Space)
+        // Past the two views of the network.
+        try press(kVK_Tab, kVK_Tab, kVK_Tab, kVK_Space)
         for code in [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter] { view.keyDown(with: try key(code, isARepeat: true)) }
         XCTAssertEqual(view.state.list, .timeRange)
         XCTAssertEqual(actions, [.open(.timeRange)])
@@ -964,7 +965,8 @@ final class PanelViewTests: XCTestCase {
     }
 
     func testTheKeyboardUsesLists() throws {
-        try press(kVK_Tab, kVK_Tab, kVK_Space)
+        // Past the two views of the network.
+        try press(kVK_Tab, kVK_Tab, kVK_Tab, kVK_Space)
         XCTAssertEqual(view.state.list, .timeRange)
         try press(kVK_DownArrow, kVK_Return)
         XCTAssertEqual(actions.last, .choose(.timeRange(.five)))
