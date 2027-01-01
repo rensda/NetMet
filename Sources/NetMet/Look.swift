@@ -387,6 +387,36 @@ enum CPUView: String, MenuChoice {
     }
 }
 
+/// What the panel shows of the network over time.
+enum NetworkView: String, MenuChoice {
+    case bandwidth, quality
+
+    static let defaultsKey = "networkView"
+    static let standard = bandwidth
+
+    var title: String {
+        switch self {
+        case .bandwidth: "Bandbreite"
+        case .quality: "Qualität"
+        }
+    }
+}
+
+/// What the panel shows of the disks.
+enum DiskView: String, MenuChoice {
+    case traffic, health
+
+    static let defaultsKey = "diskView"
+    static let standard = traffic
+
+    var title: String {
+        switch self {
+        case .traffic: "Durchsatz"
+        case .health: "Zustand"
+        }
+    }
+}
+
 /// What the menu bar shows. At least one stays on, or there would be nothing left to click.
 enum Section: String, CaseIterable {
     case network, disk, cpu, memory, gpu, videoMemory, cpuTemperature, gpuTemperature, fans, power

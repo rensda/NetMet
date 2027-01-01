@@ -453,7 +453,9 @@ try {
     }
     Start-Process $exe
     WaitFor 'Opening NetMet again opens the panel' 10 { PanelIsOpen }
-    Assert (@(Get-Process NetMet).Count -eq 1 -and (Get-Process NetMet).Id -eq $id) 'The second NetMet has quit'
+    # It asks for the panel first and quits after that.
+    WaitFor 'The second NetMet has quit' 5 { @(Get-Process NetMet).Count -eq 1 }
+    Assert ((Get-Process NetMet).Id -eq $id) 'The first NetMet kept running'
 
     Step 'Keyboard'
     WaitFor 'The panel is in front' 5 { [Test.Native]::GetForegroundWindow() -eq (Panel) }
@@ -563,6 +565,40 @@ try {
     PanelScreenshot panel-cores
     ClickItem view:total
     WaitFor 'The chart shows the whole CPU again' 5 { (Value $settings cpuView) -eq 'total' -and -not (Item core:1) }
+    ClosePanel
+
+    Step 'Quality of the network'
+    OpenPanel tab:network
+    Assert (IsOn (Item view:bandwidth)) 'At first the chart shows the bandwidth'
+    ClickItem view:quality
+    WaitFor 'NetMet remembers the view of the network' 5 { (Value $settings networkView) -eq 'quality' }
+    $script:links = @()
+    WaitFor 'Every adapter has its values' 5 {
+        $all = [Windows.Automation.AutomationElement]::FromHandle((Panel)).FindAll('Children', [Windows.Automation.Condition]::TrueCondition)
+        $script:links = @($all | Where-Object { $_.Current.AutomationId -match '^(link:|no-link)' } | ForEach-Object { $_.Current.Name })
+        $script:links -match '^Paketverlust: [\d<]' -or $script:links -eq 'Kein Netzwerkadapter verbunden'
+    }
+    $script:links
+    PanelScreenshot panel-quality
+    ClickItem view:bandwidth
+    WaitFor 'The chart shows the bandwidth again' 5 { (Value $settings networkView) -eq 'bandwidth' -and (Item extremes) }
+    ClosePanel
+
+    Step 'Condition of the drives'
+    OpenPanel tab:disk
+    # The drives of a virtual machine may report nothing. Then there is no such choice.
+    if (Item disk-view:health) {
+        Assert (IsOn (Item disk-view:traffic)) 'At first the chart shows the traffic'
+        ClickItem disk-view:health
+        WaitFor 'NetMet remembers the view' 5 { (Value $settings diskView) -eq 'health' }
+        WaitFor 'Every drive has a line' 5 { @(Items | Where-Object { $_.Current.AutomationId -like 'drive:*' -and $_.Current.Name -match ': (–|-?\d+ °C), Verschleiß (–|\d+ %), geschrieben ' }).Count -ge 1 }
+        PanelScreenshot panel-drives
+        ClickItem disk-view:traffic
+        WaitFor 'The chart shows the traffic again' 5 { (Value $settings diskView) -eq 'traffic' -and (Item extremes) }
+    } else {
+        Write-Host 'No drive reports its condition'
+        PanelScreenshot panel-drives
+    }
     ClosePanel
 
     Step 'Size of the panel'
@@ -813,7 +849,7 @@ try {
         OpenPanel tab:cpu
         WaitFor 'The panel shows that the service is set up' 5 { (Item sensors) -and (IsOn (Item sensors)) }
         ClosePanel
-        # A virtual machine has no memory modules and no fans, so this takes the place of the service.
+        # A virtual machine has no thermometers and no fans, so this takes the place of the service.
         Stop-Service NetMetSensors
         [void](New-Item $values -Force)
         Set-ItemProperty $values Memory ([string[]]('413', '-', '380', '425')) -Type MultiString
@@ -825,6 +861,21 @@ try {
         Assert ((Item 'value:Riegel 2').Current.Name -match 'kein Messwert') 'A memory module without a sensor has none'
         Measured
         PanelScreenshot panel-memory-modules
+        Set-ItemProperty $values Cpu 612 -Type DWord
+        Measured
+        ClickItem tab:cpu
+        WaitFor 'A single temperature needs no choice' 10 { Measured; (Item value:Temperatur) -and (Item value:Temperatur).Current.Name -match '61 °C' -and -not (Item heat:package) }
+        Set-ItemProperty $values CpuCores 523 -Type DWord
+        WaitFor 'The panel shows both temperatures of the CPU' 10 { Measured; (Item 'value:CPU Package') -and (Item 'value:CPU Package').Current.Name -match '61 °C' -and (Item value:CPU).Current.Name -match '52 °C' }
+        Assert (IsOn (Item heat:cpu)) 'At first the chart shows the temperature of the cores'
+        Measured
+        ClickItem heat:package
+        WaitFor 'NetMet remembers the temperature' 5 { Measured; (Value $settings cpuHeat) -eq 'package' }
+        WaitFor 'The chart shows the temperature of the package' 5 { Measured; (Item extremes).Current.Name -match 'Package: Minimum 61 °C, Maximum 61 °C' }
+        Measured
+        PanelScreenshot panel-cpu-package
+        ClickItem heat:cpu
+        WaitFor 'The chart shows the temperature of the cores again' 5 { Measured; (Value $settings cpuHeat) -eq 'cpu' }
         $fans = "/lpc/test/fan/0`tAIO Pump`t2850", "/lpc/test/fan/1`tCPU Fan`t1180", "/lpc/test/fan/2`tSystem Fan #1`t-"
         Set-ItemProperty $values Fans ([string[]]$fans) -Type MultiString
         Measured
@@ -832,6 +883,8 @@ try {
         ClickItem tab:cooling
         WaitFor 'The panel shows the speed of every fan' 10 { Measured; (Item 'chart:/lpc/test/fan/0') -and (Item 'chart:/lpc/test/fan/0').Current.Name -match '2[.,]?850 U/min' }
         Assert ((Item 'chart:/lpc/test/fan/2').Current.Name -match '–$') 'A fan without a value has a dash'
+        Assert ((Item 'chart:RAM 1').Current.Name -match '41 °C' -and (Item 'chart:RAM 4').Current.Name -match '4[23] °C') 'The fans page shows the temperature of every memory module'
+        Assert ((Item 'chart:RAM 2').Current.Name -match '–$') 'A memory module without a sensor has a dash there'
         ClickItem 'fan:/lpc/test/fan/1'
         WaitFor 'A fan can be shown in the taskbar' 5 { Measured; @(Value $settings shownFans) -contains '/lpc/test/fan/1' }
         Measured
@@ -853,8 +906,11 @@ try {
         PanelScreenshot panel-fans
         ClosePanel
         TaskbarScreenshot taskbar-fans
+        $wide = (Bounds (Display)).Width
         Remove-Item $values -Recurse
         Start-Service NetMetSensors
+        # The service knows no fan. Without the wait, the display can move away from under the next click.
+        WaitFor 'The display gets narrower without the fan' 20 { $width = (Bounds (Display)).Width; $width -gt 0 -and $width -lt $wide }
         $version = Value $sensorEntry DisplayVersion
         Set-ItemProperty $sensorEntry DisplayVersion 0.9.0
         OpenPanel
@@ -864,7 +920,7 @@ try {
         ClosePanel
     }
     CloseNetMet
-    Set-ItemProperty $settings shownSections ([string[]]('disk', 'gpu', 'videoMemory', 'cpuTemperature', 'gpuTemperature', 'boardTemperature')) -Type MultiString
+    Set-ItemProperty $settings shownSections ([string[]]('disk', 'gpu', 'videoMemory', 'cpuTemperature', 'gpuTemperature', 'packageTemperature')) -Type MultiString
     Set-ItemProperty $settings temperatureUnit fahrenheit
     Start-Process $exe
     WaitFor 'NetMet is visible with all values' 30 { DisplayIsVisible }

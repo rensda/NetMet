@@ -24,11 +24,26 @@ struct PanelSample: Equatable {
     var power: Double?
     /// Revolutions per minute, in the order of `Readings.fans`.
     var fans: [Double?] = []
+    /// One for every connected adapter.
+    var links: [LinkSample] = []
+    /// In °C, in the order of `Readings.drives`.
+    var drives: [Double?] = []
     /// Only if this is the mean of a whole minute, whose single readings are gone. See `LongHistory`.
     var extremes: PanelExtremes?
 }
 
 extension PanelSample {
+    /// The place of a drive can be another one than in an earlier run of NetMet.
+    func movingDrives(to places: [Int]) -> PanelSample {
+        var moved = self
+        moved.drives = []
+        for (celsius, place) in zip(drives, places) where celsius != nil {
+            while moved.drives.count <= place { moved.drives.append(nil) }
+            moved.drives[place] = celsius
+        }
+        return moved
+    }
+
     /// `samples` must not be empty. Missing values do not count. `interval` is the time from one mean to the next.
     init(meanOf samples: [PanelSample], interval: Double) {
         func mean(_ value: (PanelSample) -> Double?) -> Double? {
@@ -46,9 +61,12 @@ extension PanelSample {
         let fans = (0..<(samples.map(\.fans.count).max() ?? 0)).map { fan in
             mean { fan < $0.fans.count ? $0.fans[fan] : nil }
         }
+        let drives = (0..<(samples.map(\.drives.count).max() ?? 0)).map { drive in
+            mean { drive < $0.drives.count ? $0.drives[drive] : nil }
+        }
         self.init(time: samples.reduce(0) { $0 + $1.time } / Double(samples.count), interval: max(interval, samples.map(\.interval).max() ?? 0),
                   network: meanRate { $0.network }, disk: meanRate { $0.disk }, cpu: mean { $0.cpu }, cores: cores, memory: mean { $0.memory }, gpu: mean { $0.gpu },
-                  videoMemory: mean { $0.videoMemory }, cpuTemperature: mean { $0.cpuTemperature }, gpuTemperature: mean { $0.gpuTemperature }, power: mean { $0.power }, fans: fans)
+                  videoMemory: mean { $0.videoMemory }, cpuTemperature: mean { $0.cpuTemperature }, gpuTemperature: mean { $0.gpuTemperature }, power: mean { $0.power }, fans: fans, links: LinkSample.combined(samples), drives: drives)
     }
 }
 
@@ -62,8 +80,10 @@ struct PanelExtremes: Equatable {
     var cpuTemperature, gpuTemperature: Extremes?
     var power: Extremes?
     var fans: [Extremes?]
+    /// What happened in the whole time, by the ID of the adapter.
+    var links: [String: LinkChange]
 
-    init() { fans = [] }
+    init() { (fans, links) = ([], [:]) }
 
     mutating func forgetNetwork() { (upload, download, traffic) = (nil, nil, nil) }
     mutating func forgetDisks() { (read, written) = (nil, nil) }
@@ -101,6 +121,10 @@ struct PanelExtremes: Equatable {
         fans = (0..<(samples.map(\.fans.count).max() ?? 0)).map { fan in
             extremes({ fan < $0.fans.count ? $0.fans[fan] : nil }, { fan < $0.fans.count ? $0.fans[fan] : nil })
         }
+        links = [:]
+        for sample in samples {
+            for link in sample.links { links[link.id, default: LinkChange()].add(link.change) }
+        }
     }
 }
 
@@ -114,7 +138,7 @@ struct PanelHistory: Equatable {
     var capacity: Int { 2 * Int(seconds) + 5 }
 
     /// Values that not every Mac reports.
-    enum Extra { case cpuTemperature, gpu, gpuTemperature, videoMemory, power }
+    enum Extra { case cpuTemperature, gpu, gpuTemperature, videoMemory, power, driveTemperature }
 
     /// Oldest first.
     private(set) var samples: [PanelSample] = []
@@ -142,6 +166,7 @@ struct PanelHistory: Equatable {
         if sample.gpuTemperature != nil { reported.insert(.gpuTemperature) }
         if sample.videoMemory != nil { reported.insert(.videoMemory) }
         if sample.power != nil { reported.insert(.power) }
+        if sample.drives.contains(where: { $0 != nil }) { reported.insert(.driveTemperature) }
     }
 
     /// Puts what an earlier run of NetMet has measured in front of the samples. `older` starts with the oldest one.

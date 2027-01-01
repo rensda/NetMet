@@ -20,6 +20,8 @@ struct LongHistory {
     private static func mean(_ samples: [PanelSample]) -> PanelSample {
         var mean = PanelSample(meanOf: samples, interval: 60)
         mean.extremes = PanelExtremes(of: samples)
+        // The mean already has the sums itself.
+        mean.extremes?.links = [:]
         return mean
     }
 
@@ -70,8 +72,9 @@ struct LongHistory {
         for index in current.indices { current[index].disk = nil }
     }
 
-    /// For a spreadsheet: a line for every minute, oldest first. `fans` are their names.
-    func csv(fans: [String], locale: Locale, timeZone: TimeZone) -> String {
+    /// For a spreadsheet: a line for every minute, oldest first. `fans` and `drives` are their names in the order of the samples,
+    /// `adapters` those by ID.
+    func csv(fans: [String], drives: [String] = [], adapters: [String: String] = [:], locale: Locale, timeZone: TimeZone) -> String {
         let samples = all.samples
         let decimal = locale.decimalSeparator ?? "."
         // Spreadsheets expect a semicolon where the comma belongs to the numbers.
@@ -83,9 +86,16 @@ struct LongHistory {
             return "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\""
         }
         var columns: [(title: String, factor: Double, decimals: Int, value: (PanelSample) -> Double?)] = []
-        for value in StoredValue.all(for: samples) where samples.contains(where: { value.read($0) != nil }) {
+        // Only the places of the drives count here.
+        let places = (0..<(samples.map(\.drives.count).max() ?? 0)).map { String($0) }
+        for value in StoredValue.all(for: samples, drives: places) where samples.contains(where: { value.read($0) != nil }) {
             guard let export = value.export else { continue }
-            let title = value.fan.flatMap { $0 < fans.count ? fans[$0] : nil } ?? export.title
+            let title = switch value.device {
+            case nil: export.title
+            case .fan(let index): index < fans.count ? fans[index] : export.title
+            case .drive(let index): "\(export.title) \(index < drives.count ? drives[index] : "Laufwerk \(index + 1)")"
+            case .adapter(let id): "\(export.title) \(adapters[id] ?? id)"
+            }
             func add(_ name: String, _ read: @escaping (PanelSample) -> Double?) {
                 columns.append((cell("\(title)\(name) (\(export.unit))"), export.factor, export.decimals, read))
             }
@@ -121,8 +131,12 @@ struct StoredValue {
     var writeExtremes: (inout PanelExtremes, PanelExtremes.Extremes) -> Void = { _, _ in }
     /// How a spreadsheet gets it. Nil leaves it out.
     var export: (title: String, unit: String, factor: Double, decimals: Int)?
-    /// The number of the fan, if it is one.
-    var fan: Int?
+    /// What it belongs to, if there can be several.
+    var device: Device?
+    /// Counts stay exact.
+    var isCount = false
+
+    enum Device { case fan(Int), drive(Int), adapter(String) }
 
     private init(_ key: String, _ read: @escaping (PanelSample) -> Double?, _ write: @escaping (inout PanelSample, Double) -> Void) {
         self.key = key
@@ -174,18 +188,76 @@ struct StoredValue {
             extremes.fans[index] = speeds
         }
         value.export = ("Lüfter \(index + 1)", "U/min", 1, 0)
-        value.fan = index
+        value.device = .fan(index)
         return value
     }
 
-    static func all(for samples: [PanelSample]) -> [StoredValue] {
-        let cores = samples.map(\.cores.count).max() ?? 0, fans = samples.map(\.fans.count).max() ?? 0
-        return single + (0..<cores).map(core) + (0..<fans).map(fan)
+    private static let driveKey = "drive.temperature/"
+
+    /// Their order can be another one after a restart, so the file has the ID.
+    private static func drive(_ index: Int, id: String) -> StoredValue {
+        var value = StoredValue(driveKey + encoded(id), { index < $0.drives.count ? $0.drives[index] : nil }, { sample, temperature in
+            while sample.drives.count <= index { sample.drives.append(nil) }
+            sample.drives[index] = temperature
+        })
+        value.export = ("Temperatur", "°C", 1, 1)
+        value.device = .drive(index)
+        return value
     }
 
-    /// Nil for a key of another version of NetMet.
-    static func named(_ key: String) -> StoredValue? {
+    /// What happened on an adapter. The counts are those of the whole minute.
+    private static func link(_ id: String) -> [StoredValue] {
+        func level(_ key: String, _ export: (title: String, unit: String, factor: Double, decimals: Int), _ read: @escaping (LinkSample) -> Double?,
+                   _ write: @escaping (inout LinkSample, Double) -> Void) -> StoredValue {
+            var value = StoredValue("\(key)/\(encoded(id))", { sample in sample.links.first { $0.id == id }.flatMap(read) }, { sample, number in
+                let index = sample.links.firstIndex { $0.id == id } ?? sample.links.count
+                if index == sample.links.count { sample.links.append(LinkSample(id: id, change: LinkChange())) }
+                write(&sample.links[index], number)
+            })
+            value.export = export
+            value.device = .adapter(id)
+            return value
+        }
+        func count(_ key: String, _ title: String, _ path: WritableKeyPath<LinkChange, UInt64>) -> StoredValue {
+            var value = level(key, (title, "pro Minute", 1, 0), { Double($0.change[keyPath: path]) }, { $0.change[keyPath: path] = UInt64(min(max($1, 0), 1e18)) })
+            value.isCount = true
+            return value
+        }
+        return [
+            count("link.packets", "Pakete", \.packets), count("link.lost", "Verlorene Pakete", \.lost), count("link.errors", "Fehler", \.errors),
+            // Only Wi-Fi has these.
+            level("link.signal", ("Signal", "dBm", 1, 1), \.signal) { link, decibels in
+                link.signal = decibels
+                link.isWireless = true
+            },
+            level("link.noise", ("Rauschen", "dBm", 1, 1), \.noise) { link, decibels in
+                link.noise = decibels
+                link.isWireless = true
+            },
+        ]
+    }
+
+    /// Without the signs that separate the parts of a file. Some IDs of drives have two lines.
+    private static func encoded(_ id: String) -> String { id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
+
+    /// `drives` are the IDs in the order of the samples.
+    static func all(for samples: [PanelSample], drives: [String] = []) -> [StoredValue] {
+        let reported = drives.indices.filter { index in samples.contains { index < $0.drives.count && $0.drives[index] != nil } }
+        let adapters = Set(samples.flatMap { $0.links.map(\.id) }).sorted()
+        let cores = samples.map(\.cores.count).max() ?? 0, fans = samples.map(\.fans.count).max() ?? 0
+        return single + (0..<cores).map(core) + (0..<fans).map(fan) + reported.map { drive($0, id: drives[$0]) } + adapters.flatMap(link)
+    }
+
+    /// Nil for a key of another version of NetMet. A drive that is not in `drives` yet comes to its end.
+    static func named(_ key: String, drives: inout [String]) -> StoredValue? {
         if let value = single.first(where: { $0.key == key }) { return value }
+        if let slash = key.firstIndex(of: "/") {
+            guard let id = key[key.index(after: slash)...].removingPercentEncoding else { return nil }
+            guard key.hasPrefix(driveKey) else { return link(id).first { $0.key == key } }
+            let index = drives.firstIndex(of: id) ?? drives.count
+            if index == drives.count { drives.append(id) }
+            return drive(index, id: id)
+        }
         let parts = key.split(separator: ".")
         guard parts.count == 2, let index = Int(parts[1]), (0..<1024).contains(index) else { return nil }
         switch parts[0] {

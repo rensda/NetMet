@@ -3,15 +3,19 @@
 use super::builder::{Builder, Field};
 use super::chart::{self, Plot, Series};
 use super::scene::{List, *};
-use super::{Page, Rename, State};
+use super::{Page, Rename, State, quality};
 use crate::canvas::Dash;
 use crate::designs::{Device, Heat, speed_scale};
 use crate::draw::{Loads, Readings};
 use crate::fans::{self, Fan};
 use crate::gpu::{Gpu, Id};
+use crate::health::Drives;
 use crate::history::{Bounds, Excerpt, GpuSample, Sample};
 use crate::icons::{Icon, IconSet};
-use crate::look::{Choice, Colors, CpuView, Design, Graph, Layout, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
+use crate::look::{
+    Choice, Colors, CpuHeat, CpuView, Design, DiskView, Graph, Layout, Look, NetworkView, Refresh, Section, Size, TimeRange,
+    VideoMemoryUnit, Weight,
+};
 use crate::measure::{BandwidthUnit, Formatter, Memory, Power, Rate, RateHistory, TemperatureUnit, duration, percent};
 use crate::overlay::MAX_TRANSPARENCY;
 use crate::sensors::{self, Service};
@@ -27,7 +31,7 @@ const TABS: f32 = 100.0;
 /// Between tabs and buttons.
 const PAGE: f32 = 497.0;
 const TOOLS: f32 = 48.0;
-const PAGE_TOP: f32 = BORDER + TABS;
+pub const PAGE_TOP: f32 = BORDER + TABS;
 const LEFT: f32 = BORDER + 20.0;
 /// The settings behind the buttons do not get wider than this.
 const WIDEST_PAGE: f32 = 800.0;
@@ -45,7 +49,7 @@ const SLIDER: f32 = 240.0;
 const THUMB: f32 = 20.0;
 /// The key of the field for the new name of a fan.
 pub const NEW_NAME: &str = "new-name";
-const MISSING: &str = "–";
+pub const MISSING: &str = "–";
 /// The miniatures of the designs are a little smaller than in the taskbar.
 pub const MINIATURE_SCALE: f32 = 0.9;
 
@@ -91,12 +95,17 @@ pub struct Facts<'a> {
     pub formatter: &'a Formatter,
     pub refresh: Refresh,
     pub cpu_view: CpuView,
+    pub cpu_heat: CpuHeat,
+    pub network_view: NetworkView,
+    pub disk_view: DiskView,
     /// Whether the cores in Windows are threads.
     pub has_threads: bool,
     pub adapters: &'a [Adapter],
     pub hidden_adapters: &'a look::List,
     pub disks: &'a [Disk],
     pub hidden_disks: &'a look::List,
+    /// What the drives report about themselves.
+    pub drives: &'a Drives,
     /// The letters of the drives with the number of their disk.
     pub letters: &'a [(u32, char)],
     pub overlay_is_on: bool,
@@ -140,7 +149,16 @@ impl Facts<'_> {
         gpus.iter().find(|gpu| Some(gpu.id) == state.gpu).or(gpus.first())
     }
 
+    fn has_package(&self) -> bool {
+        self.readings.has(Section::PackageTemperature)
+    }
+
     /// Without the letter of the unit, for example "61°".
+    /// Nothing but dashes would be no use, for example on a virtual machine.
+    fn shows_health(&self) -> bool {
+        self.disk_view == DiskView::Health && self.drives.has_values(self.disks)
+    }
+
     fn short_degrees(&self, celsius: f64) -> String {
         format!("{}°", split(&self.formatter.temperature(celsius, self.look.temperature)).0)
     }
@@ -184,7 +202,7 @@ fn refresh_titles() -> Vec<(Refresh, &'static str)> {
 }
 
 /// The description of a network adapter without the words that say nothing, for example "Intel I226-V".
-fn short_name(description: &str, name: &str) -> String {
+pub fn short_name(description: &str, name: &str) -> String {
     const NOISE: [&str; 14] = [
         "ethernet",
         "controller",
@@ -224,7 +242,7 @@ pub fn disk_title(disk: &Disk, letters: &[(u32, char)]) -> (String, String) {
     if disk.name.is_empty() { (place, String::new()) } else { (disk.name.clone(), place) }
 }
 
-fn device_color(device: Device, colors: &Palette) -> u32 {
+pub fn device_color(device: Device, colors: &Palette) -> u32 {
     device.color(Colors::Automatic, colors.dark).unwrap_or(colors.dim)
 }
 
@@ -237,6 +255,13 @@ const MOST_NAMED_MODULES: usize = 4;
 fn module_color(index: usize, dark: bool) -> Option<u32> {
     const COLORS: [Device; 4] = [Device::Cpu, Device::Disk, Device::Gpu, Device::Network];
     COLORS[index % COLORS.len()].color(Colors::Automatic, dark)
+}
+
+/// The name of the curve. Only the one of the cores is called like those of the other devices.
+const PACKAGE: &str = "Package";
+
+fn is_temperature(name: &str) -> bool {
+    name == PACKAGE || module_of(name).is_some()
 }
 
 /// The number of the module that a curve belongs to. A single one is just called "Temperatur".
@@ -252,7 +277,6 @@ fn describe(device: Device) -> (Icon, &'static str, &'static str) {
         Device::Cpu => (Icon::Cpu, "CPU", "tab:cpu"),
         Device::Gpu => (Icon::Gpu, "GPU", "tab:gpu"),
         Device::Memory => (Icon::Memory, "RAM", "tab:memory"),
-        Device::Board => (Icon::Board, "Mainboard", "tab:board"),
         Device::Cooling => (Icon::Fan, "Kühlung", "tab:cooling"),
         Device::Power => (Icon::Bolt, "Strom", "tab:power"),
     }
@@ -422,7 +446,7 @@ fn tab_values(facts: &Facts, device: Device) -> Vec<Value> {
             }
             temperature.into_iter().chain([(number, unit, heat)]).collect()
         }
-        Device::Power | Device::Board => {
+        Device::Power => {
             vec![value(&power(readings.power).1.map_or(MISSING.into(), |watts| formatter.watts(watts)))]
         }
     }
@@ -545,7 +569,7 @@ struct Chart {
     right: Option<([String; 5], &'static str)>,
 }
 
-fn peak(history: &Excerpt, value: impl Fn(&Sample) -> Option<f64>) -> f64 {
+pub fn peak(history: &Excerpt, value: impl Fn(&Sample) -> Option<f64>) -> f64 {
     history
         .samples
         .iter()
@@ -617,7 +641,11 @@ impl Chart {
             Device::Cpu => {
                 let mut series = vec![share(|sample| sample.cpu, "Auslastung")];
                 if readings.sensors.is_some() {
-                    series.push(temperature(Series::new("Temperatur", history, |sample| sample.cpu_temperature, 100.0)));
+                    series.push(temperature(if facts.has_package() && facts.cpu_heat == CpuHeat::Package {
+                        Series::new(PACKAGE, history, |sample| sample.package_temperature, 100.0)
+                    } else {
+                        Series::new("Temperatur", history, |sample| sample.cpu_temperature, 100.0)
+                    }));
                 }
                 plain(series, readings.sensors.is_some().then(degrees))
             }
@@ -654,7 +682,7 @@ impl Chart {
                 let fan = fans::main(&readings.fans);
                 plain(fan.map(|fan| speeds(history, fan)).into_iter().collect(), None)
             }
-            Device::Power | Device::Board => {
+            Device::Power => {
                 let scale = chart::power_scale(peak(history, |sample| sample.power));
                 // Earlier values may have had another meaning than the present one.
                 let series = Series::new("Leistung", history, |sample| sample.power, scale.top);
@@ -696,6 +724,16 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32, extr
     let mouse = mouse.filter(|mouse| b.scene.page.contains(*mouse)).map(|(x, y)| (x, y + scroll));
     if device == Device::Cpu && facts.cpu_view == CpuView::Cores {
         core_charts(b, facts, mouse, well.bottom - BELOW_CHART);
+        columns(b, facts, device, well.bottom + 14.0, list);
+        return;
+    }
+    if device == Device::Network && facts.network_view == NetworkView::Quality {
+        quality::charts(b, facts, mouse, well.bottom - BELOW_CHART);
+        columns(b, facts, device, well.bottom + 14.0, list);
+        return;
+    }
+    if device == Device::Disk && facts.shows_health() {
+        drive_rows(b, facts, mouse, well.bottom - BELOW_CHART);
         columns(b, facts, device, well.bottom + 14.0, list);
         return;
     }
@@ -814,9 +852,11 @@ fn core_charts(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom
 const LOWEST_FAN: f32 = 36.0;
 const HIGHEST_FAN: f32 = 96.0;
 const TILE: f32 = 52.0;
+/// The temperature of a memory module, in a single line. It leaves room for eight fans without scrolling.
+const MODULE: f32 = 28.0;
 
 /// Shows how something went, in a small area without numbers. `marked` is the sample at the mouse.
-fn small_curve(b: &mut Builder, history: &Excerpt, plot: &Plot, series: &Series, color: u32, marked: Option<&Sample>) {
+pub fn small_curve(b: &mut Builder, history: &Excerpt, plot: &Plot, series: &Series, color: u32, marked: Option<&Sample>) {
     b.scene.marks.push(Mark::Clip(plot.area));
     curve(b, plot, series, color, plot.zero());
     if let Some(sample) = marked {
@@ -825,6 +865,156 @@ fn small_curve(b: &mut Builder, history: &Excerpt, plot: &Plot, series: &Series,
         b.scene.marks.push(Mark::Block { area: line, radius: 0.0, color: b.colors.text, alpha: 0.7 });
     }
     b.scene.marks.push(Mark::Unclip);
+}
+
+/// The temperatures of the memory modules, at most four next to each other. Gives back where each one has its curve.
+fn module_tiles(strip: Area, count: usize, span: f64) -> Vec<(Area, Plot)> {
+    const GAP: f32 = 6.0;
+    let columns = count.clamp(1, 4);
+    let width = ((strip.width() + GAP) / columns as f32 - GAP).floor();
+    (0..count)
+        .map(|index| {
+            let (row, column) = ((index / columns) as f32, (index % columns) as f32);
+            let tile = Area::new(strip.left + (width + GAP) * column, strip.top + (MODULE + GAP) * row, width, MODULE);
+            let curve = Area { left: tile.left + 78.0, top: tile.top + 4.0, right: tile.right - 50.0, bottom: tile.bottom - 4.0 };
+            (tile, Plot { area: curve, is_mirrored: false, span })
+        })
+        .collect()
+}
+
+/// A line for every drive: name, temperature with its curve, wear and how much was written.
+fn drive_rows(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom: f32) {
+    const LOWEST: f32 = 24.0;
+    const TWO_LINES: f32 = 40.0;
+    const HIGHEST: f32 = 72.0;
+    const NUMBER: f32 = 84.0;
+    const GAP: f32 = 12.0;
+    let colors = b.colors;
+    let Facts { history, formatter, look, .. } = facts;
+    if history.samples.is_empty() {
+        return;
+    }
+    let color = device_color(Device::Disk, colors);
+    let mut disks: Vec<_> = facts.disks.iter().collect();
+    disks.sort_by_key(|disk| disk.number);
+
+    let head = PAGE_TOP + 48.0;
+    let lines = Area { left: b.left, top: head + 20.0, right: b.right, bottom };
+    let most = ((lines.height() / LOWEST) as usize).max(1);
+    let rest = if disks.len() > most { disks.split_off(most - 1).len() } else { 0 };
+    let count = disks.len() + usize::from(rest > 0);
+    let height = (lines.height() / count as f32).clamp(LOWEST, HIGHEST);
+    let lines = Area { bottom: lines.bottom.min(lines.top + height * count as f32), ..lines };
+    let line = |index: usize| Area::new(lines.left, lines.top + height * index as f32, lines.width(), height);
+    let names = Area { left: b.left + 24.0, right: b.left + if lines.width() > 700.0 { 284.0 } else { 196.0 }, ..lines };
+    let rights = [2.0, 1.0, 0.0].map(|index| b.right - index * NUMBER);
+    let curves = Area { left: names.right + GAP, right: (rights[0] - 52.0 - GAP).round(), ..lines };
+    let plot = |index: usize| {
+        let area = Area { top: line(index).top + 5.0, bottom: line(index).bottom - 5.0, ..curves };
+        Plot { area, is_mirrored: false, span: history.range.seconds() }
+    };
+    b.scene.plot = Some(curves);
+    let marked = mouse.and_then(|mouse| {
+        let plot = (0..disks.len()).map(plot).find(|plot| plot.area.contains(mouse))?;
+        Some(&history.samples[chart::nearest(history, &plot, mouse.0)?])
+    });
+
+    let at = baseline(head, 20.0, SMALL);
+    let scale = if look.temperature == TemperatureUnit::Celsius { "0 bis 100 °C" } else { "32 bis 212 °F" };
+    b.text(scale, SMALL, false, (curves.left, at), colors.dim);
+    for (title, right) in ["Temperatur", "Verschleiß", "Geschrieben"].into_iter().zip(rights) {
+        b.text_to(title, SMALL, false, (right, at), colors.dim);
+    }
+    for (index, disk) in disks.iter().enumerate() {
+        let (line, plot) = (line(index), plot(index));
+        let (place, health) = facts.drives.of(disk).unzip();
+        let health = health.cloned().unwrap_or_default();
+        let celsius = match marked {
+            Some(sample) => place.and_then(|place| sample.drive(place)),
+            None => health.temperature,
+        };
+        let values = [
+            celsius.map(|celsius| formatter.temperature(celsius, look.temperature)),
+            health.wear.map(percent),
+            health.written.map(|bytes| formatter.terabytes(bytes)),
+        ]
+        .map(|value| value.unwrap_or(MISSING.into()));
+        let (name, letters) = disk_title(disk, facts.letters);
+        let title = if letters.is_empty() { name.clone() } else { format!("{name} ({letters})") };
+        let warning = health.warning.map_or(String::new(), |warning| format!(", Warnung: {warning}"));
+        let [temperature, wear, written] = &values;
+        let spoken = format!("{title}: {temperature}, Verschleiß {wear}, geschrieben {written}{warning}");
+        b.info(&format!("drive:{}", disk.id), &spoken, line).hint = Some(format!("{title}{warning}"));
+
+        b.block(Area { bottom: line.top + 1.0, ..line }, 0.0, colors.divider);
+        b.icon(Icon::Disk, 16.0, (line.left, line.middle().1), color);
+        // The warning is more important than the letters.
+        let alarm = colors.heat(Heat::Warm);
+        let (detail, color_of_detail) = health.warning.map_or((letters.as_str(), colors.dim), |warning| (warning, alarm));
+        let color_of_name = if health.warning.is_some() { alarm } else { colors.text };
+        let shown = fit(&name, NORMAL, false, names.width(), b.measure);
+        if height >= TWO_LINES && !detail.is_empty() {
+            let top = line.middle().1 - 19.0;
+            b.text(&shown, NORMAL, false, (names.left, baseline(top, 20.0, NORMAL)), colors.text);
+            let detail = fit(detail, SMALL, false, names.width(), b.measure);
+            b.text(&detail, SMALL, false, (names.left, baseline(top + 20.0, 18.0, SMALL)), color_of_detail);
+        } else {
+            b.text(&shown, NORMAL, false, (names.left, baseline(line.top, height, NORMAL)), color_of_name);
+        }
+
+        let temperature = |sample: &Sample| place.and_then(|place| sample.drive(place));
+        let series = Series { dash: Dash::Dots(2.0, 4.0), fill: None, ..Series::new("", history, temperature, 100.0) };
+        if series.has_values() {
+            b.block(plot.area, 3.0, colors.panel);
+            small_curve(b, history, &plot, &series, color, marked);
+        }
+        let heat = celsius.map_or(Heat::Normal, Heat::new);
+        for ((text, right), heat) in values.iter().zip(rights).zip([heat, Heat::Normal, Heat::Normal]) {
+            let (number, unit) = split(text);
+            let at = baseline(line.top, height, NORMAL);
+            let right = if unit.is_empty() { right } else { b.text_to(unit, SMALL, false, (right, at), colors.dim) - 3.0 };
+            b.text_to(number, NORMAL, true, (right, at), if number == MISSING { colors.dim } else { colors.heat(heat) });
+        }
+    }
+    if rest > 0 {
+        let line = line(disks.len());
+        let text = format!("{rest} weitere Laufwerke");
+        b.block(Area { bottom: line.top + 1.0, ..line }, 0.0, colors.divider);
+        b.text(&text, SMALL, false, (names.left, baseline(line.top, height, SMALL)), colors.dim);
+        b.info("more-drives", &text, line);
+    }
+
+    let at = lines.bottom + 20.0;
+    let times = chart::times(history.range);
+    match marked {
+        Some(sample) => {
+            let text = chart::age_text(history.now() - sample.time, history.range, formatter);
+            b.text(&text, SMALL, false, (curves.middle().0 - b.width(&text, SMALL, false) / 2.0, at), colors.dim);
+        }
+        None => {
+            b.text(&times[0], SMALL, false, (curves.left, at), colors.dim);
+            b.text_to(&times[times.len() - 1], SMALL, false, (curves.right, at), colors.dim);
+        }
+    }
+}
+
+/// The drive that is the warmest now: its place in the history, and the temperatures of all if there are several.
+fn warmest_drive(facts: &Facts) -> Option<(usize, Option<String>)> {
+    let mut disks: Vec<_> = facts.disks.iter().collect();
+    disks.sort_by_key(|disk| disk.number);
+    let drives = disks.iter().filter_map(|disk| {
+        let (place, health) = facts.drives.of(disk)?;
+        Some((disk, place, health.temperature?))
+    });
+    let drives: Vec<_> = drives.collect();
+    let warmest = drives.iter().max_by(|one, other| one.2.total_cmp(&other.2))?;
+    let texts = drives.iter().map(|(disk, _, celsius)| {
+        format!("{}: {}", disk_title(disk, facts.letters).0, facts.formatter.temperature(*celsius, facts.look.temperature))
+    });
+    Some((
+        warmest.1,
+        (drives.len() > 1).then(|| format!("Die wärmste von {} SSDs. {}", drives.len(), texts.collect::<Vec<_>>().join(", "))),
+    ))
 }
 
 /// The temperatures at the top, and below them a line for every fan: name, curve, speed and the switch for the taskbar.
@@ -839,18 +1029,43 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
     let fans: Vec<_> = readings.fans.iter().chain(hidden).collect();
 
     type Temperature = fn(&Sample) -> Option<f64>;
+    let cpu = device_color(Device::Cpu, colors);
     let temperatures: [(Section, Icon, u32, &str, Temperature); 3] = [
-        (Section::CpuTemperature, Icon::Cpu, device_color(Device::Cpu, colors), "CPU", |sample| sample.cpu_temperature),
+        (Section::CpuTemperature, Icon::Cpu, cpu, "CPU", |sample| sample.cpu_temperature),
+        (Section::PackageTemperature, Icon::Cpu, cpu, "CPU Package", |sample| sample.package_temperature),
         (Section::GpuTemperature, Icon::Gpu, device_color(Device::Gpu, colors), "GPU", |sample| {
             sample.gpus.first().and_then(|gpu| gpu.temperature)
         }),
-        (Section::BoardTemperature, Icon::Board, colors.dim, "Mainboard", |sample| sample.board_temperature),
     ];
-    let temperatures: Vec<_> = temperatures.into_iter().filter(|(section, ..)| readings.has(*section)).collect();
+    struct Thermometer<'a> {
+        icon: Icon,
+        color: u32,
+        name: &'a str,
+        value: Box<dyn Fn(&Sample) -> Option<f64>>,
+        hint: Option<String>,
+    }
+    let temperatures = temperatures.into_iter().filter(|(section, ..)| readings.has(*section));
+    let mut temperatures: Vec<_> =
+        temperatures.map(|(_, icon, color, name, value)| Thermometer { icon, color, name, value: Box::new(value), hint: None }).collect();
+    temperatures.extend(warmest_drive(facts).map(|(place, hint)| Thermometer {
+        icon: Icon::Disk,
+        color: device_color(Device::Disk, colors),
+        name: "SSD",
+        value: Box::new(move |sample| sample.drive(place)),
+        hint,
+    }));
     let needs_service = matches!(facts.service, Service::Missing | Service::Outdated);
     let strip = Area { left: b.left, top: PAGE_TOP + 50.0, right: b.right, bottom: PAGE_TOP + 50.0 + TILE };
     let has_strip = needs_service || !temperatures.is_empty();
-    let head = if has_strip { strip.bottom + 8.0 } else { strip.top - 6.0 };
+    let modules = readings.sensors.as_ref().map_or(0, |sensors| sensors.memory.len());
+    // Whoever knows the modules also has a tile for the CPU above them.
+    let below = Area { top: strip.bottom + 6.0, ..strip };
+    let module_tiles = module_tiles(below, modules, history.range.seconds());
+    let head = match module_tiles.last() {
+        Some((tile, _)) => tile.bottom + 4.0,
+        None if has_strip => strip.bottom + 8.0,
+        None => strip.top - 6.0,
+    };
 
     // All lines are the same height. If there are too many, they scroll.
     let lines = Area { left: b.left, top: head + 20.0, right: b.right, bottom: bottom - 28.0 };
@@ -875,7 +1090,10 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
     let tiles: Vec<_> = (0..temperatures.len())
         .map(|index| {
             let tile = Area::new(strip.left + (width + GAP) * index as f32, strip.top, width, TILE);
-            let curve = Area { left: tile.left + 96.0, top: tile.top + 6.0, right: tile.right - 8.0, bottom: tile.bottom - 6.0 };
+            // Below a long name instead of through it.
+            let is_long = 32.0 + b.width(temperatures[index].name, SMALL, false) > 92.0;
+            let top = tile.top + if is_long { 25.0 } else { 6.0 };
+            let curve = Area { left: tile.left + 96.0, top, right: tile.right - 8.0, bottom: tile.bottom - 6.0 };
             (tile, Plot { area: curve, is_mirrored: false, span: history.range.seconds() })
         })
         .collect();
@@ -887,14 +1105,14 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
     let marked = mouse.and_then(|mouse| {
         let in_line = |plot: &Plot| lines.contains(mouse) && plot.area.contains(mouse);
         let plot = (0..fans.len()).map(plot).find(in_line).or_else(|| {
-            let tiles = tiles.iter().map(|(_, plot)| Plot { area: plot.area, ..*plot });
+            let tiles = tiles.iter().chain(&module_tiles).map(|(_, plot)| Plot { area: plot.area, ..*plot });
             tiles.into_iter().find(|plot| plot.area.contains(mouse))
         })?;
         Some(&history.samples[chart::nearest(history, &plot, mouse.0)?])
     });
     let shown = marked.unwrap_or(newest);
 
-    for ((tile, plot), (_, icon, color, name, temperature)) in tiles.iter().zip(&temperatures) {
+    for ((tile, plot), Thermometer { icon, color, name, value: temperature, hint }) in tiles.iter().zip(&temperatures) {
         b.block(*tile, 4.0, colors.panel);
         b.frame(*tile, 4.0, 1.0, colors.border);
         b.icon(*icon, 16.0, (tile.left + 10.0, tile.top + 16.0), *color);
@@ -909,6 +1127,28 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
         if plot.area.width() >= 24.0 {
             let series = Series { dash: Dash::Dots(2.0, 4.0), fill: None, ..Series::new("", history, temperature, 100.0) };
             small_curve(b, history, plot, &series, *color, marked);
+        }
+        b.info(&format!("chart:{name}"), &format!("{name}: {text}"), *tile).hint = hint.clone();
+    }
+    for (index, (tile, plot)) in module_tiles.iter().enumerate() {
+        let name = if modules == 1 { "RAM".into() } else { format!("RAM {}", index + 1) };
+        // The colors are those of the curves on the page of the memory.
+        let color = module_color(index, facts.dark).unwrap_or(colors.dim);
+        b.block(*tile, 4.0, colors.panel);
+        b.frame(*tile, 4.0, 1.0, colors.border);
+        b.icon(Icon::Memory, 16.0, (tile.left + 10.0, tile.middle().1), color);
+        let at = baseline(tile.top, tile.height(), NORMAL);
+        b.text(&name, SMALL, false, (tile.left + 32.0, at), colors.dim);
+        let celsius = shown.module(index);
+        let text = celsius.map_or(MISSING.into(), |celsius| facts.formatter.temperature(celsius, facts.look.temperature));
+        let (number, unit) = split(&text);
+        let right =
+            if unit.is_empty() { tile.right - 10.0 } else { b.text_to(unit, SMALL, false, (tile.right - 10.0, at), colors.dim) - 3.0 };
+        b.text_to(number, NORMAL, true, (right, at), celsius.map_or(colors.dim, |celsius| colors.heat(Heat::new(celsius))));
+        if plot.area.width() >= 24.0 {
+            let temperature = |sample: &Sample| sample.module(index);
+            let series = Series { dash: Dash::Dots(2.0, 4.0), fill: None, ..Series::new("", history, temperature, 100.0) };
+            small_curve(b, history, plot, &series, color, marked);
         }
         b.info(&format!("chart:{name}"), &format!("{name}: {text}"), *tile);
     }
@@ -1066,10 +1306,35 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
     let title = describe(device).1;
     let right = b.text(title, LARGE, true, (b.left, line), colors.text);
     b.info("title", title, Area::new(b.left, top, right - b.left, 24.0));
-    if device == Device::Cpu {
-        let fields = fields("view", facts.cpu_view, &titles::<CpuView>(), Action::CpuView);
+    let views = match device {
+        Device::Cpu => Some(("view", fields("view", facts.cpu_view, &titles::<CpuView>(), Action::CpuView))),
+        Device::Network => Some(("view", fields("view", facts.network_view, &titles::<NetworkView>(), Action::NetworkView))),
+        Device::Disk if facts.drives.has_values(facts.disks) => {
+            Some(("disk-view", fields("disk-view", facts.disk_view, &titles::<DiskView>(), Action::DiskView)))
+        }
+        _ => None,
+    };
+    let mut left = right + 8.0;
+    if let Some((key, fields)) = views {
         let widths = b.group_widths(&fields);
-        b.group(Area::new(right + 16.0, top, widths.iter().sum(), 26.0), "view", fields, &widths, true);
+        let area = Area::new(right + 16.0, top, widths.iter().sum(), 26.0);
+        b.group(area, key, fields, &widths, true);
+        left = area.right + 12.0;
+    }
+    // The charts of the cores have no temperature.
+    if device == Device::Cpu && facts.has_package() && facts.cpu_view == CpuView::Total {
+        let heats = fields("heat", facts.cpu_heat, &titles::<CpuHeat>(), Action::CpuHeat);
+        let widths = b.group_widths(&heats);
+        let area = Area::new(left, top, widths.iter().sum(), 26.0);
+        let keys: Vec<_> = heats.iter().map(|field| (field.key.clone(), format!("Temperatur: {}", field.title))).collect();
+        b.group(area, "heat", heats, &widths, true);
+        left = area.right + 12.0;
+        for element in &mut b.scene.elements {
+            if let Some((_, name)) = keys.iter().find(|(key, _)| *key == element.key) {
+                element.name = name.clone();
+                element.hint = Some(name.clone());
+            }
+        }
     }
 
     let refresh = title_of(facts.refresh).0;
@@ -1078,7 +1343,6 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
     let range = title_of(facts.history.range).0;
     let width = b.choice_width(range, true);
     let range_area = Area::new(refresh_area.left - 12.0 - width, top - 1.0, width, 28.0);
-    let left = right + 8.0;
     let space = range_area.left - left - 16.0;
     if device == Device::Gpu && facts.readings.gpus.len() > 1 {
         let name = facts.gpu(b.state).map_or("", |gpu| gpu.name.as_str());
@@ -1089,7 +1353,12 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
     } else {
         let detail = chart_detail(facts, device);
         if !detail.is_empty() {
-            let shown = fit(&detail, NORMAL, false, space, b.measure);
+            // Next to the views there is rarely room for more than one name.
+            let connected =
+                facts.adapters.iter().filter(|adapter| adapter.is_connected && !facts.hidden_adapters.contains(&adapter.id)).count();
+            let is_long = device == Device::Network && connected > 1 && b.width(&detail, NORMAL, false) > space;
+            let short = if is_long { format!("{connected} Adapter") } else { detail.clone() };
+            let shown = fit(&short, NORMAL, false, space, b.measure);
             let right = b.text(&shown, NORMAL, false, (left, line), colors.dim);
             let element = b.info("detail", &detail, Area::new(left, top + 2.0, right - left, 20.0));
             element.hint = (shown != detail).then_some(detail);
@@ -1111,6 +1380,8 @@ fn chart_detail(facts: &Facts, device: Device) -> String {
                 _ => list_names(&names, "Netzwerkadapter"),
             }
         }
+        // Here, it is not about those that are switched on.
+        Device::Disk if facts.shows_health() => String::new(),
         Device::Disk => {
             let mut on: Vec<_> = facts.disks.iter().filter(|disk| !facts.hidden_disks.contains(&disk.id)).collect();
             on.sort_by_key(|disk| disk.number);
@@ -1128,7 +1399,7 @@ fn chart_detail(facts: &Facts, device: Device) -> String {
             (name, _) => name.into(),
         },
         Device::Cooling => "Temperatur und Drehzahl".into(),
-        Device::Cpu | Device::Board => String::new(),
+        Device::Cpu => String::new(),
     }
 }
 
@@ -1181,15 +1452,14 @@ fn text_of(facts: &Facts, device: Device, name: &str, value: f64, gpu: Option<Id
     Some(match (device, name) {
         (Device::Network, _) => formatter.rate(value, value, look.bandwidth),
         (Device::Disk, _) => formatter.disk_rate(value, value),
-        (Device::Cpu | Device::Gpu, "Temperatur") => formatter.temperature(value, look.temperature),
-        (Device::Memory, name) if module_of(name).is_some() => formatter.temperature(value, look.temperature),
+        (Device::Cpu | Device::Gpu | Device::Memory, name) if is_temperature(name) => formatter.temperature(value, look.temperature),
         (Device::Gpu, "VRAM") if look.video_memory == VideoMemoryUnit::Gigabytes => {
             let total = readings.gpus.iter().find(|other| Some(other.id) == gpu)?.memory?.total;
             formatter.gigabytes((value * total as f64) as u64)
         }
         (Device::Cpu | Device::Gpu | Device::Memory, _) => percent(value),
         (Device::Cooling, _) => formatter.speed(value),
-        (Device::Power | Device::Board, _) => formatter.watts(value),
+        (Device::Power, _) => formatter.watts(value),
     })
 }
 
@@ -1204,6 +1474,7 @@ fn reading(facts: &Facts, device: Device, name: &str, sample: &Sample, gpu: Opti
         (Device::Disk, _) => sample.disk?.upload,
         // The box has little space.
         (Device::Cpu, "Temperatur") => return sample.cpu_temperature.map(|celsius| facts.short_degrees(celsius)),
+        (Device::Cpu, PACKAGE) => return sample.package_temperature.map(|celsius| facts.short_degrees(celsius)),
         (Device::Gpu, "Temperatur") => return gpu_sample?.temperature.map(|celsius| facts.short_degrees(celsius)),
         (Device::Cpu, _) => sample.cpu?,
         (Device::Gpu, "VRAM") => gpu_sample?.memory?,
@@ -1214,7 +1485,7 @@ fn reading(facts: &Facts, device: Device, name: &str, sample: &Sample, gpu: Opti
         },
         // It has charts of its own.
         (Device::Cooling, _) => return None,
-        (Device::Power | Device::Board, _) => sample.power?,
+        (Device::Power, _) => sample.power?,
     };
     text_of(facts, device, name, value, gpu)
 }
@@ -1230,6 +1501,7 @@ fn bounds_of(facts: &Facts, device: Device, name: &str, gpu: Option<Id>) -> Boun
         (Device::Disk, "Liest") => extremes.read,
         (Device::Disk, _) => extremes.written,
         (Device::Cpu, "Temperatur") => extremes.cpu_temperature,
+        (Device::Cpu, PACKAGE) => extremes.package_temperature,
         (Device::Cpu, _) => extremes.cpu,
         (Device::Gpu, "Temperatur") => card?.temperature,
         (Device::Gpu, "VRAM") => card?.memory,
@@ -1239,7 +1511,7 @@ fn bounds_of(facts: &Facts, device: Device, name: &str, gpu: Option<Id>) -> Boun
             None => extremes.memory,
         },
         (Device::Cooling, _) => None,
-        (Device::Power | Device::Board, _) => extremes.power,
+        (Device::Power, _) => extremes.power,
     }
 }
 
@@ -1260,7 +1532,7 @@ fn extremes(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, chart: 
         let Some((lowest, highest)) = bounds else { continue };
         let text = |value| text_of(facts, device, name, value, gpu);
         let (Some(low), Some(high)) = (text(lowest), text(highest)) else { continue };
-        let color = |value| colors.heat(if module_of(name).is_some() { Heat::new(value) } else { Heat::Normal });
+        let color = |value| colors.heat(if is_temperature(name) { Heat::new(value) } else { Heat::Normal });
         spoken.push(format!("{name}: Minimum {low}, Maximum {high}"));
         texts.push((if texts.is_empty() { 0.0 } else { BETWEEN_CURVES }, name.into(), false, colors.dim));
         texts.push((8.0, "Min".into(), false, colors.dim));
@@ -1355,7 +1627,7 @@ fn column_widths(device: Device) -> [f32; 3] {
     match device {
         Device::Network => [116.0, 208.0, 210.0],
         Device::Disk => [96.0, 264.0, 174.0],
-        Device::Cpu => [126.0, 192.0, 216.0],
+        Device::Cpu => [140.0, 214.0, 180.0],
         _ => [184.0, 176.0, 174.0],
     }
 }
@@ -1443,18 +1715,19 @@ fn columns(b: &mut Builder, facts: &Facts, device: Device, top: f32, list: f32) 
             // Three digits need more room next to the longest name.
             let is_wide =
                 |celsius: Option<f64>| look.temperature == TemperatureUnit::Fahrenheit || celsius.is_some_and(|celsius| celsius >= 99.5);
-            let extra = if readings.sensors.as_ref().is_some_and(|sensors| is_wide(sensors.cpu)) { 14.0 } else { 0.0 };
+            let extra =
+                if readings.sensors.as_ref().is_some_and(|sensors| is_wide(sensors.cpu) || is_wide(sensors.package)) { 14.0 } else { 0.0 };
             let now = Area { right: now.right + extra, ..now };
             small_value(b, now, 0, 18.0, "Auslastung", share(readings.cpu));
             let mut sections = vec![Section::Cpu];
             if let Some(sensors) = &readings.sensors {
-                small_value(b, now, 1, 18.0, "Temperatur", degrees(sensors.cpu));
-                let element = small_value(b, now, 2, 18.0, "Mainboard", degrees(sensors.board));
-                if let Some(sensor) = &sensors.board_sensor {
-                    element.name += &format!(" (Sensor „{sensor}“)");
-                    element.hint = Some(format!("Sensor „{sensor}“"));
+                let name = if facts.has_package() { "CPU" } else { "Temperatur" };
+                small_value(b, now, 1, 18.0, name, degrees(sensors.cpu));
+                if facts.has_package() {
+                    small_value(b, now, 2, 18.0, "CPU Package", degrees(sensors.package));
                 }
-                sections.extend([Section::CpuTemperature, Section::BoardTemperature]);
+                let all = [Section::CpuTemperature, Section::PackageTemperature];
+                sections.extend(all.into_iter().filter(|section| readings.has(*section)));
             }
             section_switches(b, facts, middle, &sections);
             let has_temperature = readings.sensors.is_some();
@@ -1527,7 +1800,7 @@ fn columns(b: &mut Builder, facts: &Facts, device: Device, top: f32, list: f32) 
         }
         // It has a page of its own.
         Device::Cooling => {}
-        Device::Power | Device::Board => {
+        Device::Power => {
             let (name, watts) = power(readings.power);
             small_value(b, now, 0, 18.0, name, watts.map(|watts| value(&formatter.watts(watts))));
             let display = if let Some(battery) = readings.battery {
@@ -1657,7 +1930,7 @@ fn rows(b: &mut Builder, column: Area, count: usize, mut content: impl FnMut(&mu
     scroll_bar(b, "scroll:column", Scroller::Column, track, scroll, overflow);
 }
 
-/// Sets up, updates or removes the service that measures CPU, mainboard and memory.
+/// Sets up, updates or removes the service that measures CPU, memory and fans.
 fn service_link(b: &mut Builder, facts: &Facts, column: Area, index: usize) {
     const MEASURE: &str = "Temperaturen messen …";
     let colors = b.colors;
@@ -1958,7 +2231,7 @@ fn system_page(b: &mut Builder, facts: &Facts) {
     let width = (b.right - b.left - COLUMN_GAP) / 2.0;
     use Section::*;
     for (left, sections) in [
-        (b.left, &[Network, Disk, Cpu, CpuTemperature, BoardTemperature, Fans][..]),
+        (b.left, &[Network, Disk, Cpu, CpuTemperature, PackageTemperature, Fans][..]),
         (b.left + width + COLUMN_GAP, &[Gpu, GpuTemperature, VideoMemory, Memory, MemoryTemperature, Power]),
     ] {
         for (index, section) in sections.iter().filter(|section| facts.readings.has(**section)).enumerate() {

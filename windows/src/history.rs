@@ -2,9 +2,11 @@
 //! archive.rs keeps those of the minutes for the next start. The display in the taskbar has its own, shorter memory in measure.rs.
 
 use crate::gpu::Id;
+use crate::links::LinkSample;
 use crate::look::TimeRange;
 use crate::measure::Rate;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 /// How much is kept of the samples, in seconds: an hour, and a little more so that the average at its start does not change.
 const KEPT: f64 = 3630.0;
@@ -28,14 +30,18 @@ pub struct Sample {
     /// The lowest and highest single readings of such an average.
     pub extremes: Option<Box<Extremes>>,
     pub network: Option<Rate>,
+    /// One for every connected network adapter.
+    pub links: Vec<LinkSample>,
     pub disk: Option<Rate>,
     pub cpu: Option<f64>,
     /// Loads in the order of Windows, empty if unknown. An hour has thousands of them, so they are small.
     pub cores: Vec<f32>,
     pub cpu_temperature: Option<f64>,
-    pub board_temperature: Option<f64>,
+    pub package_temperature: Option<f64>,
     /// Revolutions per minute, each at the `place` of its fan. NaN where nothing could be measured.
     pub fans: Vec<f32>,
+    /// In °C, each at the place of its drive in `Drives`. NaN where nothing could be measured.
+    pub drives: Vec<f32>,
     pub memory: Option<f64>,
     /// One temperature per memory module, None for one without a sensor. Small for the same reason as the cores.
     pub modules: Vec<Option<f32>>,
@@ -68,6 +74,10 @@ impl Sample {
         self.fans.get(place).filter(|speed| !speed.is_nan()).map(|speed| f64::from(*speed))
     }
 
+    pub fn drive(&self, place: usize) -> Option<f64> {
+        self.drives.get(place).filter(|celsius| !celsius.is_nan()).map(|celsius| f64::from(*celsius))
+    }
+
     /// `samples` must not be empty.
     fn average(samples: &[&Sample]) -> Sample {
         if let [only] = samples {
@@ -85,17 +95,21 @@ impl Sample {
         let module = |index: usize| mean(samples.iter().map(|sample| sample.module(index))).map(|celsius| celsius as f32);
         let fans = (0..samples.iter().map(|sample| sample.fans.len()).max().unwrap_or(0))
             .map(|place| mean(samples.iter().map(|sample| sample.fan(place))).map_or(f32::NAN, |speed| speed as f32));
+        let drives = (0..samples.iter().map(|sample| sample.drives.len()).max().unwrap_or(0))
+            .map(|place| mean(samples.iter().map(|sample| sample.drive(place))).map_or(f32::NAN, |celsius| celsius as f32));
         Sample {
             time: of(|sample| Some(sample.time)).unwrap_or_default(),
             span: samples.iter().map(|sample| sample.span).fold(0.0, f64::max),
             extremes: None,
             network: mean_rate(samples.iter().map(|sample| sample.network)),
+            links: link_ids(samples).iter().filter_map(|id| LinkSample::sum(samples.iter().filter_map(|sample| sample.link(id)))).collect(),
             disk: mean_rate(samples.iter().map(|sample| sample.disk)),
             cpu: of(|sample| sample.cpu),
             cores: (0..count).filter_map(core).map(|load| load as f32).collect(),
             cpu_temperature: of(|sample| sample.cpu_temperature),
-            board_temperature: of(|sample| sample.board_temperature),
+            package_temperature: of(|sample| sample.package_temperature),
             fans: fans.collect(),
+            drives: drives.collect(),
             memory: of(|sample| sample.memory),
             modules: (0..module_count(samples)).map(module).collect(),
             gpus: gpus.collect(),
@@ -103,10 +117,26 @@ impl Sample {
         }
     }
 
+    /// What happened on this network adapter.
+    pub fn link(&self, id: &str) -> Option<&LinkSample> {
+        self.links.iter().find(|link| *link.id == *id)
+    }
+
     /// The temperature of this memory module.
     pub fn module(&self, index: usize) -> Option<f64> {
         self.modules.get(index).copied().flatten().map(f64::from)
     }
+}
+
+/// Every network adapter in the samples, once.
+fn link_ids(samples: &[&Sample]) -> Vec<Rc<str>> {
+    let mut ids: Vec<Rc<str>> = Vec::new();
+    for link in samples.iter().flat_map(|sample| &sample.links) {
+        if !ids.contains(&link.id) {
+            ids.push(link.id.clone());
+        }
+    }
+    ids
 }
 
 fn module_count(samples: &[&Sample]) -> usize {
@@ -136,7 +166,7 @@ pub struct Extremes {
     pub written: Bounds,
     pub cpu: Bounds,
     pub cpu_temperature: Bounds,
-    pub board_temperature: Bounds,
+    pub package_temperature: Bounds,
     pub memory: Bounds,
     /// Of the temperature of every memory module.
     pub modules: Vec<Bounds>,
@@ -197,7 +227,7 @@ impl Extremes {
             written: of(|sample| sample.disk.map(|rate| rate.upload), |known| known.written),
             cpu: of(|sample| sample.cpu, |known| known.cpu),
             cpu_temperature: of(|sample| sample.cpu_temperature, |known| known.cpu_temperature),
-            board_temperature: of(|sample| sample.board_temperature, |known| known.board_temperature),
+            package_temperature: of(|sample| sample.package_temperature, |known| known.package_temperature),
             memory: of(|sample| sample.memory, |known| known.memory),
             modules: (0..module_count(samples)).map(module).collect(),
             gpus: gpus.collect(),
@@ -218,6 +248,12 @@ pub struct Excerpt {
 }
 
 impl Excerpt {
+    /// Everything that happened on a network adapter in this range.
+    pub fn link(&self, id: &str) -> Option<LinkSample> {
+        let start = self.now() - self.range.seconds();
+        LinkSample::sum(self.samples.iter().filter(|sample| sample.time >= start).filter_map(|sample| sample.link(id)))
+    }
+
     /// Time of the newest sample.
     pub fn now(&self) -> f64 {
         self.samples.last().map_or(0.0, |sample| sample.time)
@@ -369,10 +405,34 @@ mod tests {
     use crate::look::Choice;
 
     #[test]
+    fn a_longer_range_loses_no_packet() {
+        let mut history = History::default();
+        for second in 0..=300 {
+            let link = LinkSample { id: "a".into(), packets: 9, lost: 1, signal: Some(-50.0), ..Default::default() };
+            history.push(Sample { time: f64::from(second), links: vec![link], ..Default::default() });
+        }
+        for range in [TimeRange::One, TimeRange::Five, TimeRange::Sixty] {
+            let excerpt = history.excerpt(range);
+            let sum = excerpt.link("a").unwrap();
+            let seconds = range.seconds().min(300.0) as u32;
+            assert!((seconds..=seconds + 1).contains(&sum.lost), "{range:?}: {}", sum.lost);
+            assert_eq!((sum.loss(), sum.signal), (0.1, Some(-50.0)));
+        }
+        assert_eq!(history.excerpt(TimeRange::One).link("b"), None);
+    }
+
+    #[test]
     fn a_fan_without_a_reading_does_not_count_for_the_average() {
         let samples = [vec![1000.0, f32::NAN], vec![2000.0], vec![f32::NAN, f32::NAN]].map(|fans| Sample { fans, ..Default::default() });
         let average = Sample::average(&samples.iter().collect::<Vec<_>>());
         assert_eq!([0, 1, 2].map(|place| average.fan(place)), [Some(1500.0), None, None]);
+    }
+
+    #[test]
+    fn a_drive_that_was_unplugged_does_not_count_for_the_average() {
+        let samples = [vec![40.0], vec![42.0, 50.0], vec![f32::NAN, 52.0]].map(|drives| Sample { drives, ..Default::default() });
+        let average = Sample::average(&samples.iter().collect::<Vec<_>>());
+        assert_eq!([0, 1, 2].map(|place| average.drive(place)), [Some(41.0), Some(51.0), None]);
     }
 
     fn history(interval: f64, count: u32) -> History {

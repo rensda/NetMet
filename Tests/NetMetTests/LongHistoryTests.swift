@@ -58,15 +58,22 @@ final class LongHistoryTests: XCTestCase {
 
     private static func full(_ time: Double) -> PanelSample {
         PanelSample(time: time, network: Rate(download: 1_250_000, upload: 12_500), disk: Rate(download: 0, upload: 5e8), cpu: 0.125, cores: [0.5, 0.25, 0], memory: 0.5, gpu: 0.75,
-                    videoMemory: 0.0625, cpuTemperature: 54.5, gpuTemperature: 45, power: 8.5, fans: [1200, nil, 0])
+                    videoMemory: 0.0625, cpuTemperature: 54.5, gpuTemperature: 45, power: 8.5, fans: [1200, nil, 0],
+                    links: [LinkSample(id: "en0", change: LinkChange(packets: 1_234_567, lost: 2, errors: 1), isWireless: true, signal: -55, noise: -90), LinkSample(id: "en5", change: LinkChange(packets: 9))],
+                    drives: [nil, 41])
     }
 
     func testEverythingSurvivesARestart() {
         let file = HistoryFile(folder: folder)
         let (_, minutes) = history(seconds: 130) { Self.full(Double($0)) }
-        minutes.forEach(file.append)
+        minutes.forEach { file.append($0, drives: ["old", "S/N 1\n/IOService:x%\t"]) }
         // The new run started 1000 seconds after the old one.
-        let loaded = HistoryFile(folder: folder).load(offset: Self.noon + 1000, now: Self.noon + 1000)
+        let stored = HistoryFile(folder: folder).load(offset: Self.noon + 1000, now: Self.noon + 1000)
+        // Only the drive with values has a place now.
+        XCTAssertEqual(stored.drives, ["S/N 1\n/IOService:x%\t"])
+        XCTAssertEqual(stored.samples.map(\.drives), [[41], [41]])
+        let loaded = stored.samples.map { $0.movingDrives(to: [1]) }
+        XCTAssertEqual(loaded.first?.links.first?.change, LinkChange(packets: 60 * 1_234_567, lost: 120, errors: 60), "exact counts")
         XCTAssertEqual(loaded.map(\.time), [-970, -910], "whole seconds")
         for (loaded, minute) in zip(loaded, minutes) {
             var expected = minute.sample
@@ -80,7 +87,8 @@ final class LongHistoryTests: XCTestCase {
         XCTAssertEqual(long.minutes.samples, loaded)
         // Both minutes share a point of the curve.
         XCTAssertEqual(long.shown(in: .day).samples.map(\.time), [-940, 0])
-        XCTAssertEqual(long.shown(in: .day).reported, [.cpuTemperature, .gpu, .gpuTemperature, .videoMemory, .power])
+        XCTAssertEqual(long.shown(in: .day).reported, [.cpuTemperature, .gpu, .gpuTemperature, .videoMemory, .power, .driveTemperature])
+        XCTAssertEqual(long.shown(in: .week).extremes.links["en0"]?.lost, 240)
         var hour = PanelHistory(range: .sixty)
         hour.append(PanelSample(time: 0, cpu: 0.5))
         hour.insert(older: loaded)
@@ -101,6 +109,7 @@ final class LongHistoryTests: XCTestCase {
 
     func testDamagedLinesAreSkipped() {
         var minutes: [LongHistory.Minute] = []
+        var drives: [String] = []
         HistoryFile.read("""
         100\t0.1
         #1\ttime\tcpu\tunknown.value\tcore.0
@@ -116,7 +125,7 @@ final class LongHistoryTests: XCTestCase {
         300\t0.3/0.9/0.1
         #2\ttime\tcpu
         400\t0.4
-        """, now: 1000, into: &minutes)
+        """, now: 1000, into: &minutes, drives: &drives)
         XCTAssertEqual(minutes.map(\.date), [200, 220, 230, 300])
         XCTAssertEqual(minutes.map(\.sample.cpu), [0.2, nil, nil, 0.3])
         XCTAssertEqual(minutes.map(\.sample.extremes?.cpu), [0.1...0.3, nil, nil, nil])
@@ -131,22 +140,22 @@ final class LongHistoryTests: XCTestCase {
         let next = HistoryFile(folder: folder)
         next.append(minutes[1])
         next.append(minutes[2])
-        XCTAssertEqual(next.load(offset: 0, now: Self.noon + 300).count, 3)
+        XCTAssertEqual(next.load(offset: 0, now: Self.noon + 300).samples.count, 3)
     }
 
     func testOnlyOldFilesOfNetMetGo() throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let names = ["history-2026-12-23.tsv", "history-2026-12-24.tsv", "history-2026-12-31.tsv", "history-2020-13-41.tsv", "history-old.tsv", "notes.txt"]
         for name in names { try Data().write(to: folder.appending(path: name)) }
-        history(seconds: 61).1.forEach(HistoryFile(folder: folder).append)
+        history(seconds: 61).1.forEach { HistoryFile(folder: folder).append($0) }
         let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         XCTAssertEqual(Set(left), Set(names.dropFirst() + ["history-2027-01-01.tsv"]))
     }
 
     func testAFolderThatCannotBeWrittenDoesNoHarm() {
         let file = HistoryFile(folder: URL(fileURLWithPath: "/dev/null/NetMet"))
-        history(seconds: 130).1.forEach(file.append)
-        XCTAssertEqual(file.load(offset: 0), [])
+        history(seconds: 130).1.forEach { file.append($0) }
+        XCTAssertEqual(file.load(offset: 0), HistoryFile.Stored())
     }
 
     // MARK: Spreadsheet
@@ -163,5 +172,14 @@ final class LongHistoryTests: XCTestCase {
         let english = history.csv(fans: [], locale: Locale(identifier: "en_US"), timeZone: zone).components(separatedBy: "\r\n")
         XCTAssertTrue(english[1].hasPrefix("2027-01-01 13:00,10.167,"))
         XCTAssertEqual(LongHistory().csv(fans: [], locale: Locale(identifier: "de_DE"), timeZone: zone), "\u{FEFF}Zeit\r\n")
+    }
+
+    func testTheSpreadsheetNamesDrivesAndAdapters() {
+        var history = LongHistory()
+        let link = LinkSample(id: "en0", change: LinkChange(packets: 123_456, lost: 2), isWireless: true, signal: -55.5)
+        _ = history.append(PanelSample(time: 0, links: [link], drives: [40, nil, 50]), offset: Self.noon)
+        let lines = history.csv(fans: [], drives: ["APPLE SSD"], adapters: ["en0": "WLAN"], locale: Locale(identifier: "de_DE"), timeZone: TimeZone(secondsFromGMT: 0)!).components(separatedBy: "\r\n")
+        XCTAssertEqual(lines[0], "\u{FEFF}Zeit;Temperatur APPLE SSD (°C);Temperatur Laufwerk 3 (°C);Pakete WLAN (pro Minute);Verlorene Pakete WLAN (pro Minute);Fehler WLAN (pro Minute);Signal WLAN (dBm)")
+        XCTAssertEqual(lines[1], "2027-01-01 12:00;40,0;50,0;123456;2;0;-55,5")
     }
 }

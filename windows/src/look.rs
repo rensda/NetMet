@@ -344,6 +344,44 @@ impl Choice for CpuView {
     const ALL: &'static [(Self, &'static str, &'static str)] = &[(Self::Total, "total", "Gesamt"), (Self::Cores, "cores", "Kerne")];
 }
 
+/// Which temperature the chart of the CPU shows, if the processor has two.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CpuHeat {
+    Cpu,
+    Package,
+}
+
+impl Choice for CpuHeat {
+    const KEY: &'static str = "cpuHeat";
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[(Self::Cpu, "cpu", "CPU"), (Self::Package, "package", "CPU Package")];
+}
+
+/// What the chart of the network shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NetworkView {
+    Bandwidth,
+    Quality,
+}
+
+impl Choice for NetworkView {
+    const KEY: &'static str = "networkView";
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Bandwidth, "bandwidth", "Bandbreite"), (Self::Quality, "quality", "Qualität")];
+}
+
+/// What the chart of the drives shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DiskView {
+    Traffic,
+    Health,
+}
+
+impl Choice for DiskView {
+    const KEY: &'static str = "diskView";
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Traffic, "traffic", "Durchsatz"), (Self::Health, "health", "Zustand")];
+}
+
 impl Choice for BandwidthUnit {
     const KEY: &'static str = "bandwidthUnit";
     const ALL: &'static [(Self, &'static str, &'static str)] = &[
@@ -386,9 +424,9 @@ pub enum Section {
     Gpu,
     VideoMemory,
     CpuTemperature,
+    PackageTemperature,
     GpuTemperature,
     MemoryTemperature,
-    BoardTemperature,
     Fans,
     Power,
 }
@@ -402,9 +440,9 @@ impl Section {
         (Self::Gpu, "gpu", "GPU"),
         (Self::VideoMemory, "videoMemory", "VRAM"),
         (Self::CpuTemperature, "cpuTemperature", "CPU-Temperatur"),
+        (Self::PackageTemperature, "packageTemperature", "CPU-Package-Temperatur"),
         (Self::GpuTemperature, "gpuTemperature", "GPU-Temperatur"),
         (Self::MemoryTemperature, "memoryTemperature", "RAM-Temperatur"),
-        (Self::BoardTemperature, "boardTemperature", "Mainboard-Temperatur"),
         (Self::Fans, "fans", "Lüfter"),
         (Self::Power, "power", "Strom in Watt"),
     ];

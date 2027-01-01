@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
-/// A temperature sensor. If `IsCertain` is false, its name does not say what it measures.
-sealed record Reading(string Name, double Celsius, bool IsCertain = true);
+/// A temperature sensor.
+sealed record Reading(string Name, double Celsius);
 
 /// A fan or a pump. `Id` stays the same after a restart. Without a speed it reports nothing.
 sealed record FanReading(string Id, string Name, double? Speed);
@@ -12,21 +12,19 @@ sealed record FanReading(string Id, string Name, double? Speed);
 /// Picks the right sensor. The names are those of LibreHardwareMonitor, which knows many mainboards but not all.
 static class Choice {
     // From the best to the worst. Intel, AMD Ryzen, older AMD.
-    static readonly string[] CpuNames =
+    static readonly string[] PackageNames =
         ["CPU Package", "Core (Tctl/Tdie)", "Core (Tdie)", "Core (Tctl)", "CCDs Max (Tdie)", "Core Max", "CPU Cores", "Core #1"];
     // The mainboard measures the CPU too, less exactly.
     static readonly string[] CpuNamesOnBoard = ["CPU Package", "CPU (PECI)", "CPU Core", "CPU"];
-    static readonly string[] BoardNames = ["Motherboard", "Mainboard", "System", "System #1"];
+    // The average of the cores. AMD measures each group of cores, and with a single group there is no average.
+    static readonly string[] CoreNames = ["Core Average", "CCDs Average (Tdie)", "CCD1 (Tdie)"];
 
-    public static Reading? Cpu(IReadOnlyList<Reading> cpu, IReadOnlyList<Reading> board) =>
-        First(cpu, CpuNames) ?? First(board, CpuNamesOnBoard);
+    /// The whole processor, which is as hot as its hottest spot. Without such a sensor, the best there is.
+    public static Reading? Package(IReadOnlyList<Reading> cpu, IReadOnlyList<Reading> board) =>
+        First(cpu, PackageNames) ?? First(board, CpuNamesOnBoard);
 
-    public static Reading? Board(IReadOnlyList<Reading> board) {
-        if (First(board, BoardNames) is Reading reading) return reading;
-        // On an unknown mainboard the sensors only have numbers. The first one that makes sense is a guess, so NetMet shows its name.
-        var numbered = board.FirstOrDefault(reading => reading.Name.StartsWith("Temperature #", StringComparison.Ordinal) && IsPlausible(reading));
-        return numbered == null ? null : numbered with { IsCertain = false };
-    }
+    /// Only the cores. Null if the processor has a single temperature.
+    public static Reading? Cores(IReadOnlyList<Reading> cpu) => First(cpu, CoreNames);
 
     /// One text per memory module, in tenths of a degree. "-" stands for a module without a sensor, which DDR4 often lacks.
     public static string[] Memory(IEnumerable<IReadOnlyList<Reading>> modules) => modules.Select(readings => {

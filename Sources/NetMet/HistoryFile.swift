@@ -50,6 +50,7 @@ final class HistoryFile: @unchecked Sendable {
         func number(_ value: Double) -> String { String(format: "%.5g", value) }
         let cells = values.map { value -> String in
             guard let mean = value.read(minute.sample), mean.isFinite else { return "" }
+            if value.isCount { return String(format: "%.0f", mean) }
             guard let extremes = minute.sample.extremes.flatMap({ value.readExtremes?($0) }) else { return number(mean) }
             return [mean, extremes.lowerBound, extremes.upperBound].map(number).joined(separator: "/")
         }
@@ -57,8 +58,9 @@ final class HistoryFile: @unchecked Sendable {
     }
 
     /// Without a file, for example because the disk is full, NetMet only loses the minute after a restart.
-    func append(_ minute: LongHistory.Minute) {
-        let values = StoredValue.all(for: [minute.sample])
+    /// `drives` are the IDs in the order of the sample.
+    func append(_ minute: LongHistory.Minute, drives: [String] = []) {
+        let values = StoredValue.all(for: [minute.sample], drives: drives)
         let name = Self.name(date: minute.date), header = Self.header(values)
         var text = Self.line(minute, values) + "\n"
         // The empty line ends one that was cut off.
@@ -87,29 +89,37 @@ final class HistoryFile: @unchecked Sendable {
 
     // MARK: Read
 
+    /// The samples, and the IDs of their drives.
+    struct Stored: Equatable {
+        var samples: [PanelSample] = []
+        var drives: [String] = []
+    }
+
     /// Everything up to now, oldest first. `offset` turns the time of a sample into seconds since 1970.
-    func load(offset: Double, now: Double = Date().timeIntervalSince1970) -> [PanelSample] {
+    func load(offset: Double, now: Double = Date().timeIntervalSince1970) -> Stored {
         var minutes: [LongHistory.Minute] = []
+        var drives: [String] = []
         for file in files() where file.day >= Self.day(now) - Self.kept {
             guard let values = try? file.url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true,
                   values.fileSize ?? .max <= Self.maximumSize, let data = try? Data(contentsOf: file.url) else { continue }
-            Self.read(String(decoding: data, as: UTF8.self), now: now, into: &minutes)
+            Self.read(String(decoding: data, as: UTF8.self), now: now, into: &minutes, drives: &drives)
         }
-        return minutes.map { minute in
+        let samples = minutes.map { minute in
             var sample = minute.sample
             sample.time = minute.date - offset
             return sample
         }
+        return Stored(samples: samples, drives: drives)
     }
 
     /// Skips every line that makes no sense. After the clock was set back, some are older than those before.
-    static func read(_ text: String, now: Double, into minutes: inout [LongHistory.Minute]) {
+    static func read(_ text: String, now: Double, into minutes: inout [LongHistory.Minute], drives: inout [String]) {
         var values: [StoredValue?] = []
         // The bytes are much faster to search than the characters.
         for line in text.utf8.split(separator: UInt8(ascii: "\n")) {
             let cells = line.split(separator: UInt8(ascii: "\t"), omittingEmptySubsequences: false)
             if line.first == UInt8(ascii: "#") {
-                values = Substring(cells[0]) == mark ? cells.dropFirst(2).map { StoredValue.named(String(Substring($0))) } : []
+                values = Substring(cells[0]) == mark ? cells.dropFirst(2).map { StoredValue.named(String(Substring($0)), drives: &drives) } : []
                 continue
             }
             guard !values.isEmpty, cells.count == values.count + 1, let date = Double(Substring(cells[0])), date.isFinite, date <= now,

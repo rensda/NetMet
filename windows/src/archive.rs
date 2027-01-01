@@ -6,11 +6,13 @@
 
 use crate::gpu::{self, Gpu, Id};
 use crate::history::{Bounds, Extremes, GpuExtremes, GpuSample, KEPT_MINUTES, MINUTE, Sample};
+use crate::links::LinkSample;
 use crate::measure::Rate;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
@@ -67,7 +69,7 @@ const VALUES: [Value<Sample, Extremes>; 10] = [
     Value { key: "disk.write", column: column("Festplatte schreibt", "MB/s", MEGABYTES), get: |s| s.disk.map(|rate| rate.upload), set: |s, v| rate(&mut s.disk).upload = v, extremes: |e| &mut e.written },
     Value { key: "cpu", column: column("CPU", "%", PERCENT), get: |s| s.cpu, set: |s, v| s.cpu = Some(v), extremes: |e| &mut e.cpu },
     Value { key: "cpu.temperature", column: column("CPU-Temperatur", "°C", 1.0), get: |s| s.cpu_temperature, set: |s, v| s.cpu_temperature = Some(v), extremes: |e| &mut e.cpu_temperature },
-    Value { key: "board.temperature", column: column("Mainboard-Temperatur", "°C", 1.0), get: |s| s.board_temperature, set: |s, v| s.board_temperature = Some(v), extremes: |e| &mut e.board_temperature },
+    Value { key: "cpu.package.temperature", column: column("CPU-Package-Temperatur", "°C", 1.0), get: |s| s.package_temperature, set: |s, v| s.package_temperature = Some(v), extremes: |e| &mut e.package_temperature },
     Value { key: "memory", column: column("RAM", "%", PERCENT), get: |s| s.memory, set: |s, v| s.memory = Some(v), extremes: |e| &mut e.memory },
     Value { key: "power", column: column("Strom", "W", 1.0), get: |s| s.power, set: |s, v| s.power = Some(v), extremes: |e| &mut e.power },
 ];
@@ -80,6 +82,18 @@ const GPU_VALUES: [Value<GpuSample, GpuExtremes>; 3] = [
     Value { key: "gpu.temperature", column: column("GPU-Temperatur", "°C", 1.0), get: |g| g.temperature, set: |g, v| g.temperature = Some(v), extremes: |e| &mut e.temperature },
 ];
 
+/// Everything that happened on each network adapter. The counts are those of the whole minute and have no extremes.
+#[rustfmt::skip]
+const LINK_VALUES: [Value<LinkSample, Bounds>; 6] = [
+    Value { key: "link.packets", column: column("Pakete", "pro Minute", 1.0), get: |l| Some(l.packets as f64), set: |l, v| l.packets = v as u64, extremes: |e| e },
+    Value { key: "link.lost", column: column("Verlorene Pakete", "pro Minute", 1.0), get: |l| Some(l.lost.into()), set: |l, v| l.lost = v as u32, extremes: |e| e },
+    Value { key: "link.errors", column: column("Fehler", "pro Minute", 1.0), get: |l| Some(l.errors.into()), set: |l, v| l.errors = v as u32, extremes: |e| e },
+    // Without Wi-Fi there are none.
+    Value { key: "link.frames", column: column("Gesendete Frames", "pro Minute", 1.0), get: |l| l.repeated.map(|_| l.frames as f64), set: |l, v| l.frames = v as u64, extremes: |e| e },
+    Value { key: "link.repeated", column: column("Wiederholte Frames", "pro Minute", 1.0), get: |l| l.repeated.map(f64::from), set: |l, v| l.repeated = Some(v as u32), extremes: |e| e },
+    Value { key: "link.signal", column: column("Signal", "dBm", 1.0), get: |l| l.signal.map(f64::from), set: |l, v| l.signal = Some(v as f32), extremes: |e| e },
+];
+
 fn rate(rate: &mut Option<Rate>) -> &mut Rate {
     rate.get_or_insert_default()
 }
@@ -90,6 +104,8 @@ enum Key {
     Value(usize),
     Module(usize),
     Gpu(usize, usize),
+    Drive(usize),
+    Link(usize, usize),
     Fan(usize),
     Core(usize),
 }
@@ -100,6 +116,10 @@ pub struct Names {
     pub gpus: Vec<(Id, String)>,
     /// Identifiers, each at the place of its fan.
     pub fans: Vec<String>,
+    /// The same for the drives.
+    pub drives: Vec<String>,
+    /// Identifiers of the network adapters.
+    links: Vec<Rc<str>>,
 }
 
 impl Names {
@@ -127,11 +147,13 @@ impl Names {
         })
     }
 
-    fn fan(&mut self, id: &str) -> usize {
-        self.fans.iter().position(|other| clean(other) == id).unwrap_or_else(|| {
-            self.fans.push(id.into());
-            self.fans.len() - 1
-        })
+    /// Takes the adapters of a sample that are new.
+    fn update_links(&mut self, sample: &Sample) {
+        for link in &sample.links {
+            if !self.links.contains(&link.id) {
+                self.links.push(link.id.clone());
+            }
+        }
     }
 
     fn write(&self, key: Key) -> String {
@@ -139,6 +161,8 @@ impl Names {
             Key::Value(index) => VALUES[index].key.into(),
             Key::Module(index) => format!("memory.temperature.{index}"),
             Key::Gpu(card, index) => format!("{}/{}", GPU_VALUES[index].key, self.gpus[card].1),
+            Key::Drive(place) => format!("drive.temperature/{}", clean(&self.drives[place])),
+            Key::Link(adapter, index) => format!("{}/{}", LINK_VALUES[index].key, clean(&self.links[adapter])),
             Key::Fan(place) => format!("fan/{}", clean(&self.fans[place])),
             Key::Core(index) => format!("core.{index}"),
         }
@@ -150,8 +174,13 @@ impl Names {
         if let Some(index) = VALUES.iter().position(|value| value.key == text) {
             Some(Key::Value(index))
         } else if let Some((key, name)) = text.split_once('/') {
-            if key == "fan" {
-                return Some(Key::Fan(self.fan(name)));
+            match key {
+                "fan" => return Some(Key::Fan(find(&mut self.fans, name))),
+                "drive.temperature" => return Some(Key::Drive(find(&mut self.drives, name))),
+                _ => {}
+            }
+            if let Some(index) = LINK_VALUES.iter().position(|value| value.key == key) {
+                return Some(Key::Link(find(&mut self.links, name), index));
             }
             let index = GPU_VALUES.iter().position(|value| value.key == key)?;
             Some(Key::Gpu(self.gpu(name), index))
@@ -161,6 +190,14 @@ impl Names {
             text.strip_prefix("core.").and_then(number).map(Key::Core)
         }
     }
+}
+
+/// The place of an identifier, which is added if it is new.
+fn find<T: AsRef<str> + for<'a> From<&'a str>>(ids: &mut Vec<T>, id: &str) -> usize {
+    ids.iter().position(|other| clean(other.as_ref()) == id).unwrap_or_else(|| {
+        ids.push(id.into());
+        ids.len() - 1
+    })
 }
 
 /// Without signs that separate parts and lines.
@@ -188,6 +225,15 @@ fn values(sample: &Sample, names: &Names) -> Vec<(Key, f64, Bounds)> {
         let mut extremes = extremes.gpus.iter().find(|extremes| extremes.id == gpu.id).cloned().unwrap_or_default();
         for (index, value) in GPU_VALUES.iter().enumerate() {
             add(Key::Gpu(card, index), (value.get)(gpu), *(value.extremes)(&mut extremes));
+        }
+    }
+    for place in 0..sample.drives.len().min(names.drives.len()) {
+        add(Key::Drive(place), sample.drive(place), None);
+    }
+    for link in &sample.links {
+        let Some(adapter) = names.links.iter().position(|id| *id == link.id) else { continue };
+        for (index, value) in LINK_VALUES.iter().enumerate() {
+            add(Key::Link(adapter, index), (value.get)(link), None);
         }
     }
     for place in 0..sample.fans.len().min(names.fans.len()) {
@@ -229,6 +275,15 @@ fn set(sample: &mut Sample, names: &Names, key: Key, value: f64, bounds: Bounds)
             *(GPU_VALUES[index].extremes)(&mut extremes.gpus[card]) = bounds;
             (GPU_VALUES[index].set)(&mut sample.gpus[card], value);
         }
+        Key::Drive(index) => *place(&mut sample.drives, index, f32::NAN) = value as f32,
+        Key::Link(adapter, index) => {
+            let id = &names.links[adapter];
+            let known = sample.links.iter().position(|link| link.id == *id).unwrap_or_else(|| {
+                sample.links.push(LinkSample { id: id.clone(), ..Default::default() });
+                sample.links.len() - 1
+            });
+            (LINK_VALUES[index].set)(&mut sample.links[known], value);
+        }
         Key::Fan(index) => *place(&mut sample.fans, index, f32::NAN) = value as f32,
         Key::Core(index) => *place(&mut sample.cores, index, 0.0) = value as f32,
     }
@@ -239,6 +294,11 @@ fn set(sample: &mut Sample, names: &Names, key: Key, value: f64, bounds: Bounds)
 /// With four digits that count, and never with an exponent.
 fn short(value: f64) -> f64 {
     format!("{value:.3e}").parse().unwrap_or(value)
+}
+
+/// Counts stay exact.
+fn rounded(key: Key, value: f64) -> f64 {
+    if matches!(key, Key::Link(..)) && value.fract() == 0.0 { value } else { short(value) }
 }
 
 /// `keys` are the names of the last line that had some. If they lack a value, another such line comes first.
@@ -260,7 +320,7 @@ fn encode(time: i64, sample: &Sample, names: &Names, keys: &mut Vec<Key>) -> Str
         // Writing to a text cannot fail.
         let _ = match values.iter().find(|value| value.0 == *key) {
             Some((_, value, Some((lowest, highest)))) => write!(text, "{}/{}/{}", short(*value), short(*lowest), short(*highest)),
-            Some((_, value, None)) => write!(text, "{}", short(*value)),
+            Some((_, value, None)) => write!(text, "{}", rounded(*key, *value)),
             None => Ok(()),
         };
     }
@@ -415,6 +475,7 @@ impl Archive {
             self.keys.clear();
             self.remove_old(day);
         }
+        self.names.update_links(sample);
         let is_first = self.keys.is_empty();
         let text = encode(unix.round() as i64, sample, &self.names, &mut self.keys);
         // The line before can have been cut off when the PC lost its power.
@@ -438,6 +499,9 @@ pub struct Style<'a> {
     pub core: &'a str,
     /// Identifier and name of every fan.
     pub fans: Vec<(&'a str, &'a str)>,
+    /// The same for the drives and the network adapters that are there.
+    pub drives: Vec<(&'a str, &'a str)>,
+    pub adapters: Vec<(&'a str, &'a str)>,
 }
 
 /// A spreadsheet would take a text that starts with these signs for a formula.
@@ -467,6 +531,16 @@ fn table(samples: &[Sample], names: &Names, style: &Style, local: impl Fn(f64) -
                 let (title, unit, factor) = of(GPU_VALUES[index].column.as_ref()?);
                 (if has_one_card { title } else { format!("{title} {}", names.gpus[card].1) }, unit, factor)
             }
+            Key::Drive(place) => {
+                let name = style.drives.iter().find(|drive| drive.0 == names.drives[place]);
+                // Its identifier would be long and have the serial number.
+                (format!("Temperatur {}", name.map_or(format!("Laufwerk {}", place + 1), |drive| drive.1.into())), "°C", 1.0)
+            }
+            Key::Link(adapter, index) => {
+                let (title, unit, factor) = of(LINK_VALUES[index].column.as_ref()?);
+                let name = style.adapters.iter().find(|known| *known.0 == *names.links[adapter]);
+                (format!("{title} {}", name.map_or(format!("Adapter {}", adapter + 1), |known| known.1.into())), unit, factor)
+            }
             Key::Fan(place) => {
                 let id = names.fans[place].as_str();
                 (style.fans.iter().find(|fan| fan.0 == id).map_or(id, |fan| fan.1).to_string(), "U/min", 1.0)
@@ -477,7 +551,8 @@ fn table(samples: &[Sample], names: &Names, style: &Style, local: impl Fn(f64) -
     let columns: Vec<_> =
         keys.into_iter().filter_map(|(key, has_extremes)| describe(key).map(|description| (key, has_extremes, description))).collect();
     let separator = if style.decimal == "," { ";" } else { "," };
-    let number = |value: f64| short(value).to_string().replace('.', style.decimal);
+    let text = |value: f64| value.to_string().replace('.', style.decimal);
+    let number = |value: f64| text(short(value));
 
     let mut heads = vec!["Zeit".to_string()];
     for (_, has_extremes, (title, unit, _)) in &columns {
@@ -488,7 +563,7 @@ fn table(samples: &[Sample], names: &Names, style: &Style, local: impl Fn(f64) -
         let mut cells = vec![local(sample.time)];
         for (key, has_extremes, (_, _, factor)) in &columns {
             let value = row.get(key);
-            cells.push(value.map_or(String::new(), |value| number(value.0 * factor)));
+            cells.push(value.map_or(String::new(), |value| text(rounded(*key, value.0 * factor))));
             if *has_extremes {
                 let bounds = value.and_then(|value| value.1);
                 cells
@@ -520,6 +595,12 @@ impl Archive {
     /// `time` is now in the samples, and `clock` the same in Unix seconds.
     pub fn table(&self, samples: &[Sample], style: &Style, time: f64, clock: f64) -> String {
         table(samples, &self.names, style, |sample| local_minute(clock - (time - sample)))
+    }
+
+    /// Learns which fans and drives the numbers in the samples belong to.
+    pub fn know(&mut self, fans: &[String], drives: Vec<String>) {
+        self.names.fans = fans.to_vec();
+        self.names.drives = drives;
     }
 
     /// Learns which graphics cards are there. Returns the numbers that changed since the last start.
@@ -608,7 +689,7 @@ mod tests {
     }
 
     fn names() -> Names {
-        Names { gpus: vec![(CARD, "RTX 4070".into())], fans: vec!["/lpc/fan/1".into(), "gpu:RTX 4070".into()] }
+        Names { gpus: vec![(CARD, "RTX 4070".into())], fans: vec!["/lpc/fan/1".into(), "gpu:RTX 4070".into()], ..Default::default() }
     }
 
     fn reading(time: f64, share: f64) -> Sample {
@@ -620,7 +701,7 @@ mod tests {
             cpu: Some(share),
             cores: vec![share as f32, 0.5],
             cpu_temperature: Some(60.0 + share),
-            board_temperature: Some(38.0),
+            package_temperature: Some(38.0),
             fans: vec![900.0, f32::NAN],
             memory: Some(0.5),
             modules: vec![Some(41.5), None],
@@ -651,7 +732,7 @@ mod tests {
         let [read] = &decode(&text, &mut names)[..] else { panic!("{text}") };
         assert_eq!((read.time, read.span), (1000.0, 60.0));
         assert_eq!((read.network, read.disk, read.cpu, read.memory), (minute.network, minute.disk, minute.cpu, minute.memory));
-        assert_eq!((read.cpu_temperature, read.board_temperature, read.power), (Some(60.5), Some(38.0), Some(12.5)));
+        assert_eq!((read.cpu_temperature, read.package_temperature, read.power), (Some(60.5), Some(38.0), Some(12.5)));
         assert_eq!((&read.cores, &read.fans, &read.modules), (&vec![0.5, 0.5], &vec![900.0], &vec![Some(41.5)]));
         let (mut known, read) = (minute.extremes.clone().unwrap(), read.extremes.clone().unwrap());
         // The module without a sensor leaves no trace.
@@ -661,6 +742,51 @@ mod tests {
         assert_eq!(read.cpu_temperature, Some((60.25, 60.75)));
         assert_eq!(known, read);
         assert_eq!((names.gpus.len(), names.fans.len()), (1, 2), "nothing new");
+    }
+
+    #[test]
+    fn drives_and_network_adapters_survive_as_well() {
+        let wifi = |lost, signal| LinkSample {
+            id: "{wlan}".into(),
+            packets: 4_000_000_001,
+            lost,
+            errors: 1,
+            frames: 100,
+            repeated: Some(25),
+            signal: Some(signal),
+        };
+        let ethernet = LinkSample { id: "{ethernet}".into(), packets: 12_345, ..Default::default() };
+        let mut history = History::default();
+        history.record(Sample { links: vec![wifi(2, -50.0)], drives: vec![f32::NAN, 40.0], ..Default::default() }, 0);
+        history.record(Sample { time: 1.0, links: vec![wifi(3, -60.0), ethernet], drives: vec![f32::NAN, 42.0], ..Default::default() }, 0);
+        let minute = history.finish_minute().unwrap().clone();
+
+        let mut names = Names { drives: vec!["old".into(), r"\\?\scsi#disk/1".into()], ..Default::default() };
+        names.update_links(&minute);
+        let text = encode(1000, &minute, &names, &mut Vec::new());
+        // The next start finds the drives in another order.
+        let mut later = Names { drives: vec!["new".into()], ..Default::default() };
+        let [read] = &decode(&text, &mut later)[..] else { panic!("{text}") };
+        assert_eq!(read.links, minute.links, "{text}");
+        assert_eq!(read.links[0].packets, 8_000_000_002, "exact");
+        assert_eq!(later.drives, ["new", r"\\?\scsi#disk/1"]);
+        assert_eq!([0, 1].map(|place| read.drive(place)), [None, Some(41.0)]);
+
+        let style = Style {
+            decimal: ",",
+            core: "Kern",
+            fans: Vec::new(),
+            drives: vec![(r"\\?\scsi#disk/1", "KC3000")],
+            adapters: vec![("{wlan}", "WLAN")],
+        };
+        let text = table(&[minute], &names, &style, |_| "t".into());
+        assert_eq!(
+            text,
+            "\u{FEFF}Zeit;Temperatur KC3000 (°C);Pakete WLAN (pro Minute);Verlorene Pakete WLAN (pro Minute);Fehler WLAN (pro Minute);\
+             Gesendete Frames WLAN (pro Minute);Wiederholte Frames WLAN (pro Minute);Signal WLAN (dBm);\
+             Pakete Adapter 2 (pro Minute);Verlorene Pakete Adapter 2 (pro Minute);Fehler Adapter 2 (pro Minute)\r\n\
+             t;41;8000000002;5;2;200;50;-55;12345;0;0\r\n"
+        );
     }
 
     #[test]
@@ -808,7 +934,13 @@ mod tests {
 
     #[test]
     fn the_table_opens_in_a_spreadsheet() {
-        let style = |decimal| Style { decimal, core: "Kern", fans: vec![("/lpc/fan/1", "=Vorn; \"links\"")] };
+        let style = |decimal| Style {
+            decimal,
+            core: "Kern",
+            fans: vec![("/lpc/fan/1", "=Vorn; \"links\"")],
+            drives: Vec::new(),
+            adapters: Vec::new(),
+        };
         let mut samples = vec![minute(), Sample { time: 60.0, cpu: Some(0.1), fans: vec![f32::NAN, 1500.0], ..Default::default() }];
         let local = |time: f64| format!("t{time}");
         let text = table(&samples, &names(), &style(","), local);
@@ -819,7 +951,7 @@ mod tests {
              Festplatte liest (MB/s);Festplatte liest Min (MB/s);Festplatte liest Max (MB/s);\
              Festplatte schreibt (MB/s);Festplatte schreibt Min (MB/s);Festplatte schreibt Max (MB/s);CPU (%);CPU Min (%);CPU Max (%);\
              CPU-Temperatur (°C);CPU-Temperatur Min (°C);CPU-Temperatur Max (°C);\
-             Mainboard-Temperatur (°C);Mainboard-Temperatur Min (°C);Mainboard-Temperatur Max (°C);RAM (%);RAM Min (%);RAM Max (%);\
+             CPU-Package-Temperatur (°C);CPU-Package-Temperatur Min (°C);CPU-Package-Temperatur Max (°C);RAM (%);RAM Min (%);RAM Max (%);\
              Strom (W);Strom Min (W);Strom Max (W);\
              RAM-Temperatur Riegel 1 (°C);RAM-Temperatur Riegel 1 Min (°C);RAM-Temperatur Riegel 1 Max (°C);\
              GPU (%);GPU Min (%);GPU Max (%);VRAM (%);VRAM Min (%);VRAM Max (%);\

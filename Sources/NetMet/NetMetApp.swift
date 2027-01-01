@@ -34,6 +34,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private static let loginItemBuildKey = "loginItemBuild"
     private var meter = RateMeter()
     private var diskMeter = RateMeter()
+    private var linkMeter = LinkMeter()
+    private var linkCounters: [String: LinkCounters] = [:]
+    private var linkSpeeds: [String: LinkSpeed] = [:]
+    private let wifiReader = WiFiReader()
     private var cpuMeter = CPUMeter()
     private var coreMeter = CoreMeter()
     private let memoryReader = MemoryReader()
@@ -41,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private let temperatureReader = TemperatureReader()
     private let powerReader = PowerReader()
     private let fanReader = FanReader()
+    private let driveReader = DriveHealthReader()
     private var readings = Readings()
     private var timer: Timer?
     /// The same values as in `readings`, but always for the longest time that the panel can show.
@@ -60,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private var connectedDisks: Set<String> = []
     private lazy var chip = Self.readChip()
     private var lastRefresh = 0.0
+    private var lastDriveReading = -Double.infinity
     private var segmentOrder = SegmentOrder(defaults: .standard)
     private let segmentDrag = SegmentDrag()
     private let adapterSelection = Selection(key: "hiddenAdapters")
@@ -83,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         panel.view.onAction = { [weak self] in self?.perform($0) }
         panel.onOpen = { [weak self] in
             self?.readNames()
+            self?.readDrives()
             self?.updatePanel()
         }
         panel.onClose = { [weak self] in self?.statusItem.button?.highlight(false) }
@@ -107,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     /// An update can lose the registration, so the next build could not tell whether the user has removed the login item.
     /// Without the app, for example in the Trash, its status says nothing.
     func applicationWillTerminate(_ notification: Notification) {
-        if let minute = longHistory.finish() { historyFile.append(minute) }
+        if let minute = longHistory.finish() { store(minute) }
         guard wantsLoginItem, FileManager.default.fileExists(atPath: Bundle.main.bundlePath), loginItemStep == .giveUp else { return }
         UserDefaults.standard.set(false, forKey: Self.startAtLoginKey)
     }
@@ -214,12 +221,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private func loadHistory() {
         let file = historyFile, offset = longHistory.offset
         Task { [weak self] in
-            let minutes = await Task.detached(priority: .utility) { file.load(offset: offset) }.value
+            let stored = await Task.detached(priority: .utility) { file.load(offset: offset) }.value
             guard let self else { return }
+            let places = driveReader.places(of: stored.drives)
+            let minutes = stored.samples.map { $0.movingDrives(to: places) }
             longHistory.insert(older: minutes)
             panelHistory.insert(older: minutes)
             updatePanel()
         }
+    }
+
+    private func store(_ minute: LongHistory.Minute) {
+        historyFile.append(minute, drives: readings.drives.map(\.id))
     }
 
     private func exportHistory() {
@@ -232,7 +245,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         dialog.begin { [weak self] response in
             guard response == .OK, let url = dialog.url, let self else { return }
             let settings = FanSettings(defaults: .standard)
-            let text = longHistory.csv(fans: readings.fans.map(settings.name), locale: .current, timeZone: .current)
+            let drives = readings.drives.enumerated().map { diskNames[$1.id]?.product ?? "Laufwerk \($0 + 1)" }
+            let text = longHistory.csv(fans: readings.fans.map(settings.name), drives: drives, adapters: adapterNames, locale: .current, timeZone: .current)
             do {
                 try Data(text.utf8).write(to: url, options: .atomic)
             } catch {
@@ -259,9 +273,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         readings.loads = LoadHistories()
     }
 
-    @objc private func refresh() {
+    /// In seconds since the start, including sleep.
+    private var now: Double {
         let elapsed = start.duration(to: clock.now).components
-        let time = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+    }
+
+    private func readDrives() {
+        readings.drives = driveReader.read()
+        lastDriveReading = now
+    }
+
+    @objc private func refresh() {
+        let time = now
         let adapters = NetworkCounters.read()
         let rate = meter.update(counters: adapters, time: time, isIncluded: adapterSelection.includes)
         // After sleep the old values no longer lead up to the new ones.
@@ -271,6 +295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         var sample = PanelSample(time: time, interval: RefreshRate.current.seconds)
         // The first reading has nothing to compare with.
         if !panelHistory.samples.isEmpty, adapters.keys.contains(where: adapterSelection.includes) { sample.network = rate }
+        sample.links = readLinks()
         let disks = DiskCounters.read()
         if !disks.isEmpty {
             let hidden = diskSelection.hidden(among: Set(disks.keys))
@@ -285,6 +310,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         readings.temperatures = temperatureReader.read()
         readings.power = powerReader.read()
         readings.fans = fanReader.read()
+        // On battery, a drive may rest while nobody looks.
+        let isOnBattery = readings.power.map { $0.battery != nil && !$0.isConnected } ?? false
+        if time - lastDriveReading >= DriveHealthReader.interval, panel.isOpen || !isOnBattery { readDrives() }
         readings.recordLoads()
         sample.cpu = readings.cpu
         sample.cores = coreMeter.update()
@@ -295,13 +323,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         sample.gpuTemperature = readings.temperatures.gpu
         sample.power = readings.power?.system
         sample.fans = readings.fans.map(\.rpm)
+        if time - lastDriveReading <= DriveHealthReader.interval + RefreshRate.current.seconds { sample.drives = readings.drives.map(\.temperature) }
         panelHistory.append(sample)
         // Nobody has to wait for a disk that is busy, because this only happens once a minute.
-        if let minute = longHistory.append(sample, offset: Date().timeIntervalSince1970 - time) { historyFile.append(minute) }
+        if let minute = longHistory.append(sample, offset: Date().timeIntervalSince1970 - time) { store(minute) }
         // Something was connected or taken away.
         if panel.isOpen, Set(adapters.keys) != connectedAdapters || Set(disks.keys) != connectedDisks { readNames() }
         updateImage()
         if panel.isOpen { panel.view.updateLabels() }
+    }
+
+    /// How well the connected adapters have worked since the last refresh.
+    private func readLinks() -> [LinkSample] {
+        linkCounters = NetworkCounters.readLinks()
+        let changes = linkMeter.update(counters: linkCounters)
+        let connected = ConnectedAdapters.read()
+        let wifi = wifiReader.read()
+        linkSpeeds = linkCounters.mapValues { LinkSpeed(both: Double($0.bitsPerSecond)) }.merging(wifi.mapValues(\.speed)) { $1 }
+        return changes.filter { connected.contains($0.key) }.sorted { $0.key < $1.key }.map { id, change in
+            LinkSample(id: id, change: change, isWireless: wifi[id] != nil, signal: wifi[id]?.signal, noise: wifi[id]?.noise)
+        }
     }
 
     /// Whether there is one that is not hidden.
@@ -370,6 +411,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             state.settings = settings
             state.order = segmentOrder
             state.adapters = adapters
+            state.linkCounters = linkCounters
+            state.linkSpeeds = linkSpeeds
             state.disks = disks
             state.chip = chip
             state.isOverlayOn = overlay.isEnabled
