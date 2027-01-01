@@ -991,7 +991,11 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     Stop-Process -Id $cover.Id -Force
 
     Step 'Second screen'
-    $mainPlace = Bounds (Display)
+    # The program in front of everything has just been closed, see OpenPanel.
+    WaitFor 'The display on the main screen can be found' 10 {
+        $script:mainPlace = Bounds (Display)
+        $script:mainPlace.Height -gt 0
+    }
     & pwsh -NoProfile -File "$PSScriptRoot\second-screen.ps1" "$env:TEMP\NetMet screen"
     Assert ($LASTEXITCODE -eq 0) 'There is a second screen'
     WaitFor 'The second screen has a taskbar' 30 { (SecondTaskbar) -ne [IntPtr]::Zero }
