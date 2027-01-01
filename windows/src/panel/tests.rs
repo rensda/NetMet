@@ -1479,6 +1479,16 @@ fn every_page_can_be_drawn() {
         }));
     };
     scenes.push((Box::new(many_fans), on(COOLING)));
+    let full_board = |fixture: &mut Fixture| {
+        fixture.readings.fans.remove(2);
+        let last = fixture.readings.fans[4].clone();
+        fixture.readings.fans.extend([4, 5].map(|number| Fan {
+            id: format!("/fan/{}", number + 2),
+            name: format!("Gehäuse {number}"),
+            ..last.clone()
+        }));
+    };
+    scenes.push((Box::new(full_board), State { hover: Some("rename:/fan/1".into()), ..on(COOLING) }));
 
     let scale = std::env::var("NETMET_PANEL_SCALE").map_or(1.0, |scale| scale.parse().unwrap());
     let (width, height) = ((WIDTH * scale) as usize, (HEIGHT * scale) as usize);
