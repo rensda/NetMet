@@ -94,7 +94,7 @@ enum PanelChoice: Equatable {
     case design(Design), icons(IconSet), layout(Layout), graph(GraphStyle), colors(ColorScheme)
     case font(FontStyle), size(FontSize), weight(FontWeight)
     case bandwidthUnit(BandwidthUnit), temperatureUnit(TemperatureUnit), videoMemoryUnit(VideoMemoryUnit), refreshRate(RefreshRate), timeRange(TimeRange)
-    case cpuView(CPUView)
+    case cpuView(CPUView), diskView(DiskView)
 
     private var value: any MenuChoice {
         switch self {
@@ -112,6 +112,7 @@ enum PanelChoice: Equatable {
         case .refreshRate(let value): value
         case .timeRange(let value): value
         case .cpuView(let value): value
+        case .diskView(let value): value
         }
     }
 
@@ -168,6 +169,7 @@ struct PanelSettings: Equatable {
     var refreshRate = RefreshRate.current
     var timeRange = TimeRange.current
     var cpuView = CPUView.current
+    var diskView = DiskView.current
     var sections = Section.visible()
     var fans = FanSettings(defaults: .standard)
 
@@ -188,6 +190,7 @@ struct PanelSettings: Equatable {
         case .refreshRate(let value): value == refreshRate
         case .timeRange(let value): value == timeRange
         case .cpuView(let value): value == cpuView
+        case .diskView(let value): value == diskView
         }
     }
 }
@@ -359,6 +362,12 @@ extension PanelState {
     /// Whether the cores take the place of the big chart.
     var showsCores: Bool { page == nil && device == .cpu && settings.cpuView == .cores }
 
+    /// Whether any drive tells about its condition.
+    var hasHealth: Bool { readings.drives.contains(where: \.hasValues) }
+
+    /// Whether the condition of the drives takes the place of the big chart.
+    var showsHealth: Bool { page == nil && device == .disk && settings.diskView == .health && hasHealth }
+
     var layout: PanelLayout {
         let sources = switch device {
         case .network: adapters.count
@@ -388,6 +397,10 @@ extension PanelState {
 
     func gigabytes(_ bytes: Double?) -> PanelValue {
         bytes.map { PanelValue(GigabyteFormatter.string(UInt64(max(0, $0)), locale: locale)) } ?? .missing
+    }
+
+    func terabytes(_ bytes: UInt64?) -> PanelValue {
+        bytes.map { PanelValue(TerabyteFormatter.string($0, locale: locale)) } ?? .missing
     }
 
     func watts(_ watts: Double?) -> PanelValue {
@@ -523,7 +536,7 @@ extension PanelState {
         case .memory:
             return readings.memory.map { size($0.total) } ?? ""
         case .cooling:
-            return history.reported.isDisjoint(with: [.cpuTemperature, .gpuTemperature]) ? "Drehzahl" : "Temperatur und Drehzahl"
+            return history.reported.isDisjoint(with: [.cpuTemperature, .gpuTemperature, .driveTemperature]) ? "Drehzahl" : "Temperatur und Drehzahl"
         case .power:
             return readings.power?.system == nil ? "gerade kein Messwert" : "Verbrauch"
         }

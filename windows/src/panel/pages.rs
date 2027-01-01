@@ -881,6 +881,8 @@ fn drive_rows(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom:
     });
 
     let at = baseline(head, 20.0, SMALL);
+    let scale = if look.temperature == TemperatureUnit::Celsius { "0 bis 100 °C" } else { "32 bis 212 °F" };
+    b.text(scale, SMALL, false, (curves.left, at), colors.dim);
     for (title, right) in ["Temperatur", "Verschleiß", "Geschrieben"].into_iter().zip(rights) {
         b.text_to(title, SMALL, false, (right, at), colors.dim);
     }
@@ -908,7 +910,7 @@ fn drive_rows(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom:
         b.block(Area { bottom: line.top + 1.0, ..line }, 0.0, colors.divider);
         b.icon(Icon::Disk, 16.0, (line.left, line.middle().1), color);
         // The warning is more important than the letters.
-        let alarm = colors.heat(Heat::Hot);
+        let alarm = colors.heat(Heat::Warm);
         let (detail, color_of_detail) = health.warning.map_or((letters.as_str(), colors.dim), |warning| (warning, alarm));
         let color_of_name = if health.warning.is_some() { alarm } else { colors.text };
         let shown = fit(&name, NORMAL, false, names.width(), b.measure);

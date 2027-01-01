@@ -260,11 +260,13 @@ struct PanelScene {
 
     // MARK: Chart
 
-    /// `addition` is gray and stands next to the title.
-    func head(_ title: String, _ addition: String, limit: CGFloat) {
+    /// `addition` is gray and stands next to the title, or behind `end` if there is enough space for all of it.
+    func head(_ title: String, _ addition: String, limit: CGFloat, behind end: CGFloat? = nil) {
         let baseline = PanelFont.baseline(PanelFont.title, top: 14, height: 24)
-        let x = Self.margin + canvas.text(title, x: Self.margin, baseline: baseline, PanelFont.title, PanelColor.text) + 8
-        canvas.text(addition, x: x, baseline: baseline, PanelFont.text, PanelColor.dim, limit: limit - x)
+        let x = max(Self.margin + canvas.text(title, x: Self.margin, baseline: baseline, PanelFont.title, PanelColor.text) + 8, (end ?? 0) + 12)
+        if end == nil || PanelCanvas.width(addition, PanelFont.text) <= limit - x {
+            canvas.text(addition, x: x, baseline: baseline, PanelFont.text, PanelColor.dim, limit: limit - x)
+        }
         canvas.add(PanelItem(id: "title", role: .text, frame: NSRect(x: Self.margin, y: 14, width: 300, height: 24), label: addition.isEmpty ? title : "\(title), \(addition)"))
     }
 
@@ -273,6 +275,7 @@ struct PanelScene {
         canvas.fill(NSRect(x: 0, y: layout.chartHeight - 1, width: layout.width, height: 1), PanelColor.border)
         head()
         if state.showsCores { return cores() }
+        if state.showsHealth { return health() }
         canvas.shifted(y: Self.headHeight) { plot() }
     }
 
@@ -284,8 +287,10 @@ struct PanelScene {
         func start(_ title: String, right: CGFloat) -> CGFloat { right - 17 - PanelCanvas.width(title, PanelFont.text) - 22 }
         // Both light up 8 points beyond their ends, with 12 points in between.
         let rangeRight = start(rate.name, right: layout.width - Self.margin) - 28
-        head(state.device.title, state.subtitle(of: state.device), limit: start(range.name, right: rangeRight) - 16)
-        if state.device == .cpu { cpuViews() }
+        let views = views()
+        // The condition is that of all drives, not only of those that count for the rates.
+        head(state.device.title, state.showsHealth ? "" : state.subtitle(of: state.device), limit: start(range.name, right: rangeRight) - 16, behind: views?.end)
+        if let views { group("Ansicht", views.choices, x: views.x, y: 15, widths: views.widths, rowHeight: 20) }
         dropDown(.timeRange, range.name, right: rangeRight, y: 13, icon: .history)
         dropDown(.refreshRate, rate.name, right: layout.width - Self.margin, y: 13, icon: .timer)
     }
@@ -315,6 +320,7 @@ struct PanelScene {
             let places = state.cooling
             return places.tiles.reduce(places.list) { $0.union($1) }.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll)
         }
+        if state.showsHealth { return PanelDrives(count: state.disks.count, in: state.layout).list.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
         if state.showsCores { return PanelCores.frame(in: state.layout).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
         return PanelPlot(hasRightAxis: PanelChart(state.device, state).right != nil, layout: state.layout).frame.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll + headHeight)
     }

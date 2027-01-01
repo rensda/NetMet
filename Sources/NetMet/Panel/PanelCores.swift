@@ -55,13 +55,6 @@ struct PanelCores {
 }
 
 extension PanelScene {
-    /// Next to the title of the chart.
-    func cpuViews() {
-        let choices = CPUView.allCases.map { (choice: PanelChoice.cpuView($0), title: $0.title) }
-        let widths = choices.map { (PanelCanvas.width($0.title, PanelFont.smallBold) + 20).rounded(.up) }
-        group("Ansicht", choices, x: Self.margin + PanelCanvas.width(state.device.title, PanelFont.title).rounded(.up) + 16, y: 15, widths: widths, rowHeight: 20)
-    }
-
     func cores() {
         let history = state.history
         let (samples, ages) = (history.samples, history.ages)
