@@ -47,6 +47,7 @@ Größer gezogen bekommt jeder Verlauf mehr Platz, hier die Auslastung der einze
 - **In der Mitte** zeigt ein Diagramm den Verlauf des gewählten Geräts. Wie weit er zurückreicht, steht darüber zur Auswahl: 1, 5, 15, 30 oder 60 Minuten, 24 Stunden oder 7 Tage. Das gilt auch für die kleinen Verläufe in den Reitern. Die Zeile über dem Diagramm nennt zu jeder Kurve den kleinsten und den größten Messwert in diesem Zeitraum. Steht die Maus im Diagramm, erscheinen die Werte zu diesem Zeitpunkt.
 - **Neben dem Titel „CPU“** lässt sich von „Gesamt“ auf „Kerne“ umschalten. Dann zeigt jeder Kern seine eigene Auslastung mit eigenem Verlauf im gewählten Zeitraum. Steht die Maus in einem der Verläufe, zeigen alle Kerne die Werte zu diesem Zeitpunkt. Kleinsten und größten Messwert nennt nur „Gesamt“.
 - **Beim Reiter „Kühlung“** stehen oben die Temperaturen, darunter hat jeder Lüfter und die Pumpe einer Wasserkühlung eine eigene Zeile: Name, Verlauf, Drehzahl und rechts der Schalter für die Leiste. Ein Klick auf den Namen ändert ihn: Enter speichert, Tab speichert und springt zum nächsten Lüfter, Esc bricht ab, ein leerer Name stellt den ursprünglichen wieder her. Das Auge am Ende der Zeile blendet einen Lüfter überall aus; über „ausgeblendete anzeigen“ oben in der Liste kommt er zurück. Der Reiter erscheint nur, wenn das Gerät Drehzahlen meldet.
+- **Beim Reiter „Strom“** steht auf Geräten mit Akku, wie lange er noch reicht, in welchem Zustand er ist und wie viele Ladezyklen er hinter sich hat. Den Reiter gibt es unter Windows nur mit Akku.
 - **Darunter** stehen die genauen Werte und die Einstellungen des Geräts, zum Beispiel welche Netzwerkadapter und welche Laufwerke zählen. Neue Adapter und Laufwerke zählen automatisch mit.
 - **Unten** führen „Aussehen“, „Einheiten“, „Overlay“ und „System“ zu den übrigen Einstellungen. Ein zweiter Klick führt zurück zum Diagramm.
 
@@ -179,6 +180,8 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 
 **Strom:** Der Blitz zeigt, was der ganze Mac gerade verbraucht. Der Stecker erscheint, sobald ein Netzteil angeschlossen ist, und zeigt, wie viel Watt über das Kabel ankommen. Davon versorgt ein Teil den Mac, der Rest lädt den Akku; diese Ladeleistung steht beim Reiter „Strom“.
 
+**Akku:** „Restlaufzeit“ und beim Laden „Voll in“ sind die Schätzungen von macOS. Nach dem Ein- oder Ausstecken rechnet es erst neu, so lange steht dort ein Strich. „Zustand“ ist die maximale Kapazität im Vergleich zum neuen Akku. Sie und die Ladezyklen kommen aus dem Systembericht von macOS (`system_profiler`), den NetMet stündlich im Hintergrund abfragt.
+
 Temperaturen, Drehzahlen, GPU-Werte und Watt kommen aus Schnittstellen, die Apple nicht dokumentiert. Meldet ein Mac einen Wert nicht, steht in der Anzeige ein Strich.
 
 Unter Windows gilt abweichend:
@@ -194,6 +197,7 @@ Unter Windows gilt abweichend:
 - **Lüfter und Pumpe:** Was an den Lüfteranschlüssen des Mainboards steckt, liest der Dienst „NetMet Sensoren“, auch die Pumpe einer Wasserkühlung, deren Tachokabel dort angeschlossen ist. Über USB fragt NetMet keine Geräte ab. Ein Anschluss erscheint, sobald sich dort etwas gedreht hat. Die Namen richten sich nach dem Modell des Mainboards, zum Beispiel „CPU-Lüfter“ oder „AIO-Pumpe“. Ist das Modell nicht bekannt, sind die Anschlüsse nur nummeriert. Welcher Lüfter wirklich an einem Anschluss steckt, kann NetMet nicht erkennen. Den Lüfter der Grafikkarte meldet der Grafiktreiber, auch ohne den Dienst. Meldet er keinen, fehlt der Lüfter.
 - **Mehrere Grafikkarten:** In der Taskleiste steht die mit dem meisten eigenen Speicher, im Leistungsmonitor lassen sich alle auswählen.
 - **Strom:** Nur auf Geräten mit Akku. Im Akkubetrieb steht dort der Verbrauch des ganzen Geräts, am Netzteil die Ladeleistung. Den Verbrauch am Netzteil misst NetMet unter Windows nicht. Ohne Akku ist der Wert ausgeblendet.
+- **Akku:** Die „Restlaufzeit“ schätzt Windows, und nur im Akkubetrieb. Wie lange das Laden noch dauert, meldet Windows nicht. „Zustand“ ist die heutige volle Kapazität geteilt durch die ursprüngliche, höchstens 100 %. Die Ladezyklen zählt der Akku selbst; tut er das nicht, steht dort ein Strich. Bei zwei Akkus gilt der Zustand für beide zusammen, und es zählt der mit den meisten Ladezyklen.
 
 ## Architektur
 

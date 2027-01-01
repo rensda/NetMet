@@ -7,7 +7,7 @@ use crate::fans::Fan;
 use crate::gpu::Gpu;
 use crate::history::{Excerpt, GpuSample, History, Sample};
 use crate::look::{self, Choice, Colors, CpuView, Design, Graph, Layout, Look, Refresh, Section, TimeRange, VideoMemoryUnit};
-use crate::measure::{BandwidthUnit, ByteCounters, Formatter, Memory, Power, Rate, TemperatureUnit};
+use crate::measure::{BandwidthUnit, Battery, ByteCounters, Formatter, Memory, Power, Rate, TemperatureUnit};
 use crate::sensors::{Sensors, Service};
 use crate::sources::{Adapter, Disk};
 use std::cell::RefCell;
@@ -42,6 +42,8 @@ fn low(height: f32) -> Frame {
 fn sized(width: f32, height: f32) -> Frame {
     Frame { width, height, ..STANDARD }
 }
+
+const BATTERY: Battery = Battery { health: Some(0.92), cycles: Some(212), minutes_left: Some(222) };
 
 impl Fixture {
     fn new() -> Self {
@@ -283,6 +285,7 @@ fn everything_stays_inside_and_nothing_to_click_overlaps() {
         (None, Frame { grip: None, ..sized(1920.0, 1032.0) }),
     ] {
         fixture.readings.power = power;
+        fixture.readings.battery = power.map(|_| BATTERY);
         for page in PAGES {
             let scene = fixture.scene_in(frame, &on(page));
             let whole = Area::new(0.0, 0.0, frame.width, frame.height);
@@ -808,6 +811,28 @@ fn power_says_what_it_means() {
         let scene = fixture.scene(&on(Page::Device(Device::Power)));
         assert!(scene.elements.iter().any(|element| element.name == text), "{text}");
     }
+}
+
+#[test]
+fn the_battery_has_a_column_of_its_own() {
+    let mut fixture = Fixture::new();
+    let values = |fixture: &Fixture| {
+        let scene = fixture.scene(&on(Page::Device(Device::Power)));
+        assert!(has(&scene, "section:power"));
+        let values = scene.elements.iter().filter(|element| element.key.starts_with("value:")).skip(1);
+        values.map(|element| element.name.clone()).collect::<Vec<_>>()
+    };
+    fixture.readings.power = Some(Power::OnBattery(Some(12.4)));
+    assert!(values(&fixture).is_empty());
+    fixture.readings.battery = Some(BATTERY);
+    assert_eq!(values(&fixture), ["Restlaufzeit: 3:42 Std.", "Zustand: 92 %", "Ladezyklen: 212"]);
+    fixture.readings.battery = Some(Battery::default());
+    let missing = ["Restlaufzeit", "Zustand", "Ladezyklen"].map(|name| format!("{name}: gerade kein Messwert"));
+    assert_eq!(values(&fixture), missing);
+    // There is no time left to tell while it charges.
+    fixture.readings.power = Some(Power::PluggedIn(Some(36.2)));
+    fixture.readings.battery = Some(Battery { minutes_left: None, ..BATTERY });
+    assert_eq!(values(&fixture), ["Zustand: 92 %", "Ladezyklen: 212"]);
 }
 
 #[test]
@@ -1487,7 +1512,10 @@ fn every_page_can_be_drawn() {
         .into_iter()
         .map(|page| {
             let has_power = page == Page::Device(Device::Power);
-            let change = move |fixture: &mut Fixture| fixture.readings.power = has_power.then_some(Power::OnBattery(Some(12.4)));
+            let change = move |fixture: &mut Fixture| {
+                fixture.readings.power = has_power.then_some(Power::OnBattery(Some(12.4)));
+                fixture.readings.battery = has_power.then_some(BATTERY);
+            };
             (Box::new(change) as Box<dyn Fn(&mut Fixture)>, on(page))
         })
         .collect();
@@ -1726,7 +1754,10 @@ fn long_values_do_not_run_into_anything() {
     for power in [Power::PluggedIn(Some(136.2)), Power::PluggedIn(Some(0.0)), Power::PluggedIn(Some(-36.2)), Power::OnBattery(Some(112.4))]
     {
         fixture.readings.power = Some(power);
-        check(&fixture, &on(Page::Device(Device::Power)));
+        for battery in [BATTERY, Battery { health: Some(1.0), cycles: Some(1888), minutes_left: Some(1_439) }] {
+            fixture.readings.battery = Some(battery);
+            check(&fixture, &on(Page::Device(Device::Power)));
+        }
     }
     fixture.look.temperature = TemperatureUnit::Fahrenheit;
     fixture.readings.fans[3].name = "W".repeat(24);

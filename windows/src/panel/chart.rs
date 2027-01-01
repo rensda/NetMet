@@ -137,6 +137,11 @@ impl Series {
     }
 }
 
+/// A single point between two gaps, such as half an hour of use in a week, becomes a short line. Otherwise nothing would show.
+pub fn widened(run: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    if let [(x, y)] = run[..] { vec![(x - 1.0, y), (x + 1.0, y)] } else { run }
+}
+
 /// Where the curves go.
 #[derive(Clone, Copy, Debug)]
 pub struct Plot {
@@ -357,6 +362,8 @@ mod tests {
         let past = history(&[(0.0, Some(0.1)), (1.0, Some(0.2)), (2.0, None), (3.0, Some(0.3)), (30.0, Some(0.4)), (31.0, Some(0.5))]);
         let lengths: Vec<_> = cpu(&past).runs(&plot(false)).iter().map(Vec::len).collect();
         assert_eq!(lengths, [2, 1, 2]);
+        assert_eq!(widened(vec![(5.0, 7.0)]), [(4.0, 7.0), (6.0, 7.0)], "a single point is visible");
+        assert_eq!(widened(vec![(5.0, 7.0), (6.0, 8.0)]), [(5.0, 7.0), (6.0, 8.0)]);
         assert!(!cpu(&history(&[(0.0, None)])).has_values());
     }
 

@@ -1,11 +1,11 @@
 //! Reads the raw values from Windows.
 
-use crate::measure::{ByteCounters, Memory, Power, Ticks};
+use crate::measure::{Battery, ByteCounters, Memory, Pack, Power, Ticks};
 use std::ffi::c_void;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_ListW, CR_SUCCESS,
 };
-use windows::Win32::Foundation::{FILETIME, HANDLE, NTSTATUS, WIN32_ERROR};
+use windows::Win32::Foundation::{FILETIME, GENERIC_READ, HANDLE, NTSTATUS, WIN32_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Storage::FileSystem::{
@@ -17,14 +17,18 @@ use windows::Win32::System::Ioctl::{
     DISK_EXTENT, DISK_PERFORMANCE, GUID_DEVINTERFACE_DISK, IOCTL_DISK_PERFORMANCE, IOCTL_STORAGE_GET_DEVICE_NUMBER,
     IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
 };
-use windows::Win32::System::Power::{CallNtPowerInformation, SYSTEM_BATTERY_STATE, SystemBatteryState};
+use windows::Win32::System::Power::{
+    BATTERY_INFORMATION, BATTERY_IS_SHORT_TERM, BATTERY_QUERY_INFORMATION, BATTERY_SYSTEM_BATTERY, BatteryInformation,
+    CallNtPowerInformation, GUID_DEVICE_BATTERY, IOCTL_BATTERY_QUERY_INFORMATION, IOCTL_BATTERY_QUERY_TAG, SYSTEM_BATTERY_STATE,
+    SystemBatteryState,
+};
 use windows::Win32::System::SystemInformation::{
     GetLogicalProcessorInformationEx, GlobalMemoryStatusEx, MEMORYSTATUSEX, RelationProcessorCore,
 };
 use windows::Win32::System::SystemServices::LTP_PC_SMT;
 use windows::Win32::System::Threading::{GetActiveProcessorGroupCount, GetSystemTimes};
 use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE, SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION};
-use windows::core::{HSTRING, Owned};
+use windows::core::{GUID, HSTRING, Owned};
 
 /// From winioctl.h, missing in the `windows` crate.
 const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x56_0000;
@@ -84,22 +88,20 @@ pub struct Disk {
 
 /// Every physical disk.
 pub fn disks() -> Vec<Disk> {
-    disk_paths().into_iter().filter_map(disk).collect()
+    interface_paths(&GUID_DEVINTERFACE_DISK).into_iter().filter_map(disk).collect()
 }
 
-/// The names under which the disks can be opened. Windows makes them from the ID of the device.
-fn disk_paths() -> Vec<String> {
+/// The names under which the devices of a kind can be opened. Windows makes them from the ID of the device.
+fn interface_paths(guid: &GUID) -> Vec<String> {
     let mut length = 0;
     // SAFETY: Both pointers are valid, and the buffer is passed along with its size.
     let paths = unsafe {
-        if CM_Get_Device_Interface_List_SizeW(&mut length, &GUID_DEVINTERFACE_DISK, None, CM_GET_DEVICE_INTERFACE_LIST_PRESENT)
-            != CR_SUCCESS
-        {
+        if CM_Get_Device_Interface_List_SizeW(&mut length, guid, None, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS {
             return Vec::new();
         }
-        // Another disk can appear in between.
+        // Another device can appear in between.
         let mut paths = vec![0; length as usize + 1024];
-        if CM_Get_Device_Interface_ListW(&GUID_DEVINTERFACE_DISK, None, &mut paths, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS {
+        if CM_Get_Device_Interface_ListW(guid, None, &mut paths, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS {
             return Vec::new();
         }
         paths
@@ -108,7 +110,7 @@ fn disk_paths() -> Vec<String> {
 }
 
 fn disk(id: String) -> Option<Disk> {
-    let device = open(&id)?;
+    let device = open(&id, 0)?;
     // The defaults ask for the description of the device. The texts follow after the structure.
     let query = STORAGE_PROPERTY_QUERY::default();
     let mut answer = [0u8; 1024];
@@ -121,9 +123,9 @@ fn disk(id: String) -> Option<Disk> {
         return None;
     }
     let mut counters = DISK_PERFORMANCE::default();
-    ask(*device, IOCTL_DISK_PERFORMANCE, None, &mut counters)?;
+    ask(*device, IOCTL_DISK_PERFORMANCE, NOTHING, &mut counters)?;
     let mut number = STORAGE_DEVICE_NUMBER::default();
-    ask(*device, IOCTL_STORAGE_GET_DEVICE_NUMBER, None, &mut number)?;
+    ask(*device, IOCTL_STORAGE_GET_DEVICE_NUMBER, NOTHING, &mut number)?;
     let name = [description.VendorIdOffset, description.ProductIdOffset].map(|offset| text(&answer, offset)).join(" ");
     Some(Disk {
         id,
@@ -162,8 +164,8 @@ pub fn drive_letters() -> Vec<(u32, char)> {
             continue;
         }
         let mut extents = Extents::default();
-        if let Some(volume) = open(&format!(r"\\.\{letter}:"))
-            && ask(*volume, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, None, &mut extents).is_some()
+        if let Some(volume) = open(&format!(r"\\.\{letter}:"), 0)
+            && ask(*volume, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NOTHING, &mut extents).is_some()
         {
             letters.extend(extents.list.iter().take(extents.count as usize).map(|extent| (extent.DiskNumber, letter)));
         }
@@ -173,15 +175,20 @@ pub fn drive_letters() -> Vec<(u32, char)> {
     letters
 }
 
-/// Opens a disk or volume without access to its contents. That is enough for `ask` and needs no admin rights.
-fn open(name: &str) -> Option<Owned<HANDLE>> {
+/// Opens a device. No `access` at all is enough to ask a disk or volume about itself, and needs no admin rights.
+fn open(name: &str, access: u32) -> Option<Owned<HANDLE>> {
     let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
     // SAFETY: The name is valid.
-    unsafe { Some(Owned::new(CreateFileW(&HSTRING::from(name), 0, share, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).ok()?)) }
+    unsafe {
+        Some(Owned::new(CreateFileW(&HSTRING::from(name), access, share, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).ok()?))
+    }
 }
 
-/// `T` must be plain numbers in the order that belongs to `code`.
-fn ask<T>(device: HANDLE, code: u32, query: Option<&STORAGE_PROPERTY_QUERY>, answer: &mut T) -> Option<()> {
+/// For `ask`, if the code alone says everything.
+const NOTHING: Option<&()> = None;
+
+/// `Q` and `T` must be plain numbers in the order that belongs to `code`.
+fn ask<Q, T>(device: HANDLE, code: u32, query: Option<&Q>, answer: &mut T) -> Option<()> {
     let query_size = query.map_or(0, |query| size_of_val(query) as u32);
     let query = query.map(|query| (&raw const *query).cast::<c_void>());
     let mut length = 0;
@@ -277,15 +284,36 @@ pub fn memory() -> Option<Memory> {
     Some(Memory { used: status.ullTotalPhys.saturating_sub(status.ullAvailPhys), total: status.ullTotalPhys })
 }
 
-/// None on a device without a battery.
-pub fn power() -> Option<Power> {
+/// None on a device without a battery. `packs` are from `battery_packs`.
+pub fn power(packs: &[Pack]) -> Option<(Power, Battery)> {
     let mut state = SYSTEM_BATTERY_STATE::default();
     // SAFETY: The output buffer is valid and its size is passed along.
     let status = unsafe {
         CallNtPowerInformation(SystemBatteryState, None, 0, Some((&raw mut state).cast()), size_of::<SYSTEM_BATTERY_STATE>() as u32)
     };
+    let plugged_in = state.AcOnLine != 0;
     // The rate is a signed number in an unsigned field.
-    (status == NTSTATUS(0) && state.BatteryPresent != 0).then(|| Power::new(state.AcOnLine != 0, state.Rate as i32))
+    (status == NTSTATUS(0) && state.BatteryPresent != 0)
+        .then(|| (Power::new(plugged_in, state.Rate as i32), Battery::new(packs, plugged_in, state.EstimatedTime)))
+}
+
+/// The batteries of the device itself, without an uninterruptible power supply next to it.
+pub fn battery_packs() -> Vec<Pack> {
+    interface_paths(&GUID_DEVICE_BATTERY).iter().filter_map(|path| battery_pack(path)).collect()
+}
+
+fn battery_pack(path: &str) -> Option<Pack> {
+    // Batteries only answer to someone who may read. Every user may.
+    let device = open(path, GENERIC_READ.0)?;
+    // How long to wait for a battery, in milliseconds.
+    let wait = 0u32;
+    let mut tag = 0u32;
+    ask(*device, IOCTL_BATTERY_QUERY_TAG, Some(&wait), &mut tag)?;
+    let query = BATTERY_QUERY_INFORMATION { BatteryTag: tag, InformationLevel: BatteryInformation, ..Default::default() };
+    let mut answer = BATTERY_INFORMATION::default();
+    ask(*device, IOCTL_BATTERY_QUERY_INFORMATION, Some(&query), &mut answer)?;
+    let BATTERY_INFORMATION { Capabilities: kind, DesignedCapacity: designed, FullChargedCapacity: full, CycleCount: cycles, .. } = answer;
+    (kind & BATTERY_SYSTEM_BATTERY != 0 && kind & BATTERY_IS_SHORT_TERM == 0).then_some(Pack { designed, full, cycles })
 }
 
 #[cfg(test)]
@@ -302,7 +330,8 @@ mod tests {
         let memory = memory().unwrap();
         let share = memory.used as f64 / memory.total as f64;
         assert!((0.03..1.0).contains(&share), "{memory:?}");
-        println!("power: {:?}", power());
+        let packs = battery_packs();
+        println!("power: {:?}, {packs:?}", power(&packs));
 
         for adapter in adapters() {
             println!("{} {} ({}): {:?}", adapter.id, adapter.name, adapter.description, adapter.counters);
@@ -376,10 +405,10 @@ mod tests {
         let after = space();
         println!("wrote 20000000 bytes, counted {} on {:?}", after.counters.sent - before, after.name);
         assert!(after.counters.sent - before >= 20_000_000);
-        for path in disk_paths() {
+        for path in interface_paths(&GUID_DEVINTERFACE_DISK) {
             let mut description = STORAGE_DEVICE_DESCRIPTOR::default();
             let query = STORAGE_PROPERTY_QUERY::default();
-            ask(*open(&path).unwrap(), IOCTL_STORAGE_QUERY_PROPERTY, Some(&query), &mut description).unwrap();
+            ask(*open(&path, 0).unwrap(), IOCTL_STORAGE_QUERY_PROPERTY, Some(&query), &mut description).unwrap();
             println!("{path}: {:?}", description.BusType);
             assert_ne!(description.BusType, BusTypeFileBackedVirtual);
         }

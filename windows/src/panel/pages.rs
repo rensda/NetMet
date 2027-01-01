@@ -12,7 +12,7 @@ use crate::gpu::{Gpu, Id};
 use crate::history::{Bounds, Excerpt, GpuSample, Sample};
 use crate::icons::{Icon, IconSet};
 use crate::look::{Choice, Colors, CpuView, Design, Graph, Layout, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
-use crate::measure::{BandwidthUnit, Formatter, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
+use crate::measure::{BandwidthUnit, Formatter, Memory, Power, Rate, RateHistory, TemperatureUnit, duration, percent};
 use crate::overlay::MAX_TRANSPARENCY;
 use crate::sensors::{self, Service};
 use crate::sources::{Adapter, Disk};
@@ -666,15 +666,13 @@ impl Chart {
 
 /// One curve with the area between it and `zero`.
 fn curve(b: &mut Builder, plot: &Plot, series: &Series, color: u32, zero: f32) {
-    for run in series.runs(plot) {
+    for run in series.runs(plot).into_iter().map(chart::widened) {
         if let ([(first, _), .., (last, _)], Some(alpha)) = (&run[..], series.fill) {
             let mut points = run.clone();
             points.extend([(*last, zero), (*first, zero)]);
             b.shape(points, color, alpha);
         }
-        if run.len() > 1 {
-            b.curve(run, series.width, series.dash, color);
-        }
+        b.curve(run, series.width, series.dash, color);
     }
 }
 
@@ -1532,8 +1530,23 @@ fn columns(b: &mut Builder, facts: &Facts, device: Device, top: f32, list: f32) 
         Device::Power | Device::Board => {
             let (name, watts) = power(readings.power);
             small_value(b, now, 0, 18.0, name, watts.map(|watts| value(&formatter.watts(watts))));
-            b.title(DISPLAY, middle.left, middle.top);
-            section_switch(b, facts, row(middle, 0), Section::Power, "In der Taskleiste");
+            let display = if let Some(battery) = readings.battery {
+                const UNIT: f32 = 26.0;
+                b.title("Akku", middle.left, middle.top);
+                let on_battery = matches!(readings.power, Some(Power::OnBattery(_)));
+                if on_battery {
+                    small_value(b, middle, 0, UNIT, "Restlaufzeit", battery.minutes_left.map(|minutes| value(&duration(minutes))));
+                }
+                let first = usize::from(on_battery);
+                small_value(b, middle, first, UNIT, "Zustand", share(battery.health));
+                let cycles = battery.cycles.map(|cycles| value(&cycles.to_string()));
+                small_value(b, middle, first + 1, UNIT, "Ladezyklen", cycles);
+                last
+            } else {
+                middle
+            };
+            b.title(DISPLAY, display.left, display.top);
+            section_switch(b, facts, row(display, 0), Section::Power, "In der Taskleiste");
         }
     }
 }
@@ -1587,7 +1600,7 @@ fn value_row<'b>(b: &'b mut Builder, row: Area, unit_width: f32, name: &str, val
         Some((number, unit, heat)) => {
             b.text_to(&number, LARGE, true, (end - 4.0, line), b.colors.heat(heat));
             b.text(&unit, SMALL, false, (end, line), b.colors.dim);
-            format!("{name}: {number} {unit}")
+            format!("{name}: {number} {unit}").trim_end().into()
         }
         None => {
             b.text_to(MISSING, LARGE, true, (end - 4.0, line), b.colors.dim);
@@ -2130,6 +2143,7 @@ pub fn example(look: &Look) -> (Readings, Look) {
         has_gpu_temperature: false,
         sensors: None,
         power: None,
+        battery: None,
         hidden_fans: Vec::new(),
         fans: Vec::new(),
         loads,

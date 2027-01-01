@@ -272,6 +272,8 @@ final class PanelChartTests: XCTestCase {
     func testCurvesEndWhereValuesAreMissing() {
         XCTAssertEqual(PanelChart.runs([nil, 1, 1, nil, 1, 1, 1], isAfterGap: { $0 == 6 }), [[1, 2], [4, 5], [6]])
         XCTAssertEqual(PanelChart.runs([], isAfterGap: { _ in false }), [])
+        XCTAssertEqual(PanelChart.widened([NSPoint(x: 5, y: 7)]), [NSPoint(x: 4, y: 7), NSPoint(x: 6, y: 7)], "a single point is visible")
+        XCTAssertEqual(PanelChart.widened([NSPoint(x: 5, y: 7), NSPoint(x: 6, y: 8)]).count, 2)
     }
 
     func testTheMarkSnapsToASample() {
@@ -414,7 +416,7 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertEqual([layout.pageX, layout.pageWidth], [0, 598])
         let expected: [(PanelDevice, [CGFloat], [CGFloat])] = [
             (.network, [20, 168, 424], [116, 224, 194]), (.disk, [20, 148, 444], [96, 264, 174]), (.cpu, [20, 188, 402], [136, 182, 216]),
-            (.gpu, [20, 236, 444], [184, 176, 174]), (.memory, [20, 236, 444], [184, 176, 174]), (.cooling, [], []), (.power, [20, 260, 468], [208, 176, 150]),
+            (.gpu, [20, 236, 444], [184, 176, 174]), (.memory, [20, 236, 444], [184, 176, 174]), (.cooling, [], []), (.power, [20, 252, 448], [200, 164, 170]),
         ]
         for (device, starts, widths) in expected {
             XCTAssertEqual(layout.columns(of: device).map { $0.x }, starts, "\(device)")
