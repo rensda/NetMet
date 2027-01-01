@@ -68,16 +68,12 @@ enum PanelPage: String, CaseIterable {
 /// A list that drops down from the text in front of it.
 enum PanelList: String {
     case timeRange, refreshRate, bandwidthUnit
-    /// All fans. Choosing one starts editing its name.
-    case fanNames
 
-    /// The settings in the list, see `PanelState.entries`.
     var choices: [PanelChoice] {
         switch self {
         case .timeRange: TimeRange.allCases.map { .timeRange($0) }
         case .refreshRate: RefreshRate.allCases.map { .refreshRate($0) }
         case .bandwidthUnit: BandwidthUnit.allCases.map { .bandwidthUnit($0) }
-        case .fanNames: []
         }
     }
 
@@ -87,27 +83,10 @@ enum PanelList: String {
         case .timeRange: "Zeitraum"
         case .refreshRate: "Aktualisierung"
         case .bandwidthUnit: "Einheit"
-        case .fanNames: "Lüfter umbenennen"
         }
     }
 
-    var width: CGFloat {
-        switch self {
-        case .timeRange: 160
-        case .refreshRate, .bandwidthUnit: 304
-        case .fanNames: 260
-        }
-    }
-}
-
-/// One row of an open list.
-struct PanelEntry: Equatable {
-    var name: String
-    var detail: String?
-    /// For VoiceOver.
-    var title: String
-    var action: PanelAction
-    var isOn = false
+    var width: CGFloat { self == .timeRange ? 160 : 304 }
 }
 
 /// One setting with its new value.
@@ -375,11 +354,13 @@ extension PanelState {
         let sources = switch device {
         case .network: adapters.count
         case .disk: disks.count
-        case .cooling: readings.fans.count
         default: 0
         }
         return PanelLayout(size: size, sources: sources)
     }
+
+    /// How far the list of adapters, disks or fans can scroll.
+    var sourceScrollLimit: CGFloat { device == .cooling ? cooling.scrollLimit : layout.sourceScrollLimit }
 
     // MARK: Values
 
@@ -463,8 +444,6 @@ extension PanelState {
         var value: PanelValue?
         /// Shown instead of the unit.
         var addition: String?
-        /// If the name is not unique.
-        var id: String?
     }
 
     /// The current values of a device. Those that this Mac never reports are left out.
@@ -498,8 +477,8 @@ extension PanelState {
                     Line(name: "Belegt", value: gigabytes(memory.map { Double($0.used) }), addition: memory.map { "von \(size($0.total))" }),
                     Line(name: "Frei", value: gigabytes(memory.map { Double($0.total) - Double($0.used) }))]
         case .cooling:
-            let temperatures = reported.contains(.cpuTemperature) ? [Line(name: "CPU", value: temperature(readings.temperatures.cpu))] : []
-            return temperatures + readings.fans.prefix(2).map { Line(name: settings.fans.name(of: $0), value: speed($0.rpm), id: $0.id) }
+            // They are next to their curves.
+            return []
         case .power:
             let power = readings.power
             var lines = [Line(name: "Verbrauch", value: watts(power?.system))]
@@ -549,16 +528,6 @@ extension PanelState {
         let shown = settings.sections.contains(.fans) ? settings.fans.visible(readings.fans).map(\.id) : []
         return readings.fans.map { fan in
             PanelSource(id: fan.id, name: settings.fans.name(of: fan), isOn: shown.contains(fan.id), canToggle: shown != [fan.id] || canToggle(.fans))
-        }
-    }
-
-    func entries(of list: PanelList) -> [PanelEntry] {
-        guard list == .fanNames else {
-            return list.choices.map { PanelEntry(name: $0.name, detail: $0.detail, title: $0.title, action: .choose($0), isOn: settings.contains($0)) }
-        }
-        return readings.fans.map { fan in
-            let name = settings.fans.name(of: fan)
-            return PanelEntry(name: name, detail: name == fan.name ? nil : fan.name, title: name, action: .editFanName(fan.id))
         }
     }
 

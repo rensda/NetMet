@@ -411,7 +411,7 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertEqual([layout.pageX, layout.pageWidth], [0, 598])
         let expected: [(PanelDevice, [CGFloat], [CGFloat])] = [
             (.network, [20, 168, 424], [116, 224, 194]), (.disk, [20, 148, 444], [96, 264, 174]), (.cpu, [20, 188, 402], [136, 182, 216]),
-            (.gpu, [20, 236, 444], [184, 176, 174]), (.memory, [20, 236, 444], [184, 176, 174]), (.cooling, [20, 224, 448], [172, 192, 170]), (.power, [20, 260, 468], [208, 176, 150]),
+            (.gpu, [20, 236, 444], [184, 176, 174]), (.memory, [20, 236, 444], [184, 176, 174]), (.cooling, [], []), (.power, [20, 260, 468], [208, 176, 150]),
         ]
         for (device, starts, widths) in expected {
             XCTAssertEqual(layout.columns(of: device).map { $0.x }, starts, "\(device)")
@@ -429,7 +429,7 @@ final class PanelLayoutTests: XCTestCase {
     func testColumnsSpreadOut() {
         for width in stride(from: CGFloat(640), through: 2000, by: 37) {
             let layout = layout(width, 635)
-            for device in PanelDevice.allCases {
+            for device in PanelDevice.allCases where device != .cooling {
                 let columns = layout.columns(of: device)
                 let before = PanelLayout.standard.columns(of: device)
                 for (column, old) in zip(columns, before) {

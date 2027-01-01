@@ -95,7 +95,7 @@ final class CoolingTests: XCTestCase {
         state.readings.fans[0].rpm = 0.4
         XCTAssertEqual(state.summary(of: .cooling).map(\.text), ["62°", "steht"])
         state.readings.fans[0].rpm = nil
-        XCTAssertEqual(state.lines(of: .cooling).map { $0.value?.text }, ["62 °C", "kein Messwert"])
+        XCTAssertEqual(state.summary(of: .cooling).map(\.text), ["62°", "kein Messwert"])
     }
 
     func testTheScaleEndsAtTheNextFiveHundred() {
@@ -107,28 +107,31 @@ final class CoolingTests: XCTestCase {
         XCTAssertEqual(PanelChart(.cooling, state).series.map(\.shares), [[1000.0 / 1500, 1250.0 / 1500], [0, nil]])
     }
 
-    func testCellsFillTheirPlace() {
-        for size in [PanelScene.size, NSSize(width: 1900, height: 1050)] {
+    func testEveryFanHasARow() {
+        for size in [PanelScene.size, NSSize(width: 640, height: 400), NSSize(width: 1900, height: 1050)] {
             let layout = PanelLayout(size: size, sources: 0)
             for temperatures in 0...2 {
-                for fans in 1...10 {
-                    let cooling = PanelCooling(temperatures: temperatures, fans: fans, in: layout)
-                    let cells = cooling.temperatures + cooling.fans
-                    XCTAssertEqual(cells.count, temperatures + fans)
-                    for (index, cell) in cells.enumerated() {
-                        XCTAssertTrue(cooling.frame.insetBy(dx: -0.01, dy: -0.01).contains(cell), "\(temperatures) \(fans)")
-                        XCTAssertGreaterThanOrEqual(min(PanelCooling.chart(cell).width, PanelCooling.chart(cell).height), 70, "\(temperatures) \(fans)")
-                        for other in cells[..<index] { XCTAssertFalse(cell.insetBy(dx: 1, dy: 1).intersects(other), "\(temperatures) \(fans)") }
+                for fans in 1...12 {
+                    let places = PanelCooling(temperatures: temperatures, fans: fans, in: layout)
+                    let name = "\(size) \(temperatures) \(fans)"
+                    XCTAssertEqual([places.tiles.count, places.rows.count], [temperatures, fans])
+                    let parts = places.tiles + [places.caption] + places.rows
+                    for (index, part) in parts.enumerated() {
+                        XCTAssertTrue(part.minX >= 20 && part.maxX <= 20 + layout.contentWidth && part.minY >= PanelScene.headHeight, name)
+                        for other in parts[..<index] { XCTAssertFalse(part.insetBy(dx: 0.01, dy: 0.01).intersects(other), name) }
                     }
-                    XCTAssertEqual(cooling.fans.last?.maxY ?? 0, cooling.frame.maxY, accuracy: 0.01)
-                    if temperatures == 0 { XCTAssertEqual(cooling.fans[0].minX, cooling.frame.minX) }
+                    for row in places.rows {
+                        XCTAssertEqual(row.width, layout.contentWidth)
+                        XCTAssertTrue(PanelCooling.rowHeights.contains(row.height), name)
+                    }
+                    XCTAssertLessThanOrEqual(places.list.maxY, layout.bodyHeight - 32, name)
+                    XCTAssertEqual(places.list.maxY + places.scrollLimit, places.rows.last?.maxY ?? 0, accuracy: 0.01, name)
                 }
             }
         }
-        XCTAssertEqual(PanelCooling(temperatures: 2, fans: 2).temperatures[0].width, 150)
-        // Two fans have the whole height, four have half of it.
-        XCTAssertEqual(PanelCooling(temperatures: 2, fans: 2).fans[1].height, 266)
-        XCTAssertEqual(PanelCooling(temperatures: 2, fans: 4).fans[3].height, 127)
+        XCTAssertEqual(PanelCooling(temperatures: 2, fans: 2).rows[0].height, 96)
+        XCTAssertEqual(PanelCooling(temperatures: 2, fans: 7).scrollLimit, 0)
+        XCTAssertGreaterThan(PanelCooling(temperatures: 2, fans: 10).scrollLimit, 0)
     }
 
     @MainActor
@@ -144,7 +147,7 @@ final class CoolingTests: XCTestCase {
     }
 
     @MainActor
-    func testTheMouseReadsAllCells() {
+    func testTheMouseReadsEveryCurve() throws {
         var state = PanelSceneTests.withFans(2)
         func scene() -> PanelCanvas {
             let canvas = PanelCanvas(context: nil)
@@ -153,8 +156,13 @@ final class CoolingTests: XCTestCase {
         }
         XCTAssertTrue(scene().runs.contains { $0.text == "jeweils ab 0" })
         XCTAssertEqual(scene().items.filter { $0.id.hasPrefix("cooling.") }.map(\.label), ["CPU", "GPU", "Lüfter 1", "Lüfter 2"])
-        let chart = PanelCooling.chart(PanelCooling(temperatures: 2, fans: 2).fans[0])
-        state.mouse = NSPoint(x: chart.midX + 1, y: 1 + PanelScene.tabHeight + chart.midY)
+        let frames = scene().items.filter { ["name.F0", "cooling.F0", "fan.F0"].contains($0.id) }.map(\.frame)
+        XCTAssertEqual(frames.map(\.midY).map { ($0 - frames[0].midY).rounded() }, [0, 0, 0])
+        // Of the curve, whose end is before the speed. The moment is the same in all charts.
+        let speed = PanelCanvas.width("9.999", PanelFont.bold) + 3 + PanelCanvas.width("U/min", PanelFont.small)
+        let row = try XCTUnwrap(scene().items.first { $0.id == "cooling.F1" }).frame
+        state.mouse = NSPoint(x: (row.minX + row.maxX - speed - 14) / 2, y: row.midY)
+        XCTAssertEqual(PanelScene.grid(state)?.contains(state.mouse ?? .zero), true)
         let sample = state.history.samples[30]
         XCTAssertTrue(scene().runs.contains { $0.text == "Werte vor 30 s" }, "\(scene().runs.map(\.text))")
         XCTAssertEqual(scene().items.filter { $0.id.hasPrefix("cooling.") }.map(\.value), [
