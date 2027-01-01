@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import NetMetCore
 
 /// A key with modifiers that works in every program.
 struct Shortcut: Equatable {
@@ -19,7 +20,7 @@ struct Shortcut: Equatable {
 
     let keyCode: UInt16
     let modifiers: NSEvent.ModifierFlags
-    /// What is printed on the key.
+    /// What is printed on the key, or its German name.
     let key: String
 
     /// Fails for keys that are needed for typing. With ⌥ alone, German keyboards type characters such as @.
@@ -47,7 +48,15 @@ struct Shortcut: Equatable {
         ["keyCode": Int(keyCode), "modifiers": Int(modifiers.rawValue), "key": key]
     }
 
-    var title: String { Self.title(of: modifiers) + key }
+    var title: String { Self.title(of: modifiers) + keyTitle }
+
+    /// The letter on a key could also be a text of NetMet, so only names are translated.
+    private var keyTitle: String {
+        if key == Self.names[Int(keyCode)] { return tr(key) }
+        return key == Self.number(Int(keyCode)) ? tr("Taste {}", keyCode) : key
+    }
+
+    private static func number(_ code: Int) -> String { "Taste \(code)" }
 
     static func title(of modifiers: NSEvent.ModifierFlags) -> String {
         symbols.filter { modifiers.contains($0.0) }.map { $0.1 }.joined()
@@ -64,7 +73,7 @@ struct Shortcut: Equatable {
             return upper.count == text.count ? upper : text
         }
         // An accent that waits for a letter types nothing on its own.
-        return "Taste \(code)"
+        return number(code)
     }
 }
 
@@ -136,7 +145,7 @@ final class OverlayShortcut {
 
     /// The chosen keys, such as "⌃⌘K".
     var keys: String? {
-        shortcut.map { isActive ? $0.title : "\($0.title) (nicht verfügbar)" }
+        shortcut.map { isActive ? $0.title : tr("{} (nicht verfügbar)", $0.title) }
     }
 
     /// While a new shortcut is recorded, the old one must reach the view and leave the overlay alone.
@@ -170,6 +179,7 @@ final class ShortcutRecording {
         case done
     }
 
+    // In German. The panel translates them.
     static let hint = "Tasten drücken und loslassen. ⌫ entfernt sie, Esc bricht ab."
     static let savedHint = "Gespeichert. Gilt in allen Programmen."
     static let removedHint = "Entfernt."

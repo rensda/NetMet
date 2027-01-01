@@ -51,6 +51,8 @@ jobs:
         run: |
           mkdir menu menu/light menu/dark
           result=0
+          # The script clicks where the German texts are.
+          defaults write io.github.rensda.netmet language german
           for mode in light dark; do
             osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ $mode = dark ] && echo true || echo false)"
             open dist/NetMet.app
@@ -63,6 +65,7 @@ jobs:
             pkill -x NetMet
           done
           osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
+          defaults delete io.github.rensda.netmet language
           for file in menu/*.png menu/*/*.png; do
             echo "Picture $file"
             base64 -i "$file"

@@ -1,4 +1,5 @@
 import AppKit
+import NetMetCore
 
 /// The current values and the settings of a device below its chart.
 extension PanelScene {
@@ -69,8 +70,9 @@ extension PanelScene {
         }
     }
 
+    /// Translates the title.
     func heading(_ title: String, x: CGFloat, y: CGFloat) {
-        canvas.text(title, x: x, baseline: PanelFont.baseline(PanelFont.bold, top: y, height: 20), PanelFont.bold, PanelColor.text)
+        canvas.text(tr(title), x: x, baseline: PanelFont.baseline(PanelFont.bold, top: y, height: 20), PanelFont.bold, PanelColor.text)
     }
 
     private func rowY(_ row: Int) -> CGFloat { rowsY + Self.rowHeight * CGFloat(row) }
@@ -81,7 +83,7 @@ extension PanelScene {
     private func blocks() {
         for (index, line) in state.lines(of: state.device).enumerated() {
             let top = rowsY + 44 * CGFloat(index)
-            canvas.text(line.name, x: Self.margin, baseline: PanelFont.baseline(PanelFont.small, top: top + 2, height: 16), PanelFont.small, PanelColor.dim)
+            canvas.text(tr(line.name), x: Self.margin, baseline: PanelFont.baseline(PanelFont.small, top: top + 2, height: 16), PanelFont.small, PanelColor.dim)
             guard let value = line.value else { continue }
             let baseline = PanelFont.baseline(PanelFont.title, top: top + 18, height: 24)
             let end = Self.margin + canvas.text(value.number, x: Self.margin, baseline: baseline, PanelFont.title, value.isMissing ? PanelColor.dim : PanelColor.text)
@@ -96,7 +98,10 @@ extension PanelScene {
             let top = rowY(index)
             let baseline = PanelFont.baseline(PanelFont.title, top: top - 3, height: Self.rowHeight)
             let end = x + width - unitWidth - 4
-            canvas.text(line.name, x: x, baseline: baseline, PanelFont.text, PanelColor.dim)
+            let name = tr(line.name)
+            // Next to a long number, a long name gets smaller.
+            let space = line.value.map { end - x - PanelCanvas.width($0.number, PanelFont.title) - 6 } ?? width
+            canvas.text(name, x: x, baseline: baseline, PanelCanvas.width(name, PanelFont.text) <= space ? PanelFont.text : PanelFont.small, PanelColor.dim)
             add(line, NSRect(x: x, y: top, width: width, height: Self.rowHeight))
             guard let value = line.value else { continue }
             canvas.text(value.number, x: end, baseline: baseline, PanelFont.title, value.isMissing ? PanelColor.dim : PanelColor.text(value.heat), align: .right)
@@ -106,7 +111,7 @@ extension PanelScene {
 
     private func add(_ line: PanelState.Line, _ frame: NSRect) {
         let value = [line.value?.text, line.value?.isMissing == false ? line.addition : nil].compactMap { $0 }.joined(separator: " ")
-        canvas.add(PanelItem(id: "value.\(line.name)", role: .text, frame: frame, label: line.name, value: value))
+        canvas.add(PanelItem(id: "value.\(line.name)", role: .text, frame: frame, label: tr(line.name), value: value))
     }
 
     // MARK: Switches
@@ -133,12 +138,13 @@ extension PanelScene {
         canvas.circle(NSPoint(x: isOn ? x + 24 : x + 10, y: y + 10), diameter: 16, fill: .white)
     }
 
+    /// Translates the title, like the next one.
     private func sectionSwitch(_ section: Section, title: String? = nil, row: Int, x: CGFloat, width: CGFloat) {
         sectionSwitch(section, title: title, x: x, y: rowY(row), width: width)
     }
 
     func sectionSwitch(_ section: Section, title: String? = nil, x: CGFloat, y: CGFloat, width: CGFloat) {
-        switchRow(id: "section.\(section.rawValue)", title ?? section.title, isOn: state.settings.sections.contains(section), isEnabled: state.canToggle(section),
+        switchRow(id: "section.\(section.rawValue)", title.map { tr($0) } ?? section.title, isOn: state.settings.sections.contains(section), isEnabled: state.canToggle(section),
                   action: .toggleSection(section), x: x, y: y, width: width)
     }
 
@@ -155,7 +161,7 @@ extension PanelScene {
     private func sources(_ sources: [PanelSource], title: String, prefix: String, x: CGFloat, width: CGFloat, action: (String) -> PanelAction) {
         heading(title, x: x, y: headingY)
         if sources.isEmpty {
-            canvas.text("Nicht gefunden", x: x, baseline: PanelFont.baseline(PanelFont.text, top: rowsY, height: Self.rowHeight), PanelFont.text, PanelColor.dim)
+            canvas.text(tr("Nicht gefunden"), x: x, baseline: PanelFont.baseline(PanelFont.text, top: rowsY, height: Self.rowHeight), PanelFont.text, PanelColor.dim)
         }
         func rows() {
             for (row, source) in sources.enumerated() {
@@ -174,10 +180,10 @@ extension PanelScene {
 
     // MARK: Choices
 
-    /// Returns where the title ends.
+    /// Translates the title and returns where it ends.
     @discardableResult
     private func rowTitle(_ title: String, row: Int, x: CGFloat) -> CGFloat {
-        x + canvas.text(title, x: x, baseline: PanelFont.baseline(PanelFont.text, top: rowY(row), height: Self.rowHeight), PanelFont.text, PanelColor.text)
+        x + canvas.text(tr(title), x: x, baseline: PanelFont.baseline(PanelFont.text, top: rowY(row), height: Self.rowHeight), PanelFont.text, PanelColor.text)
     }
 
     private func unitRow(row: Int, x: CGFloat, width: CGFloat) {
@@ -192,15 +198,16 @@ extension PanelScene {
         chooser("Temperatur", [(.temperatureUnit(.celsius), "°C"), (.temperatureUnit(.fahrenheit), "°F")], row: row, x: x, width: width)
     }
 
-    /// A small group of choices at the right edge of a row.
+    /// A small group of choices at the right edge of a row. Translates all its texts.
     private func chooser(_ title: String, _ choices: [(choice: PanelChoice, title: String)], row: Int, x: CGFloat, width: CGFloat) {
         rowTitle(title, row: row, x: x)
+        let choices = choices.map { (choice: $0.choice, title: tr($0.title)) }
         let widths = choices.map { max(40, (PanelCanvas.width($0.title, PanelFont.smallBold) + 20).rounded(.up)) }
         let total = widths.reduce(4, +)
         group(title, choices, x: x + width - total, y: rowY(row) + 2, widths: widths, rowHeight: 20)
     }
 
-    /// Choices side by side in one or more rows, of which one is selected. `widths` are those of the columns.
+    /// Choices side by side in one or more rows, of which one is selected. Nobody sees the `name`. `widths` are those of the columns.
     func group(_ name: String, _ choices: [(choice: PanelChoice, title: String)], x: CGFloat, y: CGFloat, widths: [CGFloat], rowHeight: CGFloat,
                font: (PanelChoice) -> NSFont? = { _ in nil }) {
         let rows = (choices.count + widths.count - 1) / widths.count

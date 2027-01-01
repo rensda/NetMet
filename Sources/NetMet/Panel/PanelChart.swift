@@ -106,7 +106,7 @@ struct PanelChart {
         let degrees = Axis(unit: state.settings.temperatureUnit.symbol, labels: isCelsius ? percent.labels : ["212", "167", "122", "77", "32"])
         func text(_ value: Double) -> String { PanelAxis.text(value, locale: state.locale) }
         func temperature(_ values: [Double?], _ extremes: PanelExtremes.Extremes?) -> Series {
-            Series(name: "Temperatur", label: "Temperatur", stroke: .dotted, isFilled: false, shares: values.map { $0.map { $0 / 100 } },
+            Series(name: tr("Temperatur"), label: tr("Temperatur"), stroke: .dotted, isFilled: false, shares: values.map { $0.map { $0 / 100 } },
                    value: { state.temperature(values[$0]) }, extremes: Extremes(extremes) { state.temperature($0) })
         }
         func rates(_ rates: [Rate?], unit: BandwidthUnit, isSum: Bool, upper: (String, String), lower: (String, String), flipped: Bool,
@@ -117,7 +117,7 @@ struct PanelChart {
             let sums = rates.map { $0?.total }
             let scale = PanelAxis.rate(peak: (isSum ? sums : up + down).compactMap { $0 }.max() ?? 0, unit: unit)
             func series(_ names: (String, String), _ side: Side, _ values: [Double?], _ extremes: PanelExtremes.Extremes?) -> Series {
-                Series(name: names.0, label: names.1, side: side, shares: values.map { $0.map { $0 / scale.bytesPerSecond } },
+                Series(name: tr(names.0), label: tr(names.1), side: side, shares: values.map { $0.map { $0 / scale.bytesPerSecond } },
                        value: { state.rate(values[$0], unit) }, extremes: Extremes(extremes) { state.rate($0, unit) })
             }
             if isSum {
@@ -138,7 +138,7 @@ struct PanelChart {
         case .cpu:
             let loads = samples.map(\.cpu)
             left = percent
-            series = [Series(name: "Auslastung", label: "Auslastung", shares: loads, value: { state.percent(loads[$0]) }, extremes: Extremes(extremes.cpu) { state.percent($0) })]
+            series = [Series(name: tr("Auslastung"), label: tr("Auslastung"), shares: loads, value: { state.percent(loads[$0]) }, extremes: Extremes(extremes.cpu) { state.percent($0) })]
             if reported.contains(.cpuTemperature) {
                 right = degrees
                 series.append(temperature(samples.map(\.cpuTemperature), extremes.cpuTemperature))
@@ -146,7 +146,7 @@ struct PanelChart {
         case .gpu:
             let loads = samples.map(\.gpu)
             left = percent
-            series = [Series(name: "Auslastung", label: "Auslastung", shares: loads, value: { state.percent(loads[$0]) }, extremes: Extremes(extremes.gpu) { state.percent($0) })]
+            series = [Series(name: tr("Auslastung"), label: tr("Auslastung"), shares: loads, value: { state.percent(loads[$0]) }, extremes: Extremes(extremes.gpu) { state.percent($0) })]
             if reported.contains(.videoMemory) {
                 let shares = samples.map(\.videoMemory)
                 series.append(Series(name: "VRAM", label: "VRAM", stroke: .dashed, isFilled: false, shares: shares,
@@ -159,7 +159,7 @@ struct PanelChart {
         case .memory:
             let shares = samples.map(\.memory)
             left = percent
-            series = [Series(name: "Belegt", label: "Belegt", shares: shares, value: { state.percent(shares[$0]) }, extremes: Extremes(extremes.memory) { state.percent($0) })]
+            series = [Series(name: tr("Belegt"), label: tr("Belegt"), shares: shares, value: { state.percent(shares[$0]) }, extremes: Extremes(extremes.memory) { state.percent($0) })]
             if let total = state.readings.memory?.total {
                 let gigabytes = Double(total) / Double(1 << 30)
                 right = Axis(unit: "GB", labels: (0...4).map { text((gigabytes * Double(4 - $0) / 4 * 10).rounded() / 10) })
@@ -178,7 +178,7 @@ struct PanelChart {
             let watts = samples.map(\.power)
             let scale = PanelAxis.step(above: max(10, watts.compactMap { $0 }.max() ?? 0))
             left = Axis(unit: "W", labels: (0...4).map { text(scale * Double(4 - $0) / 4) })
-            series = [Series(name: "Verbrauch", label: "Verbrauch", shares: watts.map { $0.map { $0 / scale } },
+            series = [Series(name: tr("Verbrauch"), label: tr("Verbrauch"), shares: watts.map { $0.map { $0 / scale } },
                              value: { state.watts(watts[$0]) }, extremes: Extremes(extremes.power) { state.watts($0) })]
         }
     }

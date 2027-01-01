@@ -5,7 +5,7 @@ import IOKit
 public struct Fan: Equatable {
     /// Stays the same on one Mac, for example "F0".
     public var id: String
-    /// Apple gives its fans no names.
+    /// Apple gives its fans no names, so this is a number in the language of NetMet.
     public var name: String
     /// Revolutions per minute. Nil if there is no reading right now.
     public var rpm: Double?
@@ -26,10 +26,13 @@ extension Fan {
         Array((0..<10).map { "F\($0)Ac" }.prefix(while: isReadable))
     }
 
+    /// The name of a fan that is not numbered. The German word alone is also the plural, which is what the table has.
+    public static var single: String { Language.shown == .german ? "Lüfter" : "Fan" }
+
     static func list(keys: [String], read: (String) -> Double?) -> [Fan] {
         keys.enumerated().map { index, key in
             let rpm = read(key).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-            return Fan(id: String(key.prefix(2)), name: keys.count == 1 ? "Lüfter" : "Lüfter \(index + 1)", rpm: rpm)
+            return Fan(id: String(key.prefix(2)), name: keys.count == 1 ? single : tr("Lüfter {}", index + 1), rpm: rpm)
         }
     }
 }

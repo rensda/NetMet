@@ -5,6 +5,7 @@ import NetMetCore
 protocol MenuChoice: CaseIterable, RawRepresentable where RawValue == String {
     static var defaultsKey: String { get }
     static var standard: Self { get }
+    /// In German. The panel shows the one of `PanelChoice`, which is translated.
     var title: String { get }
 }
 
@@ -298,18 +299,21 @@ enum TimeRange: String, MenuChoice {
     /// What is below the grid of the chart, from left to right.
     var marks: [String] {
         switch self {
-        case .one: (0..<6).map { "vor \(60 - 10 * $0) s" } + ["jetzt"]
-        case .five, .fifteen: (0..<5).map { "vor \(minutes - minutes / 5 * $0) min" } + ["jetzt"]
-        case .thirty, .sixty: (0..<6).map { "vor \(minutes - minutes / 6 * $0) min" } + ["jetzt"]
+        case .one: (0..<6).map { Self.ago(seconds: 60 - 10 * $0) } + [tr("jetzt")]
+        case .five, .fifteen: (0..<5).map { Self.ago(minutes: minutes - minutes / 5 * $0) } + [tr("jetzt")]
+        case .thirty, .sixty: (0..<6).map { Self.ago(minutes: minutes - minutes / 6 * $0) } + [tr("jetzt")]
         }
     }
+
+    private static func ago(seconds: Int) -> String { tr("vor {} s", seconds) }
+    private static func ago(minutes: Int) -> String { tr("vor {} min", minutes) }
 
     /// `age` is in whole seconds.
     static func text(age: Int) -> String {
         switch age {
-        case ..<1: "jetzt"
-        case ..<60: "vor \(age) s"
-        default: "vor \(age / 60) min" + (age % 60 == 0 ? "" : " \(age % 60) s")
+        case ..<1: tr("jetzt")
+        case ..<60: ago(seconds: age)
+        default: age % 60 == 0 ? ago(minutes: age / 60) : tr("vor {} min {} s", age / 60, age % 60)
         }
     }
 }
@@ -358,6 +362,42 @@ enum VideoMemoryUnit: String, MenuChoice {
     }
 }
 
+/// The language of NetMet.
+enum LanguageChoice: String, MenuChoice {
+    case automatic, german, english
+
+    static let defaultsKey = "language"
+    static let standard = automatic
+    /// Where macOS keeps the preferred languages, for all apps and for a single one.
+    static let systemKey = "AppleLanguages"
+
+    /// Languages have their own name everywhere.
+    var title: String {
+        switch self {
+        case .automatic: "Automatisch"
+        case .german: "Deutsch"
+        case .english: "English"
+        }
+    }
+
+    func language(in defaults: UserDefaults = .standard) -> Language {
+        switch self {
+        case .automatic: .preferred(defaults.stringArray(forKey: Self.systemKey) ?? [])
+        case .german: .german
+        case .english: .english
+        }
+    }
+
+    /// Tells macOS, so that the windows of Sparkle have the same language. They follow when NetMet starts the next time.
+    func tellSystem(in defaults: UserDefaults = .standard) {
+        switch self {
+        case .automatic: defaults.removeObject(forKey: Self.systemKey)
+        case .german: defaults.set(["de"], forKey: Self.systemKey)
+        case .english: defaults.set(["en"], forKey: Self.systemKey)
+        }
+    }
+}
+
 /// What the panel shows of the CPU over time.
 enum CPUView: String, MenuChoice {
     case total, cores
@@ -396,7 +436,7 @@ enum Section: String, CaseIterable {
     private static let shownKey = "shownSections"
 
     var title: String {
-        switch self {
+        let title: String = switch self {
         case .network: "Bandbreite"
         case .disk: "Festplatte"
         case .cpu: "CPU"
@@ -408,6 +448,7 @@ enum Section: String, CaseIterable {
         case .fans: "Lüfter"
         case .power: "Strom in Watt"
         }
+        return tr(title)
     }
 
     /// Next to the notch, macOS hides an item that gets too wide. An update must not cause

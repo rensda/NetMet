@@ -1,4 +1,5 @@
 import AppKit
+import NetMetCore
 
 /// Draws the whole panel for one state. Everything is drawn anew each time, in the same pass that finds out what can be clicked.
 struct PanelScene {
@@ -290,7 +291,7 @@ struct PanelScene {
         let views = views()
         // The condition is that of all drives, not only of those that count for the rates.
         head(state.device.title, state.showsHealth ? "" : state.subtitle(of: state.device), limit: start(range.name, right: rangeRight) - 16, behind: views?.end)
-        if let views { group("Ansicht", views.choices, x: views.x, y: 15, widths: views.widths, rowHeight: 20) }
+        if let views { group(tr("Ansicht"), views.choices, x: views.x, y: 15, widths: views.widths, rowHeight: 20) }
         dropDown(.timeRange, range.name, right: rangeRight, y: 13, icon: .history)
         dropDown(.refreshRate, rate.name, right: layout.width - Self.margin, y: 13, icon: .timer)
     }
@@ -398,8 +399,8 @@ struct PanelScene {
         }
         if let marked { readout(chart, marked, plot: plot, color: color) }
 
-        let summary = state.lines(of: state.device).map { "\($0.name) \($0.value?.text ?? "")" }.joined(separator: ", ")
-        canvas.add(PanelItem(id: "chart", role: .image, frame: plot.frame, label: "Verlauf der letzten \(range == .one ? "60 Sekunden" : range.title)", value: summary))
+        let summary = state.lines(of: state.device).map { "\(tr($0.name)) \($0.value?.text ?? "")" }.joined(separator: ", ")
+        canvas.add(PanelItem(id: "chart", role: .image, frame: plot.frame, label: tr("Verlauf der letzten {}", tr(range == .one ? "60 Sekunden" : range.title)), value: summary))
     }
 
     /// The lowest and the highest reading of every curve in one line. In a fixed unit they can be very long. Then they get smaller.
@@ -413,7 +414,7 @@ struct PanelScene {
                 parts.append((name, PanelColor.dim, false, 8))
                 parts.append((value.text, PanelColor.text(value.heat), true, 4))
             }
-            spoken.append("\(series.name) mindestens \(extremes.lowest.text), höchstens \(extremes.highest.text)")
+            spoken.append(tr("{} mindestens {}, höchstens {}", series.name, extremes.lowest.text, extremes.highest.text))
         }
         guard !parts.isEmpty else { return }
         func width(_ scale: CGFloat) -> CGFloat {
@@ -431,7 +432,7 @@ struct PanelScene {
             x += canvas.text(part.text, x: x, baseline: baseline, font(part.isBold, scale), part.color)
         }
         canvas.add(PanelItem(id: "extremes", role: .text, frame: NSRect(x: left, y: baseline - 12, width: x - left, height: 16),
-                             label: "Kleinste und größte Messwerte im Zeitraum", value: spoken.joined(separator: "; ")))
+                             label: tr("Kleinste und größte Messwerte im Zeitraum"), value: spoken.joined(separator: "; ")))
     }
 
     /// In a fixed unit the numbers on the axis can be very long. Then they get smaller.
@@ -444,7 +445,7 @@ struct PanelScene {
     func text(age: Double) -> String {
         guard state.history.range == .one else { return TimeRange.text(age: Int(age.rounded())) }
         let seconds = PanelAxis.text(state.settings.refreshRate == .half ? (age * 2).rounded() / 2 : age.rounded(), locale: state.locale)
-        return seconds == "0" ? "jetzt" : "vor \(seconds) s"
+        return seconds == "0" ? tr("jetzt") : tr("vor {} s", seconds)
     }
 
     /// The values under the mouse.
@@ -506,7 +507,7 @@ struct PanelScene {
             }
             x += width + 8
         }
-        let quit = "NetMet beenden"
+        let quit = tr("NetMet beenden")
         let width = 16 + 16 + 6 + PanelCanvas.width(quit, PanelFont.text)
         let right = NSRect(x: layout.width - 12 - width, y: top + 8, width: width, height: Self.rowHeight)
         let beside = NSRect(x: right.minX - 8 - 32, y: right.minY, width: 32, height: right.height)
@@ -516,8 +517,9 @@ struct PanelScene {
         tool(id: "quit", .power, quit, frame: right, action: .quit, isOn: false)
     }
 
-    /// Without its title, the button shows it when the mouse rests on it.
+    /// Without its title, which gets translated, the button shows it when the mouse rests on it.
     private func tool(id: String, _ icon: PanelIcon, _ title: String, frame: NSRect, action: PanelAction, isOn: Bool, showsTitle: Bool = true) {
+        let title = tr(title)
         if isOn {
             canvas.fill(frame, PanelColor.accent, radius: 6)
         } else if state.hovered == id {
