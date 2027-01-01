@@ -7,7 +7,7 @@ use super::{Page, Rename, State};
 use crate::canvas::Dash;
 use crate::designs::{Device, Heat, speed_scale};
 use crate::draw::{Loads, Readings};
-use crate::fans::{self, Fan, Kind};
+use crate::fans::{self, Fan};
 use crate::gpu::{Gpu, Id};
 use crate::history::{Bounds, Excerpt, GpuSample, Sample};
 use crate::icons::{Icon, IconSet};
@@ -685,6 +685,7 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32, extr
     };
     let list = COLUMN + (ROW * rows as f32 - COLUMN).clamp(0.0, extra / 2.0);
     let well = Area::new(BORDER, PAGE_TOP, b.scene.width - 2.0 * BORDER, CHART + extra - (list - COLUMN));
+    let well = if device == Device::Cooling { Area { bottom: PAGE_TOP + PAGE + extra, ..well } } else { well };
     b.block(well, 0.0, colors.well);
     b.block(Area { top: well.bottom - 1.0, ..well }, 0.0, colors.border);
     chart_head(b, facts, device);
@@ -697,8 +698,7 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32, extr
         return;
     }
     if device == Device::Cooling {
-        cooling_charts(b, facts, mouse, well.bottom - BELOW_CHART);
-        columns(b, facts, device, well.bottom + 14.0, list);
+        cooling_page(b, facts, mouse, well.bottom);
         return;
     }
 
@@ -808,152 +808,201 @@ fn core_charts(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom
     b.text(&middle, SMALL, false, (area.middle().0 - b.width(&middle, SMALL, false) / 2.0, line), colors.dim);
 }
 
-/// The charts for what one or more fans cool, side by side: its temperature on the left, then the fans.
-struct Cooled {
-    device: Device,
-    title: &'static str,
-    temperature: fn(&Sample) -> Option<f64>,
-    fans: Vec<Fan>,
+/// A line of the page for the fans.
+const LOWEST_FAN: f32 = 36.0;
+const HIGHEST_FAN: f32 = 96.0;
+const TILE: f32 = 52.0;
+
+/// Shows how something went, in a small area without numbers. `marked` is the sample at the mouse.
+fn small_curve(b: &mut Builder, history: &Excerpt, plot: &Plot, series: &Series, color: u32, marked: Option<&Sample>) {
+    b.scene.marks.push(Mark::Clip(plot.area));
+    curve(b, plot, series, color, plot.zero());
+    if let Some(sample) = marked {
+        let x = plot.x(history.now() - sample.time).clamp(plot.area.left, plot.area.right - 1.0);
+        let line = Area { left: x, right: x + 1.0, ..plot.area };
+        b.scene.marks.push(Mark::Block { area: line, radius: 0.0, color: b.colors.text, alpha: 0.7 });
+    }
+    b.scene.marks.push(Mark::Unclip);
 }
 
-/// One of these charts.
-struct Cell {
-    area: Area,
-    key: String,
-    name: String,
-    icon: Icon,
-    color: u32,
-    /// The value of a sample as text.
-    text: Box<dyn Fn(&Sample) -> String>,
-    series: Series,
-}
-
-/// A chart for every fan next to the temperature of what it cools.
-fn cooling_charts(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom: f32) {
-    /// Above every chart, for its name and value.
-    const TEXT: f32 = 20.0;
-    const GAP_X: f32 = 12.0;
-    const GAP_Y: f32 = 13.0;
-    /// At least, unless there are very many fans.
-    const LINE: f32 = TEXT + 22.0;
-    const FAN: f32 = 110.0;
-    /// Only wider ones have room for a unit.
-    const WIDE: f32 = 170.0;
+/// The temperatures at the top, and below them a line for every fan: name, curve, speed and the switch for the taskbar.
+fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom: f32) {
+    const SWITCH: f32 = 48.0;
+    const GAP: f32 = 12.0;
     let colors = b.colors;
     let Facts { history, readings, .. } = facts;
-    let area = Area { left: b.left, top: PAGE_TOP + 48.0, right: b.right, bottom };
-    let of = |kinds: &[Kind]| readings.fans.iter().filter(|fan| kinds.contains(&fan.kind)).cloned().collect();
-    let groups = [
-        Cooled { device: Device::Cpu, title: "CPU", temperature: |sample| sample.cpu_temperature, fans: of(&[Kind::Pump, Kind::Cpu]) },
-        Cooled {
-            device: Device::Gpu,
-            title: "GPU",
-            temperature: |sample| sample.gpus.first().and_then(|gpu| gpu.temperature),
-            fans: of(&[Kind::Gpu]),
-        },
-        Cooled { device: Device::Memory, title: "Mainboard", temperature: |sample| sample.board_temperature, fans: of(&[Kind::Case]) },
-    ];
-    let groups: Vec<_> = groups.into_iter().filter(|group| !group.fans.is_empty()).collect();
     let Some(newest) = history.samples.last() else { return };
-    b.scene.plot = Some(area);
+    let fans = &readings.fans;
 
-    let has_temperatures = readings.sensors.is_some() || readings.has_gpu_temperature;
-    let temperature_width = if has_temperatures { (area.width() / 4.0).round() } else { 0.0 };
-    let fans_left = if has_temperatures { area.left + temperature_width + 16.0 } else { area.left };
-    let space = area.right - fans_left;
-    let lines_with = |columns: usize| groups.iter().map(|group| group.fans.len().div_ceil(columns)).sum::<usize>();
-    let fits = |columns: usize| (area.height() + GAP_Y) / lines_with(columns) as f32 - GAP_Y >= LINE;
-    let most = groups.iter().map(|group| group.fans.len()).max().unwrap_or(1);
-    let mut columns = (((space + GAP_X) / (FAN + GAP_X)) as usize).max(1);
-    while columns < most && !fits(columns) {
-        columns += 1;
-    }
-    let height = (area.height() + GAP_Y) / lines_with(columns) as f32 - GAP_Y;
+    type Temperature = fn(&Sample) -> Option<f64>;
+    let temperatures: [(Section, Icon, u32, &str, Temperature); 3] = [
+        (Section::CpuTemperature, Icon::Cpu, device_color(Device::Cpu, colors), "CPU", |sample| sample.cpu_temperature),
+        (Section::GpuTemperature, Icon::Gpu, device_color(Device::Gpu, colors), "GPU", |sample| {
+            sample.gpus.first().and_then(|gpu| gpu.temperature)
+        }),
+        (Section::BoardTemperature, Icon::Board, colors.dim, "Mainboard", |sample| sample.board_temperature),
+    ];
+    let temperatures: Vec<_> = temperatures.into_iter().filter(|(section, ..)| readings.has(*section)).collect();
+    let needs_service = matches!(facts.service, Service::Missing | Service::Outdated);
+    let strip = Area { left: b.left, top: PAGE_TOP + 50.0, right: b.right, bottom: PAGE_TOP + 50.0 + TILE };
+    let has_strip = needs_service || !temperatures.is_empty();
+    let head = if has_strip { strip.bottom + 8.0 } else { strip.top - 6.0 };
 
-    let mut cells = Vec::new();
-    let mut top = area.top;
-    for (index, group) in groups.iter().enumerate() {
-        if index > 0 {
-            b.block(Area { left: area.left, top: top - GAP_Y + 6.0, right: area.right, bottom: top - GAP_Y + 7.0 }, 0.0, colors.divider);
-        }
-        let lines = group.fans.len().div_ceil(columns);
-        if has_temperatures {
-            let (temperature, unit, formatter) = (group.temperature, facts.look.temperature, facts.formatter.clone());
-            let color = if group.device == Device::Memory { colors.dim } else { device_color(group.device, colors) };
-            cells.push(Cell {
-                area: Area::new(area.left, top, temperature_width, height * lines as f32 + GAP_Y * (lines - 1) as f32),
-                key: format!("chart:{}", group.title),
-                name: group.title.into(),
-                icon: if group.device == Device::Memory { Icon::Board } else { describe(group.device).0 },
-                color,
-                text: Box::new(move |sample| temperature(sample).map_or(MISSING.into(), |celsius| formatter.temperature(celsius, unit))),
-                series: Series { dash: Dash::Dots(2.0, 4.0), fill: None, ..Series::new("", history, temperature, 100.0) },
-            });
-        }
-        for line in group.fans.chunks(columns) {
-            // The last line of several stays in the columns of the others.
-            let count = if lines > 1 { columns } else { line.len() } as f32;
-            let width = (space - GAP_X * (count - 1.0)) / count;
-            for (column, fan) in line.iter().enumerate() {
-                let (place, formatter) = (fan.place, facts.formatter.clone());
-                cells.push(Cell {
-                    area: Area::new(fans_left + (width + GAP_X) * column as f32, top, width, height),
-                    key: format!("chart:{}", fan.id),
-                    name: fan.name.clone(),
-                    icon: fan.icon(),
-                    color: device_color(Device::Cooling, colors),
-                    text: Box::new(move |sample| speed_text(&formatter, sample.fan(place))),
-                    series: Series { width: 1.5, ..speeds(history, fan) },
-                });
-            }
-            top += height + GAP_Y;
-        }
-    }
+    // All lines are the same height. If there are too many, they scroll.
+    let lines = Area { left: b.left, top: head + 20.0, right: b.right, bottom: bottom - 28.0 };
+    let height = (lines.height() / fans.len().max(1) as f32).clamp(LOWEST_FAN, HIGHEST_FAN);
+    let overflow = (height * fans.len() as f32 - lines.height()).max(0.0);
+    let lines = Area { bottom: lines.bottom.min(lines.top + height * fans.len() as f32), ..lines };
+    let scroll = b.state.column_scroll.clamp(0.0, overflow);
+    let names = fans.iter().map(|fan| b.width(&fan.name, NORMAL, false)).fold(0.0, f32::max);
+    let names = Area {
+        left: b.left + 24.0,
+        right: b.left + 24.0 + names.clamp(100.0, if b.right - b.left > 800.0 { 260.0 } else { 150.0 }) + 20.0,
+        ..lines
+    };
+    let speed = b.width("9.999", NORMAL, true) + 3.0 + b.width("U/min", SMALL, false);
+    let speeds_right = b.right - SWITCH - GAP;
+    let curves = Area { left: (names.right + 2.0 * GAP).round(), right: (speeds_right - speed - GAP).round(), ..lines };
+    b.scene.plot = Some(Area { top: if has_strip { strip.top } else { lines.top }, ..lines });
 
-    let plot =
-        |cell: &Cell| Plot { area: Area { top: cell.area.top + TEXT, ..cell.area }, is_mirrored: false, span: history.range.seconds() };
+    let space = if needs_service { strip.width() - 196.0 } else { strip.width() };
+    let width = ((space + GAP) / temperatures.len().max(1) as f32 - GAP).round();
+    let tiles: Vec<_> = (0..temperatures.len())
+        .map(|index| {
+            let tile = Area::new(strip.left + (width + GAP) * index as f32, strip.top, width, TILE);
+            let curve = Area { left: tile.left + 96.0, top: tile.top + 6.0, right: tile.right - 8.0, bottom: tile.bottom - 6.0 };
+            (tile, Plot { area: curve, is_mirrored: false, span: history.range.seconds() })
+        })
+        .collect();
+    let line = |index: usize| Area::new(lines.left, lines.top + height * index as f32 - scroll, lines.width(), height);
+    let plot = |index: usize| {
+        let area = Area { top: line(index).top + 5.0, bottom: line(index).bottom - 5.0, ..curves };
+        Plot { area, is_mirrored: false, span: history.range.seconds() }
+    };
     let marked = mouse.and_then(|mouse| {
-        let plot = cells.iter().map(plot).find(|plot| plot.area.contains(mouse))?;
+        let in_line = |plot: &Plot| lines.contains(mouse) && plot.area.contains(mouse);
+        let plot = (0..fans.len()).map(plot).find(in_line).or_else(|| {
+            let tiles = tiles.iter().map(|(_, plot)| Plot { area: plot.area, ..*plot });
+            tiles.into_iter().find(|plot| plot.area.contains(mouse))
+        })?;
         Some(&history.samples[chart::nearest(history, &plot, mouse.0)?])
     });
-    for cell in &cells {
-        let line = baseline(cell.area.top - 2.0, TEXT, SMALL);
-        let text = (cell.text)(marked.unwrap_or(newest));
-        let (number, unit) = split(&text);
-        let has_unit = !unit.is_empty() && (cell.area.width() >= WIDE || unit.len() <= 3);
-        let right = if has_unit { b.text_to(unit, SMALL, false, (cell.area.right, line), colors.dim) - 3.0 } else { cell.area.right };
-        b.text_to(number, SMALL, true, (right, line), if number == MISSING { colors.dim } else { colors.text });
-        b.icon(cell.icon, 14.0, (cell.area.left, cell.area.top + 8.0), cell.color);
-        // The name does not change with the value.
-        let widest = b.width("9.999", SMALL, true) + if has_unit { b.width(unit, SMALL, false) + 3.0 } else { 0.0 };
-        let left = cell.area.left + 19.0;
-        let name = fit(&cell.name, SMALL, false, cell.area.right - widest - 6.0 - left, b.measure);
-        b.text(&name, SMALL, false, (left, line), colors.dim);
+    let shown = marked.unwrap_or(newest);
 
-        let plot = plot(cell);
-        b.frame(plot.area, 0.0, 1.0, colors.grid);
-        b.block(Area::new(plot.area.left, plot.lines()[2], plot.area.width(), 1.0), 0.0, colors.grid);
-        b.scene.marks.push(Mark::Clip(plot.area));
-        curve(b, &plot, &cell.series, cell.color, plot.zero());
-        if let Some(sample) = marked {
-            let x = plot.x(history.now() - sample.time).clamp(plot.area.left, plot.area.right - 1.0);
-            let line = Area { left: x, right: x + 1.0, ..plot.area };
-            b.scene.marks.push(Mark::Block { area: line, radius: 0.0, color: colors.text, alpha: 0.7 });
+    for ((tile, plot), (_, icon, color, name, temperature)) in tiles.iter().zip(&temperatures) {
+        b.block(*tile, 4.0, colors.panel);
+        b.frame(*tile, 4.0, 1.0, colors.border);
+        b.icon(*icon, 16.0, (tile.left + 10.0, tile.top + 16.0), *color);
+        b.text(name, SMALL, false, (tile.left + 32.0, baseline(tile.top + 6.0, 20.0, SMALL)), colors.dim);
+        let celsius = temperature(shown);
+        let text = celsius.map_or(MISSING.into(), |celsius| facts.formatter.temperature(celsius, facts.look.temperature));
+        let (number, unit) = split(&text);
+        let at = baseline(tile.top + 25.0, 22.0, NORMAL);
+        let color_of_number = celsius.map_or(colors.dim, |celsius| colors.heat(Heat::new(celsius)));
+        let right = b.text(number, NORMAL, true, (tile.left + 32.0, at), color_of_number);
+        b.text(unit, SMALL, false, (right + 3.0, at), colors.dim);
+        if plot.area.width() >= 24.0 {
+            let series = Series { dash: Dash::Dots(2.0, 4.0), fill: None, ..Series::new("", history, temperature, 100.0) };
+            small_curve(b, history, plot, &series, *color, marked);
         }
-        b.scene.marks.push(Mark::Unclip);
-        let hint = (name != cell.name).then(|| cell.name.clone());
-        b.info(&cell.key, &format!("{}: {text}", cell.name), cell.area).hint = hint;
+        b.info(&format!("chart:{name}"), &format!("{name}: {text}"), *tile);
+    }
+    if needs_service {
+        // In the middle of the strip, whether it needs one line or two.
+        let top = strip.top - 24.0 - if facts.service == Service::Outdated { 6.0 } else { -10.0 };
+        let left = if temperatures.is_empty() { b.left + 8.0 } else { strip.right - 180.0 };
+        service_link(b, facts, Area::new(left, top, 172.0, 0.0), 0);
     }
 
+    let at = baseline(head, 20.0, SMALL);
+    b.text("Lüfter", SMALL, false, (b.left, at), colors.dim);
+    const SWITCHES: &str = "In der Taskleiste";
+    b.text_to(SWITCHES, SMALL, false, (b.right, at), colors.dim);
+
+    let in_taskbar = if facts.look.shows(Section::Fans) { readings.shown_fans(facts.look) } else { Vec::new() };
+    let is_only = is_last(facts, Section::Fans);
+    b.scene.column_overflow = overflow;
+    b.scene.column = lines;
+    let content = |b: &mut Builder| {
+        for (index, fan) in fans.iter().enumerate() {
+            let (line, plot) = (line(index), plot(index));
+            b.block(Area { bottom: line.top + 1.0, ..line }, 0.0, colors.divider);
+            let text = speed_text(facts.formatter, shown.fan(fan.place));
+            b.info(&format!("chart:{}", fan.id), &format!("{}: {text}", fan.name), line);
+            b.icon(fan.icon(), 16.0, (line.left, line.middle().1), device_color(Device::Cooling, colors));
+            fan_name(b, fan, Area { left: names.left, right: names.right, ..line });
+
+            b.block(plot.area, 3.0, colors.panel);
+            let series = Series { width: 1.5, ..speeds(history, fan) };
+            small_curve(b, history, &plot, &series, device_color(Device::Cooling, colors), marked);
+
+            let (number, unit) = split(&text);
+            let at = baseline(line.top, line.height(), NORMAL);
+            let right = if unit.is_empty() { speeds_right } else { b.text_to(unit, SMALL, false, (speeds_right, at), colors.dim) - 3.0 };
+            b.text_to(number, NORMAL, true, (right, at), if number == MISSING { colors.dim } else { colors.text });
+
+            let on = in_taskbar.contains(&fan);
+            let enabled = !(on && in_taskbar.len() == 1 && is_only);
+            let area = Area { left: line.right - SWITCH, ..line };
+            b.switch(area, &format!("fan:{}", fan.id), ("", ""), on, enabled, Action::Fan(fan.id.clone())).name =
+                format!("{} in der Taskleiste", fan.name);
+        }
+    };
+    if overflow > 0.0 {
+        // The circles of the switches grow a little under the mouse.
+        b.clipped(Scroller::Column, lines, content);
+        let track = Area::new(b.right + 5.0, lines.top, 11.0, lines.height());
+        scroll_bar(b, "scroll:column", Scroller::Column, track, scroll, overflow);
+    } else {
+        content(b);
+    }
+
+    let at = lines.bottom + 18.0;
     let times = chart::times(history.range);
-    let line = area.bottom + 20.0;
-    b.text(&times[0], SMALL, false, (area.left, line), colors.dim);
-    b.text_to(&times[times.len() - 1], SMALL, false, (area.right, line), colors.dim);
+    b.text(&times[0], SMALL, false, (curves.left, at), colors.dim);
+    b.text_to(&times[times.len() - 1], SMALL, false, (curves.right, at), colors.dim);
     let middle = marked.map_or("jeweils ab 0".into(), |sample| {
         let when = chart::age_text(history.now() - sample.time, history.range, facts.formatter);
         if when == times[times.len() - 1] { String::new() } else { format!("Werte {when}") }
     });
-    b.text(&middle, SMALL, false, (area.middle().0 - b.width(&middle, SMALL, false) / 2.0, line), colors.dim);
+    b.text(&middle, SMALL, false, (curves.middle().0 - b.width(&middle, SMALL, false) / 2.0, at), colors.dim);
+}
+
+/// A click on the name of a fan makes it the field for a new one.
+fn fan_name(b: &mut Builder, fan: &Fan, area: Area) {
+    const PENCIL: f32 = 14.0;
+    let colors = b.colors;
+    let button = Area { left: area.left - 6.0, top: area.middle().1 - 14.0, right: area.right + 8.0, bottom: area.middle().1 + 14.0 };
+    let line = baseline(button.top, button.height(), NORMAL);
+    if let Some(Rename { name, is_old, .. }) = b.state.rename.clone().filter(|rename| rename.id == fan.id) {
+        b.block(button, 4.0, colors.panel);
+        b.frame(button, 4.0, 2.0, colors.accent);
+        // The end of a long name, where it is being written.
+        let mut shown = name.as_str();
+        while b.width(shown, NORMAL, false) > area.width() {
+            let mut signs = shown.chars();
+            signs.next();
+            shown = signs.as_str();
+        }
+        let width = b.width(shown, NORMAL, false);
+        if is_old {
+            b.block(Area::new(area.left - 1.0, button.top + 5.0, width + 2.0, button.height() - 10.0), 0.0, colors.accent);
+        }
+        b.text(shown, NORMAL, false, (area.left, line), if is_old { colors.on_accent } else { colors.text });
+        if !is_old {
+            b.block(Area::new(area.left + width + 1.0, button.top + 6.0, 1.0, button.height() - 12.0), 0.0, colors.text);
+        }
+        b.info(NEW_NAME, &format!("Neuer Name: {name}"), button);
+        return;
+    }
+    let key = format!("rename:{}", fan.id);
+    b.hover(&key, button);
+    let shown = fit(&fan.name, NORMAL, false, area.width() - PENCIL - 6.0, b.measure);
+    let right = b.text(&shown, NORMAL, false, (area.left, line), colors.text);
+    let color = if b.is_hovered(&key) { colors.accent } else { colors.dim };
+    b.icon(Icon::Pencil, PENCIL, (right + 6.0, button.middle().1), color);
+    let act = Act::Rename(fan.id.clone(), fan.name.clone());
+    b.element(key, format!("{} umbenennen", fan.name), Role::Button, button, act).hint = (shown != fan.name).then(|| fan.name.clone());
 }
 
 fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
@@ -1253,7 +1302,6 @@ fn column_widths(device: Device) -> [f32; 3] {
         Device::Network => [116.0, 208.0, 210.0],
         Device::Disk => [96.0, 264.0, 174.0],
         Device::Cpu => [126.0, 192.0, 216.0],
-        Device::Cooling => [172.0, 192.0, 170.0],
         _ => [184.0, 176.0, 174.0],
     }
 }
@@ -1423,47 +1471,8 @@ fn columns(b: &mut Builder, facts: &Facts, device: Device, top: f32, list: f32) 
                 b.group_row(row(last, present.len()), "Temperatur", "temperature", temperature);
             }
         }
-        Device::Cooling => {
-            const UNIT: f32 = 36.0;
-            let mut values: Vec<(&str, String, Option<Value>)> = Vec::new();
-            if let Some(sensors) = &readings.sensors {
-                values.push(("CPU", "value:CPU".into(), degrees(sensors.cpu)));
-            }
-            let fans = readings.fans.iter().map(|fan| {
-                let value = fan.speed.map(|speed| value(&formatter.speed(speed)));
-                (fan.name.as_str(), format!("value:{}", fan.id), value)
-            });
-            values.extend(fans);
-            for (index, (name, key, value)) in values.into_iter().take(3).enumerate() {
-                let space = now.width() - UNIT - 4.0 - b.width("9.999", LARGE, true) - 6.0;
-                let shown = fit(name, NORMAL, false, space, b.measure);
-                let spoken = value.as_ref().map_or("gerade kein Messwert".into(), |(number, unit, _)| format!("{number} {unit}"));
-                let element = small_value(b, now, index, UNIT, &shown, value);
-                (element.key, element.name) = (key, format!("{name}: {}", spoken.trim()));
-                element.hint = (shown != name).then(|| name.into());
-            }
-
-            b.title("In der Taskleiste", middle.left, middle.top);
-            let shown = if look.shows(Section::Fans) { readings.shown_fans(look) } else { Vec::new() };
-            let is_only = is_last(facts, Section::Fans);
-            rows(b, middle, readings.fans.len(), |b, index, row| {
-                let fan = &readings.fans[index];
-                let on = shown.contains(&fan);
-                let enabled = !(on && shown.len() == 1 && is_only);
-                b.switch(row, &format!("fan:{}", fan.id), (&fan.name, ""), on, enabled, Action::Fan(fan.id.clone()));
-            });
-
-            b.title(DISPLAY, last.left, last.top);
-            // The update of the service needs two rows. The unit can also be chosen elsewhere.
-            let has_temperature = (readings.sensors.is_some() || readings.has_gpu_temperature) && facts.service != Service::Outdated;
-            if has_temperature {
-                b.group_row(row(last, 0), "Temperatur", "temperature", temperature);
-            }
-            rename_link(b, row(last, has_temperature.into()));
-            if matches!(facts.service, Service::Missing | Service::Outdated) {
-                service_link(b, facts, last, 1 + usize::from(has_temperature));
-            }
-        }
+        // It has a page of its own.
+        Device::Cooling => {}
         Device::Power | Device::Board => {
             let (name, watts) = power(readings.power);
             small_value(b, now, 0, 18.0, name, watts.map(|watts| value(&formatter.watts(watts))));
@@ -1530,45 +1539,6 @@ fn value_row<'b>(b: &'b mut Builder, row: Area, unit_width: f32, name: &str, val
         }
     };
     b.info(&format!("value:{name}"), &spoken, row)
-}
-
-/// Opens the list of fans, or is the field for the new name.
-fn rename_link(b: &mut Builder, row: Area) {
-    const KEY: &str = "rename";
-    const TITLE: &str = "Umbenennen …";
-    let colors = b.colors;
-    let area = Area { left: row.left - 8.0, right: row.right + 8.0, ..row };
-    let line = baseline(row.top, ROW, NORMAL);
-    if let Some(Rename { name, is_old, .. }) = b.state.rename.clone() {
-        let field = Area { top: area.top + 2.0, bottom: area.bottom - 2.0, ..area };
-        b.block(field, 4.0, colors.well);
-        b.frame(field, 4.0, 2.0, colors.accent);
-        // The end of a long name, where it is being written.
-        let mut shown = name.as_str();
-        while b.width(shown, NORMAL, false) > row.width() {
-            let mut signs = shown.chars();
-            signs.next();
-            shown = signs.as_str();
-        }
-        let width = b.width(shown, NORMAL, false);
-        if is_old {
-            b.block(Area::new(row.left - 1.0, field.top + 5.0, width + 2.0, field.height() - 10.0), 0.0, colors.accent);
-        }
-        b.text(shown, NORMAL, false, (row.left, line), if is_old { colors.on_accent } else { colors.text });
-        if !is_old {
-            b.block(Area::new(row.left + width + 1.0, field.top + 6.0, 1.0, field.height() - 12.0), 0.0, colors.text);
-        }
-        b.info(NEW_NAME, &format!("Neuer Name: {name}"), field);
-        return;
-    }
-    if b.state.list == Some(List::Fans) {
-        b.block(area, 4.0, colors.active);
-    } else {
-        b.hover(KEY, area);
-    }
-    b.icon(Icon::Pencil, 16.0, (row.left, row.middle().1), colors.accent);
-    b.text(TITLE, NORMAL, false, (row.left + 22.0, line), colors.text);
-    b.element(KEY, TITLE, Role::Choice, area, Act::Open(List::Fans));
 }
 
 /// Whether it is the only visible part of the display. It stays on, or there would be nothing left to click in the taskbar.
@@ -2011,13 +1981,6 @@ fn list(b: &mut Builder, facts: &Facts, height: f32) {
             });
             ("gpu", gpus.collect())
         }
-        List::Fans => {
-            let fans = facts.readings.fans.iter().map(|Fan { id, name, standard, .. }| {
-                let detail = if name == standard { String::new() } else { standard.clone() };
-                (format!("rename:{id}"), name.clone(), detail, false, Act::Rename(id.clone(), name.clone()))
-            });
-            ("rename", fans.collect())
-        }
     };
     let Some(opener) = b.scene.find(opener).map(Element::visible) else { return };
     let size = 2.0 * BORDER + 8.0 + ROW * lines.len() as f32;
@@ -2025,7 +1988,7 @@ fn list(b: &mut Builder, facts: &Facts, height: f32) {
     let left = match list {
         List::Gpu => opener.left.min(furthest),
         List::Range => opener.right - width,
-        List::Unit | List::Refresh | List::Fans => furthest,
+        List::Unit | List::Refresh => furthest,
     };
     let below = opener.bottom + 4.0;
     let top = if below + size <= height - 12.0 { below } else { (opener.top - 4.0 - size).max(4.0) };

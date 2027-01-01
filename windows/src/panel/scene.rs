@@ -283,8 +283,6 @@ pub enum List {
     Range,
     Refresh,
     Gpu,
-    /// The fans, to give one another name.
-    Fans,
 }
 
 /// Parts whose content can be higher than they are.
