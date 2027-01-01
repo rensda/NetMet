@@ -1,6 +1,6 @@
 import AppKit
 
-/// Shows the display a second time, in front of all windows and full-screen apps.
+/// Shows the display a second time, in front of all windows and full-screen apps. It can have values of its own.
 @MainActor
 final class Overlay {
     /// Between 0 and `maximumTransparency`, so that the overlay never gets impossible to find.
@@ -9,6 +9,7 @@ final class Overlay {
     nonisolated static let standardTransparency = 0.3
     private static let enabledKey = "overlay"
     private static let originKey = "overlayOrigin"
+    private static let sectionsKey = "overlaySections"
     nonisolated static let padding = NSSize(width: 8, height: 4)
     nonisolated static let background = NSColor(white: 0.08, alpha: 0.85)
     nonisolated static let radius: CGFloat = 8
@@ -58,6 +59,26 @@ final class Overlay {
             panel.alphaValue = 1 - transparency
         }
     }
+
+    /// Whether the user has chosen values for the overlay. Until then it shows those of the menu bar.
+    var hasOwnSections: Bool { defaults.stringArray(forKey: Self.sectionsKey) != nil }
+
+    /// On a Mac without fans, their section does not count.
+    func sections(hasFans: Bool = true) -> Set<Section> {
+        guard let stored = defaults.stringArray(forKey: Self.sectionsKey) else { return Section.visible(in: defaults, hasFans: hasFans) }
+        let sections = stored.compactMap { Section(rawValue: $0) }.filter { $0 != .fans || hasFans }
+        return sections.isEmpty ? [.network] : Set(sections)
+    }
+
+    /// The first change makes the values independent of the menu bar. The last one stays on.
+    func toggle(_ section: Section, hasFans: Bool = true) {
+        let sections = sections(hasFans: hasFans).symmetricDifference([section])
+        guard !sections.isEmpty else { return }
+        defaults.set(Section.allCases.filter { sections.contains($0) }.map(\.rawValue), forKey: Self.sectionsKey)
+    }
+
+    /// Shows the values of the menu bar again.
+    func followMenuBar() { defaults.removeObject(forKey: Self.sectionsKey) }
 
     /// `makeImage` is only called while the overlay is switched on.
     func update(_ makeImage: () -> NSImage) {

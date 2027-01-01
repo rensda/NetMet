@@ -26,6 +26,7 @@ struct Fixture {
     hidden_disks: look::List,
     letters: Vec<(u32, char)>,
     overlay_is_on: bool,
+    overlay_look: Option<Look>,
     shortcut: (String, String),
     service: Service,
     can_update: bool,
@@ -116,6 +117,7 @@ impl Fixture {
             hidden_disks: look::List::default(),
             letters: vec![(0, 'C'), (1, 'D')],
             overlay_is_on: true,
+            overlay_look: None,
             shortcut: ("Tastenkombination festlegen …".into(), "Schaltet das Overlay in allen Programmen ein und aus".into()),
             service: Service::Current,
             can_update: true,
@@ -198,6 +200,8 @@ impl Fixture {
             hidden_disks: &self.hidden_disks,
             letters: &self.letters,
             overlay_is_on: self.overlay_is_on,
+            overlay_look: self.overlay_look.as_ref().unwrap_or(&self.look),
+            overlay_has_choice: self.overlay_look.is_some(),
             transparency: 30,
             shortcut: self.shortcut.clone(),
             service: self.service,
@@ -469,6 +473,8 @@ fn every_setting_can_be_reached() {
     );
     choices.extend([all::<crate::icons::IconSet>("icons"), all::<TemperatureUnit>("temperature"), all::<VideoMemoryUnit>("vram")].concat());
     choices.extend(Section::ALL.iter().filter(|section| section.0 != Section::Power).map(|section| format!("section:{}", section.1)));
+    choices
+        .extend(Section::ALL.iter().filter(|section| section.0 != Section::Power).map(|section| format!("overlay-section:{}", section.1)));
     for key in choices {
         assert!(found.contains(&key), "{key}");
     }
@@ -1015,6 +1021,27 @@ fn the_time_range_can_be_chosen() {
 }
 
 #[test]
+fn the_overlay_has_switches_of_its_own() {
+    let mut fixture = Fixture::new();
+    let mut state = on(Page::Overlay);
+    let is_on = |scene: &Scene, name: &str| scene.find(&format!("overlay-section:{name}")).unwrap().on;
+    let scene = fixture.scene(&state);
+    for (section, name, _) in Section::ALL.iter().filter(|section| fixture.readings.has(section.0)) {
+        assert_eq!(is_on(&scene, name), fixture.look.shows(*section), "{name}");
+    }
+    assert!(!has(&scene, "follow-taskbar"), "it follows already");
+    assert!(matches!(click(&fixture, &mut state, "overlay-section:cpu"), Effect::Perform(Action::OverlaySection(Section::Cpu))));
+
+    fixture.overlay_look = Some(Look { sections: vec![Section::Gpu], ..fixture.look.clone() });
+    let scene = fixture.scene(&state);
+    assert!(is_on(&scene, "gpu") && !is_on(&scene, "cpu"));
+    assert!(!scene.find("overlay-section:gpu").unwrap().enabled, "the last one stays");
+    assert!(matches!(click(&fixture, &mut state, "follow-taskbar"), Effect::Perform(Action::FollowTaskbar)));
+    // The taskbar keeps its own.
+    assert!(fixture.scene(&on(Page::System)).find("section:cpu").unwrap().on);
+}
+
+#[test]
 fn a_release_elsewhere_does_nothing() {
     let fixture = Fixture::new();
     let mut state = on(Page::Overlay);
@@ -1426,7 +1453,7 @@ impl Studio {
         }
         let has_overlay = scene.marks.iter().any(|mark| matches!(mark, Mark::Picture { picture: Picture::Overlay, .. }));
         let mut overlay =
-            has_overlay.then(|| crate::overlay::image(&self.artist, facts.readings, facts.look, facts.formatter, scale).unwrap());
+            has_overlay.then(|| crate::overlay::image(&self.artist, facts.readings, facts.overlay_look, facts.formatter, scale).unwrap());
         paint(&self.artist, &scene, (frame.width, frame.height), scale, Pictures { designs: &mut designs, overlay: overlay.as_mut() })
             .unwrap()
     }
@@ -1493,6 +1520,10 @@ fn every_page_can_be_drawn() {
     scenes.push((Box::new(waiting), State { records: true, ..on(Page::Overlay) }));
     let focused = State { focus: Some("shortcut".into()), shows_focus: true, ..on(Page::Overlay) };
     scenes.push((Box::new(disabled), focused));
+    let chosen = |fixture: &mut Fixture| {
+        fixture.overlay_look = Some(Look { sections: vec![Section::Cpu, Section::Gpu, Section::GpuTemperature], ..fixture.look.clone() });
+    };
+    scenes.push((Box::new(chosen), on(Page::Overlay)));
     let crowded = |fixture: &mut Fixture| {
         fixture.look.layout = Layout::Combined;
         for index in 2..6 {

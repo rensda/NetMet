@@ -980,6 +980,18 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
 
     OpenOverlayPage
     Assert (IsOn (Item overlay)) 'The panel shows that the overlay is on'
+    Assert ((IsOn (Item overlay-section:cpu)) -and -not (Item follow-taskbar)) 'The overlay shows the same as the taskbar at first'
+    $width = (Bounds (Overlay)).Width
+    ClickItem overlay-section:cpu
+    WaitFor 'The overlay has values of its own' 5 { ($own = Value $settings overlaySections) -contains 'network' -and $own -notcontains 'cpu' }
+    WaitFor 'The overlay gets narrower without the CPU' 5 { (Bounds (Overlay)).Width -lt $width }
+    Assert (-not (IsOn (Item overlay-section:cpu))) 'The panel shows that the overlay has no CPU'
+    PanelScreenshot panel-overlay-own
+    ClickItem page:system
+    Assert (IsOn (Item section:cpu)) 'The taskbar keeps the CPU'
+    ClickItem page:overlay
+    ClickItem follow-taskbar
+    WaitFor 'The overlay shows the same as the taskbar again' 5 { $null -eq (Value $settings overlaySections) -and (IsOn (Item overlay-section:cpu)) }
     ClickItem overlay
     WaitFor 'The overlay is gone' 5 { (Overlay) -eq [IntPtr]::Zero }
     Assert ((Value $settings overlay) -eq 0) 'NetMet remembers that the overlay is off'
