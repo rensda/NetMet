@@ -26,6 +26,7 @@ namespace Test {
                     form.Dispose();
                 } catch (Exception error) { Error = error.ToString(); ready.Set(); }
             });
+            thread.IsBackground = true;
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             ready.WaitOne(20000);

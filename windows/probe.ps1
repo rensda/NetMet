@@ -21,7 +21,6 @@ foreach ($i in 1..8) {
     "$i frames $([Test.Drawing]::Frames) age $([Environment]::TickCount64 - $v.FrameRatesUpdated): $($v.FrameRates -join ' | ')"
 }
 & logman query NetMetFrameRate -ets
-Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'NetMetSensors' } -ErrorAction Ignore | Format-List Message
 & logman stop NetMetFrameRate -ets
 foreach ($i in 1..5) { Start-Sleep 1; "after stop: $((Get-ItemProperty $values).FrameRates -join ' | ')" }
 # What the kernel says about the same program.
