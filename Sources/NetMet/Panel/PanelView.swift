@@ -61,7 +61,7 @@ final class PanelView: NSView {
         if !state.devices.contains(state.device) { state.device = state.devices.first ?? .network }
         if let id = state.renaming?.id, state.page != nil || state.device != .cooling || !state.readings.fans.contains(where: { $0.id == id }) { state.renaming = nil }
         let layout = state.layout
-        state.sourceScroll = max(0, min(state.sourceScroll, layout.sourceScrollLimit))
+        state.sourceScroll = max(0, min(state.sourceScroll, state.sourceScrollLimit))
         state.scroll = max(0, min(state.scroll, layout.scrollLimit))
         cachedItems = nil
         needsDisplay = true
@@ -162,7 +162,7 @@ final class PanelView: NSView {
             update { state in
                 state.list = state.list == list ? nil : list
                 state.mouse = nil
-                let selected = state.entries(of: list).firstIndex(where: \.isOn) ?? 0
+                let selected = list.choices.firstIndex(where: state.settings.contains) ?? 0
                 // With the mouse, the row below it gets marked.
                 state.hovered = state.showsFocus ? PanelScene.id(entry: selected) : nil
             }
@@ -174,9 +174,9 @@ final class PanelView: NSView {
         case .editFanName(let id):
             guard let fan = state.readings.fans.first(where: { $0.id == id }) else { break }
             update { state in
-                state.list = nil
                 state.hovered = nil
                 state.mouse = nil
+                state.focused = PanelScene.id(nameOf: id)
                 state.renaming = PanelState.Renaming(id: id, text: state.settings.fans.name(of: fan))
             }
         case .toggleMaximized:
@@ -431,7 +431,15 @@ final class PanelView: NSView {
         case kVK_Escape:
             if !event.isARepeat { endRenaming() }
             return true
-        case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab:
+        case kVK_Tab:
+            let fans = state.readings.fans.map(\.id)
+            let next = (fans.firstIndex(of: renaming.id) ?? 0) + (event.modifierFlags.contains(.shift) ? -1 : 1)
+            finishRenaming()
+            guard fans.indices.contains(next) else { return true }
+            perform(.editFanName(fans[next]))
+            if let field = item(PanelScene.nameField) { scrollIntoView(field) }
+            return true
+        case kVK_Return, kVK_ANSI_KeypadEnter:
             // The key that has chosen the fan can still be held.
             if !event.isARepeat { finishRenaming() }
             return true
@@ -531,8 +539,7 @@ final class PanelView: NSView {
 
     private func pressInList(_ code: Int) {
         guard let list = state.list else { return }
-        let entries = state.entries(of: list)
-        let count = entries.count
+        let count = list.choices.count
         let current = (0..<count).first { PanelScene.id(entry: $0) == state.hovered }
         switch code {
         case kVK_DownArrow: update { $0.hovered = PanelScene.id(entry: min((current ?? -1) + 1, count - 1)) }
@@ -540,7 +547,7 @@ final class PanelView: NSView {
         case kVK_Home: update { $0.hovered = PanelScene.id(entry: 0) }
         case kVK_End: update { $0.hovered = PanelScene.id(entry: count - 1) }
         case kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter:
-            if let current { perform(entries[current].action) }
+            if let current { perform(.choose(list.choices[current])) }
         case kVK_Tab: cancel()
         default: return
         }
@@ -590,7 +597,7 @@ final class PanelView: NSView {
         }
         // Tabs and tools never scroll.
         guard item.clip != .infinite else { return }
-        if item.id.hasPrefix("adapter.") || item.id.hasPrefix("disk.") || item.id.hasPrefix("fan."), let list = PanelScene.sourceList(state) {
+        if item.id.hasPrefix("adapter.") || item.id.hasPrefix("disk.") || item.id.hasPrefix("fan.") || item.id.hasPrefix("name.") || item.id == PanelScene.nameField, let list = PanelScene.sourceList(state) {
             update { $0.sourceScroll += distance(item.frame, in: list) }
         }
         guard let moved = self.item(item.id) else { return }

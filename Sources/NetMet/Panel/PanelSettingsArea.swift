@@ -8,7 +8,11 @@ extension PanelScene {
     /// Where the list of adapters, disks or fans is, in the coordinates of the panel, if it can scroll.
     static func sourceList(_ state: PanelState) -> NSRect? {
         let layout = state.layout
-        guard state.page == nil, layout.sourceScrollLimit > 0 else { return nil }
+        guard state.page == nil, state.sourceScrollLimit > 0 else { return nil }
+        if state.device == .cooling {
+            let list = state.cooling.list
+            return NSRect(x: list.minX, y: list.minY, width: list.width + 16, height: list.height).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll)
+        }
         let column = layout.columns(of: state.device)[1]
         return NSRect(x: column.x, y: layout.chartHeight + 14 + 24, width: column.width + 16, height: layout.sourceListHeight).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll)
     }
@@ -16,6 +20,7 @@ extension PanelScene {
     func settings() {
         let device = state.device
         let columns = layout.columns(of: device)
+        guard !columns.isEmpty else { return }
         let (current, middle, last) = (columns[0], columns[1], columns[2])
         heading("Aktuell", x: Self.margin, y: headingY)
         switch device {
@@ -49,12 +54,8 @@ extension PanelScene {
             heading("Anzeige", x: middle.x, y: headingY)
             sectionSwitch(.memory, title: "In der Menüleiste", row: 0, x: middle.x, width: middle.width)
         case .cooling:
-            lines(width: current.width, unitWidth: 36)
-            sources(state.fanSources, title: "In der Menüleiste", prefix: "fan", x: middle.x, width: middle.width) { .toggleFan($0) }
-            heading("Anzeige", x: last.x, y: headingY)
-            let hasTemperature = !state.history.reported.isDisjoint(with: [.cpuTemperature, .gpuTemperature])
-            if hasTemperature { temperatureUnit(row: 0, x: last.x, width: last.width) }
-            renameRow(hasTemperature ? 1 : 0, x: last.x, width: last.width)
+            // Has a page of its own.
+            break
         case .power:
             lines(width: current.width, unitWidth: 64)
             heading("Anzeige", x: middle.x, y: headingY)
@@ -89,21 +90,17 @@ extension PanelScene {
             let top = rowY(index)
             let baseline = PanelFont.baseline(PanelFont.title, top: top - 3, height: Self.rowHeight)
             let end = Self.margin + width - unitWidth - 4
-            // Only the names of fans can be too long.
-            let longest = state.device == .cooling ? state.speed(9999) : line.value
-            let limit = longest.map { end - PanelCanvas.width($0.number, PanelFont.title) - 6 - Self.margin } ?? .infinity
-            canvas.text(line.name, x: Self.margin, baseline: baseline, PanelFont.text, PanelColor.dim, limit: limit)
-            let isComplete = PanelCanvas.width(line.name, PanelFont.text) <= limit
-            add(line, NSRect(x: Self.margin, y: top, width: width, height: Self.rowHeight), help: isComplete ? nil : line.name)
+            canvas.text(line.name, x: Self.margin, baseline: baseline, PanelFont.text, PanelColor.dim)
+            add(line, NSRect(x: Self.margin, y: top, width: width, height: Self.rowHeight))
             guard let value = line.value else { continue }
             canvas.text(value.number, x: end, baseline: baseline, PanelFont.title, value.isMissing ? PanelColor.dim : PanelColor.text(value.heat), align: .right)
             if !value.isMissing { canvas.text(line.addition ?? value.unit, x: end + 4, baseline: baseline, PanelFont.small, PanelColor.dim) }
         }
     }
 
-    private func add(_ line: PanelState.Line, _ frame: NSRect, help: String? = nil) {
+    private func add(_ line: PanelState.Line, _ frame: NSRect) {
         let value = [line.value?.text, line.value?.isMissing == false ? line.addition : nil].compactMap { $0 }.joined(separator: " ")
-        canvas.add(PanelItem(id: "value.\(line.id ?? line.name)", role: .text, frame: frame, label: line.name, value: value, help: help))
+        canvas.add(PanelItem(id: "value.\(line.name)", role: .text, frame: frame, label: line.name, value: value))
     }
 
     // MARK: Switches
@@ -156,7 +153,7 @@ extension PanelScene {
         }
         func rows() {
             for (row, source) in sources.enumerated() {
-                switchRow(id: "\(prefix).\(source.id)", source.name, detail: source.detail, isOn: source.isOn, isEnabled: source.canToggle, action: action(source.id), x: x, y: rowY(row), width: width)
+                switchRow(id: "\(prefix).\(source.id)", source.name, detail: source.detail, isOn: source.isOn, action: action(source.id), x: x, y: rowY(row), width: width)
             }
         }
         guard layout.sourceScrollLimit > 0 else { return rows() }
@@ -183,44 +180,6 @@ extension PanelScene {
         // Long names give way to the unit alone.
         let fits = PanelCanvas.width(choice.name, PanelFont.text) <= space
         dropDown(.bandwidthUnit, fits ? choice.name : choice.detail ?? choice.name, right: x + width, y: rowY(row), limit: space)
-    }
-
-    /// The ID of the field for the name of a fan.
-    static let nameField = "fanName"
-
-    /// A button that opens the list of all fans. The field for the new name takes its place.
-    private func renameRow(_ row: Int, x: CGFloat, width: CGFloat) {
-        if let renaming = state.renaming {
-            return nameField(renaming, NSRect(x: x - 8, y: rowY(row) + 2, width: width + 16, height: Self.rowHeight - 4))
-        }
-        let title = "Umbenennen …"
-        let list = PanelList.fanNames
-        let id = "list.\(list.rawValue)"
-        let frame = NSRect(x: x - 8, y: rowY(row), width: 8 + 22 + PanelCanvas.width(title, PanelFont.text) + 8, height: Self.rowHeight)
-        if state.list == list {
-            canvas.fill(frame, PanelColor.open, radius: 6)
-        } else if state.hovered == id {
-            canvas.fill(frame, state.pressed == id ? PanelColor.pressed : PanelColor.hover, radius: 6)
-        }
-        canvas.icon(.pencil, NSRect(x: x, y: frame.minY + 6, width: 16, height: 16), PanelColor.accent)
-        canvas.text(title, x: x + 22, baseline: PanelFont.baseline(PanelFont.text, top: frame.minY, height: frame.height), PanelFont.text, PanelColor.text)
-        canvas.add(PanelItem(id: id, role: .popUp, frame: frame, label: list.name, action: .open(list), focusRadius: 6))
-    }
-
-    private func nameField(_ renaming: PanelState.Renaming, _ frame: NSRect) {
-        canvas.fill(frame, PanelColor.button, radius: 4)
-        canvas.border(frame, PanelColor.accent, width: 2, radius: 4)
-        // Of a long name, the end is visible, where it is being written.
-        var shown = Substring(renaming.text)
-        while !shown.isEmpty, PanelCanvas.width(String(shown), PanelFont.text) > frame.width - 18 { shown.removeFirst() }
-        let x = frame.minX + 8
-        let width = PanelCanvas.width(String(shown), PanelFont.text)
-        if renaming.isOld { canvas.fill(NSRect(x: x - 1, y: frame.minY + 4, width: width + 2, height: frame.height - 8), PanelColor.accent) }
-        canvas.text(String(shown), x: x, baseline: PanelFont.baseline(PanelFont.text, top: frame.minY, height: frame.height), PanelFont.text,
-                    renaming.isOld ? PanelColor.onAccent : PanelColor.text)
-        if !renaming.isOld { canvas.fill(NSRect(x: x + width + 1, y: frame.minY + 5, width: 1, height: frame.height - 10), PanelColor.text) }
-        let name = state.readings.fans.first { $0.id == renaming.id }.map(state.settings.fans.name) ?? ""
-        canvas.add(PanelItem(id: Self.nameField, role: .textField, frame: frame, label: "Neuer Name für \(name)", value: renaming.text))
     }
 
     private func temperatureUnit(row: Int, x: CGFloat, width: CGFloat) {

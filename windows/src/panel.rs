@@ -238,9 +238,11 @@ impl State {
         self.shows_focus = false;
         self.shows_hint = false;
         self.records = false;
-        // A click beside the name stores it.
-        if self.rename.is_some() && scene.find(pages::NEW_NAME).is_none_or(|field| !field.area.contains(point)) {
-            return self.end_rename();
+        // A click beside the name stores it, and still does what it would do otherwise.
+        if self.rename.is_some() && scene.find(pages::NEW_NAME).is_none_or(|field| !field.visible().contains(point)) {
+            let stored = self.end_rename();
+            let effect = self.press(point, scene, order);
+            return if matches!(stored, Effect::Perform(_)) { stored } else { effect };
         }
         if scene.list.is_some_and(|list| !list.contains(point)) {
             self.list = None;
@@ -340,7 +342,8 @@ impl State {
                     self.rename = None;
                     Effect::Draw
                 }
-                Key::Enter | Key::Tab { .. } => self.end_rename(),
+                Key::Enter => self.end_rename(),
+                Key::Tab { backwards } => self.rename_next(backwards, scene),
                 _ => Effect::None,
             };
         }
@@ -423,6 +426,19 @@ impl State {
         }
     }
 
+    /// Stores the name and goes on to that of the next fan.
+    fn rename_next(&mut self, backwards: bool, scene: &Scene) -> Effect {
+        let stored = self.end_rename();
+        let Some(field) = scene.elements.iter().position(|element| element.key == pages::NEW_NAME) else { return stored };
+        let is_name = |element: &&scene::Element| matches!(element.act, Act::Rename(..));
+        let next = if backwards { scene.elements[..field].iter().rfind(is_name) } else { scene.elements[field..].iter().find(is_name) };
+        if let Some(next) = next {
+            self.act(&next.act.clone());
+            self.reveal(scene);
+        }
+        stored
+    }
+
     /// Scrolls until the focused element can be seen.
     fn reveal(&mut self, scene: &Scene) -> Effect {
         let Some(element) = self.focus.as_deref().and_then(|key| scene.find(key)) else { return Effect::Draw };
@@ -468,7 +484,8 @@ impl State {
             Act::Rename(id, name) => {
                 self.rename = Some(Rename { id: id.clone(), name: name.clone(), is_old: true });
                 self.list = None;
-                self.focus = None;
+                // The field takes the place of the name, which gets the focus back.
+                self.focus = Some(format!("rename:{id}"));
             }
             Act::Record => self.records = true,
             Act::Maximize => return Effect::Maximize,

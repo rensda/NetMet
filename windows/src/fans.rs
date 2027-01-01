@@ -5,6 +5,7 @@ use crate::gpu::Gpu;
 use crate::icons::Icon;
 use crate::look::List;
 use crate::sensors::Sensors;
+use windows_registry::LOCAL_MACHINE;
 
 const NAMES: &str = "fanNames";
 const GPU_FANS: &str = "gpuFans";
@@ -56,6 +57,39 @@ impl Fan {
     pub fn icon(&self) -> Icon {
         if self.kind == Kind::Pump { Icon::Pump } else { Icon::Fan }
     }
+}
+
+/// Mainboards whose connectors LibreHardwareMonitor 0.9.6 only numbers, with the names that its next version, 0.9.7, has for
+/// them. They are in the order of the numbers.
+const BOARDS: [(&str, [&str; 7]); 9] = {
+    const STRIX: [&str; 7] =
+        ["Chassis Fan #1", "CPU Fan", "Chassis Fan #2", "Chassis Fan #3", "Chassis Fan #4", "Chassis Fan #5", "AIO Pump"];
+    const HERO: [&str; 7] = ["Chassis Fan #1", "CPU Fan", "Chassis Fan #2", "Chassis Fan #3", "Chassis Fan #4", "Water Pump", "AIO Pump"];
+    [
+        ("ROG STRIX X670E-A GAMING WIFI", STRIX),
+        ("ROG STRIX X670E-E GAMING WIFI", STRIX),
+        ("ROG STRIX X670E-F GAMING WIFI", STRIX),
+        ("ProArt X670E-CREATOR WIFI", STRIX),
+        ("ProArt X870E-CREATOR WIFI", STRIX),
+        ("ROG CROSSHAIR X670E HERO", HERO),
+        ("ROG CROSSHAIR X670E GENE", HERO),
+        ("ROG MAXIMUS Z790 HERO", HERO),
+        (
+            "ROG STRIX B550-F GAMING (WI-FI)",
+            ["Chassis Fan #1", "CPU Fan", "Chassis Fan #2", "Chassis Fan #3", "Fan #5", "AIO Pump", "CPU Optional Fan"],
+        ),
+    ]
+};
+
+/// The names of the connectors of this mainboard, if they are known.
+fn connectors(board: &str) -> &'static [&'static str] {
+    BOARDS.iter().find(|(name, _)| name.eq_ignore_ascii_case(board.trim())).map_or(&[], |(_, names)| names)
+}
+
+/// Windows notes the name of the mainboard at every start.
+fn board() -> String {
+    let key = LOCAL_MACHINE.open(r"HARDWARE\DESCRIPTION\System\BIOS");
+    key.and_then(|key| key.get_string("BaseBoardProduct")).unwrap_or_default()
 }
 
 /// The one that stands for all of them where there is room for only one: that of the CPU.
@@ -134,11 +168,13 @@ pub struct Fans {
     names: List,
     /// Graphics cards whose fan has turned at some time. One without a fan reports 0, like a fan that stands still.
     gpus: List,
+    /// What the connectors of the mainboard are called, if the service only numbers them.
+    connectors: &'static [&'static str],
 }
 
 impl Fans {
     pub fn load() -> Self {
-        Self { known: Vec::new(), names: List::load(NAMES), gpus: List::load(GPU_FANS) }
+        Self { known: Vec::new(), names: List::load(NAMES), gpus: List::load(GPU_FANS), connectors: connectors(&board()) }
     }
 
     pub fn read(&mut self, sensors: Option<&Sensors>, gpus: &[Gpu]) -> Vec<Fan> {
@@ -147,7 +183,10 @@ impl Fans {
         // 10 comes after 9.
         reported.sort_by_key(|fan| (fan.id.len(), &fan.id));
         for Reported { id, name, speed } in reported {
-            let (kind, name) = describe(name);
+            // Other chips number their connectors as well, but only the one at the LPC bus has these.
+            let number = name.strip_prefix("Fan #").filter(|_| id.starts_with("/lpc/nct")).and_then(|number| number.parse().ok());
+            let known = number.and_then(|number: usize| self.connectors.get(number.checked_sub(1)?));
+            let (kind, name) = describe(known.unwrap_or(&name.as_str()));
             self.add(&mut fans, id, kind, name, *speed);
         }
         for (index, gpu) in gpus.iter().enumerate() {
@@ -269,6 +308,29 @@ pub mod tests {
         assert_eq!(fans.speeds(&second).iter().flatten().count(), 3);
         assert_eq!(fans.speeds(&second).len(), 5);
         assert!(fans.read(None, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_known_mainboard_names_what_the_service_only_numbers() {
+        let id = |number: usize| format!("/lpc/nct6799d/0/fan/{}", number - 1);
+        let reported: Vec<_> = (1..=7).map(|number| (id(number), format!("Fan #{number}"))).collect();
+        let mut reported: Vec<_> = reported.iter().map(|(id, name)| (id.as_str(), name.as_str())).collect();
+        reported.push(("/lpc/ec/fan/0", "CPU Optional Fan"));
+        let mut fans = Fans { connectors: connectors("rog strix x670e-e gaming wifi "), ..Default::default() };
+        let named = fans.read(Some(&sensors(&reported)), &[]);
+        let pump = ("AIO-Pumpe", Kind::Pump);
+        let cases = ["Gehäuse 1", "Gehäuse 2", "Gehäuse 3", "Gehäuse 4", "Gehäuse 5"].map(|name| (name, Kind::Case));
+        assert_eq!(names(&named)[0], pump);
+        assert_eq!(named[0].id, id(7));
+        let mut cpu = names(&named)[1..3].to_vec();
+        cpu.sort();
+        assert_eq!(cpu, [("CPU-Lüfter", Kind::Cpu), ("CPU-Lüfter 2", Kind::Cpu)]);
+        assert_eq!(names(&named)[3..], cases);
+
+        // Names of the service win, and nobody guesses for another mainboard.
+        let named = fans.read(Some(&sensors(&[(&id(1), "CPU Fan"), ("/lpc/it8689e/0/fan/6", "Fan #7")])), &[]);
+        assert_eq!(names(&named), [("CPU-Lüfter", Kind::Cpu), ("Lüfter 7", Kind::Case)]);
+        assert!(connectors("PRIME X670E-PRO WIFI").is_empty());
     }
 
     #[test]

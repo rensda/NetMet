@@ -62,7 +62,14 @@ struct PanelScene {
                 let body = layout.body
                 tabs()
                 canvas.shifted(y: body.minY - state.scroll, visible: body) {
-                    if let page = state.page { draw(page) } else { chart(); settings() }
+                    if let page = state.page {
+                        draw(page)
+                    } else if state.device == .cooling {
+                        cooling()
+                    } else {
+                        chart()
+                        settings()
+                    }
                 }
                 scrollBar(body)
                 tools(top: body.maxY)
@@ -263,6 +270,13 @@ struct PanelScene {
     private func chart() {
         canvas.fill(NSRect(x: 0, y: 0, width: layout.width, height: layout.chartHeight - 1), PanelColor.chart)
         canvas.fill(NSRect(x: 0, y: layout.chartHeight - 1, width: layout.width, height: 1), PanelColor.border)
+        head()
+        if state.showsCores { return cores() }
+        canvas.shifted(y: Self.headHeight) { plot() }
+    }
+
+    /// The title of the device, and on the right what its curves show.
+    func head() {
         let rate = PanelChoice.refreshRate(state.settings.refreshRate)
         let range = PanelChoice.timeRange(state.settings.timeRange)
         /// Where a text with an icon and an arrow starts.
@@ -273,9 +287,6 @@ struct PanelScene {
         if state.device == .cpu { cpuViews() }
         dropDown(.timeRange, range.name, right: rangeRight, y: 13, icon: .history)
         dropDown(.refreshRate, rate.name, right: layout.width - Self.margin, y: 13, icon: .timer)
-        if state.showsCores { return cores() }
-        if state.device == .cooling { return cooling() }
-        canvas.shifted(y: Self.headHeight) { plot() }
     }
 
     /// Text with an arrow that opens a list. `right` is where the arrow ends.
@@ -299,7 +310,11 @@ struct PanelScene {
     /// Where the grid of the chart is, in the coordinates of the panel.
     static func grid(_ state: PanelState) -> NSRect? {
         guard state.page == nil else { return nil }
-        if state.showsCores || state.device == .cooling { return PanelCores.frame(in: state.layout).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
+        if state.device == .cooling {
+            let places = state.cooling
+            return places.tiles.reduce(places.list) { $0.union($1) }.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll)
+        }
+        if state.showsCores { return PanelCores.frame(in: state.layout).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
         return PanelPlot(hasRightAxis: PanelChart(state.device, state).right != nil, layout: state.layout).frame.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll + headHeight)
     }
 
@@ -512,8 +527,8 @@ struct PanelScene {
 
     private func list() {
         guard let list = state.list, let anchor = canvas.items.first(where: { $0.id == "list.\(list.rawValue)" })?.frame.offsetBy(dx: -1, dy: -1) else { return }
-        let entries = state.entries(of: list)
-        let size = NSSize(width: list.width, height: 10 + 24 * CGFloat(entries.count))
+        let choices = list.choices
+        let size = NSSize(width: list.width, height: 10 + 24 * CGFloat(choices.count))
         let panelHeight = state.size.height - 2
         // Below the text if there is enough space, otherwise above it.
         let below = anchor.maxY + 4
@@ -524,23 +539,18 @@ struct PanelScene {
             canvas.fill(frame, PanelColor.list, radius: 8)
             canvas.border(frame, PanelColor.listBorder, radius: 8)
         }
-        for (index, entry) in entries.enumerated() {
+        for (index, choice) in choices.enumerated() {
             let row = NSRect(x: frame.minX + 5, y: frame.minY + 5 + 24 * CGFloat(index), width: size.width - 10, height: 24)
             let id = Self.id(entry: index)
             if state.hovered == id { canvas.fill(row, PanelColor.listHover, radius: 4) }
-            let mark = NSRect(x: row.minX + 8, y: row.minY + 4, width: 16, height: 16)
-            if list == .fanNames {
-                canvas.icon(.fan, mark, PanelColor.device(.cooling))
-            } else if entry.isOn {
-                canvas.icon(.check, mark, PanelColor.accent, lineWidth: 2)
-            }
+            let isOn = state.settings.contains(choice)
+            if isOn { canvas.icon(.check, NSRect(x: row.minX + 8, y: row.minY + 4, width: 16, height: 16), PanelColor.accent, lineWidth: 2) }
             let baseline = PanelFont.baseline(PanelFont.text, top: row.minY, height: row.height)
-            let detailWidth = entry.detail.map { PanelCanvas.width($0, PanelFont.small) + 8 } ?? 0
-            canvas.text(entry.name, x: row.minX + 32, baseline: baseline, PanelFont.text, PanelColor.text, limit: row.maxX - 10 - detailWidth - row.minX - 32)
-            if let detail = entry.detail {
+            canvas.text(choice.name, x: row.minX + 32, baseline: baseline, PanelFont.text, PanelColor.text)
+            if let detail = choice.detail {
                 canvas.text(detail, x: row.maxX - 10, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right)
             }
-            canvas.add(PanelItem(id: id, role: .menuItem, frame: row, label: entry.title, action: entry.action, isOn: entry.isOn))
+            canvas.add(PanelItem(id: id, role: .menuItem, frame: row, label: choice.title, action: .choose(choice), isOn: isOn))
         }
     }
 }

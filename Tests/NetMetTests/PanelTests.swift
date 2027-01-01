@@ -101,6 +101,7 @@ final class PanelSceneTests: XCTestCase {
         }
         state.readings.fans = (0..<count).map { Fan(id: "F\($0)", name: count == 1 ? "Lüfter" : "Lüfter \($0 + 1)", rpm: state.history.samples.last?.fans[$0]) }
         state.device = .cooling
+        state.settings.fans.shown = ["F0", "F1"]
         state.settings.sections.insert(.fans)
         return state
     }
@@ -129,20 +130,19 @@ final class PanelSceneTests: XCTestCase {
         add("cooling-one-fan") { $0 = withFans(1, $0) }
         add("cooling-readout") {
             $0 = withFans(2, $0)
-            $0.mouse = NSPoint(x: 300, y: 260)
+            $0.mouse = NSPoint(x: 300, y: 300)
         }
         add("cooling-rename") {
             $0 = withFans(2, $0)
             $0.settings.fans.names["F0"] = "Hinten links"
             $0.renaming = PanelState.Renaming(id: "F0", text: "Hinten rechts unten im Mac", isOld: false)
         }
-        add("cooling-list") {
-            $0 = withFans(2, $0)
-            $0.settings.fans.names["F0"] = "Hinten links"
-            $0.list = .fanNames
-            $0.hovered = PanelScene.id(entry: 1)
+        add("cooling-seven-fans") {
+            $0 = withFans(7, $0)
+            $0.settings.fans.names = ["F0": "CPU", "F3": "Gehäuse hinten"]
+            $0.hovered = PanelScene.id(nameOf: "F3")
         }
-        // The longest name, more fans than the list shows, no temperatures, and the last value of the display.
+        // The longest name, more fans than the page shows, no temperatures, and the last value of the display.
         add("cooling-crowded") { state in
             var bare = state
             bare.history = PanelHistory()
@@ -151,7 +151,7 @@ final class PanelSceneTests: XCTestCase {
                 sample.gpuTemperature = nil
                 bare.history.append(sample)
             }
-            state = withFans(4, bare)
+            state = withFans(12, bare)
             state.settings.fans = FanSettings(names: ["F1": "Belkin mit 24 WWWWWWWWWW"], shown: ["F2"])
             state.settings.sections = [.fans]
             state.readings.fans[1].rpm = 0
@@ -309,7 +309,7 @@ final class PanelSceneTests: XCTestCase {
                 var state = state
                 state.size = size
                 state.scroll = 0
-                state.sourceScroll = min(state.sourceScroll, state.layout.sourceScrollLimit)
+                state.sourceScroll = min(state.sourceScroll, state.sourceScrollLimit)
                 // A list only opens where its text is visible.
                 if size.height < PanelScene.size.height { state.list = nil }
                 return (name: "\(name) \(Int(size.width))x\(Int(size.height))", state: state)
@@ -373,7 +373,7 @@ final class PanelSceneTests: XCTestCase {
             let whole = NSRect(x: 1, y: 1, width: state.size.width - 2, height: state.size.height - 2)
             for run in canvas.runs {
                 // Only the adapter with the very long name may be shortened.
-                if run.isShortened { XCTAssertTrue(run.text.hasPrefix("Belkin") || run.text.hasPrefix("Hinten"), "\(name): \(run.text)") }
+                if run.isShortened { XCTAssertTrue(run.text.hasPrefix("Belkin"), "\(name): \(run.text)") }
                 // A list that is scrolled out of a low panel.
                 if run.clip.isNull { continue }
                 XCTAssertGreaterThanOrEqual(run.frame.minX, max(whole.minX, run.clip.minX), "\(name): \(run.text)")
@@ -848,16 +848,14 @@ final class PanelViewTests: XCTestCase {
         for character in text { view.keyDown(with: try key(kVK_ANSI_A, characters: String(character))) }
     }
 
-    private func startRenaming(_ entry: Int = 0) throws {
-        try click("list.fanNames")
-        try click(PanelScene.id(entry: entry))
+    private func startRenaming(_ fan: Int = 0) throws {
+        try click(PanelScene.id(nameOf: "F\(fan)"))
         actions = []
     }
 
     func testAFanGetsANewName() throws {
         view.update { $0 = PanelSceneTests.withFans(2) }
         try startRenaming(1)
-        XCTAssertNil(view.state.list)
         XCTAssertEqual(view.state.renaming, PanelState.Renaming(id: "F1", text: "Lüfter 2"))
         // The old name is selected, so typing replaces it. A click into the field does no harm.
         try type(" Hintten")
@@ -902,6 +900,26 @@ final class PanelViewTests: XCTestCase {
         XCTAssertEqual(view.state.renaming, PanelState.Renaming(id: "F0", text: "", isOld: false))
         view.reset()
         XCTAssertEqual(actions, [.renameFan("F0", "")])
+    }
+
+    func testTabGoesFromNameToName() throws {
+        view.update { $0 = PanelSceneTests.withFans(12) }
+        try startRenaming(8)
+        try type("Pumpe")
+        try press(kVK_Tab)
+        XCTAssertEqual(actions, [.renameFan("F8", "Pumpe"), .editFanName("F9")])
+        XCTAssertEqual(view.state.renaming, PanelState.Renaming(id: "F9", text: "Lüfter 10"))
+        try press(kVK_Tab, kVK_Tab)
+        XCTAssertEqual(view.state.renaming?.id, "F11")
+        // The list has followed.
+        XCTAssertEqual(view.state.sourceScroll, view.state.sourceScrollLimit, accuracy: 7)
+        view.keyDown(with: try key(kVK_Tab, .shift))
+        XCTAssertEqual(view.state.renaming?.id, "F10")
+        // After the last name, the focus stays there.
+        try press(kVK_Tab, kVK_Tab)
+        XCTAssertNil(view.state.renaming)
+        XCTAssertEqual(view.state.focused, PanelScene.id(nameOf: "F11"))
+        XCTAssertEqual(actions.filter { if case .renameFan = $0 { true } else { false } }.count, 1)
     }
 
     func testFansHaveSwitches() throws {

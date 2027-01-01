@@ -754,7 +754,6 @@ try {
         ClickItem 'fan:/lpc/test/fan/1'
         WaitFor 'A fan can be shown in the taskbar' 5 { Measured; @(Value $settings shownFans) -contains '/lpc/test/fan/1' }
         Measured
-        ClickItem rename
         ClickItem 'rename:/lpc/test/fan/1'
         WaitFor 'The name of a fan can be changed' 5 { Item new-name }
         [Windows.Forms.SendKeys]::SendWait('Vorn{ENTER}')
