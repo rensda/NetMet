@@ -38,6 +38,7 @@ extension PanelScene {
         let choices: [(choice: PanelChoice, title: String)]
         switch state.device {
         case .cpu: choices = CPUView.allCases.map { (choice: PanelChoice.cpuView($0), title: $0.title) }
+        case .network: choices = NetworkView.allCases.map { (choice: PanelChoice.networkView($0), title: $0.title) }
         // Without any values there is nothing to choose.
         case .disk where state.hasHealth: choices = DiskView.allCases.map { (choice: PanelChoice.diskView($0), title: $0.title) }
         default: return nil

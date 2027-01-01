@@ -8,19 +8,21 @@ static class Tests {
 
     static void Main() {
         // Intel: the package, not a core or the distance to the limit.
-        Expect(new("CPU Package", 61), Choice.Cpu([new("Core Max", 60), new("CPU Core #1 Distance to TjMax", 40), new("CPU Package", 61)], None));
+        Expect(new("CPU Package", 61), Choice.Package([new("Core Max", 60), new("CPU Core #1 Distance to TjMax", 40), new("CPU Package", 61)], None));
         // AMD Ryzen.
-        Expect(new("Core (Tctl/Tdie)", 48.8), Choice.Cpu([new("CCD1 (Tdie)", 44), new("Core (Tctl/Tdie)", 48.8)], [new("CPU", 40)]));
+        Expect(new("Core (Tctl/Tdie)", 48.8), Choice.Package([new("CCD1 (Tdie)", 44), new("Core (Tctl/Tdie)", 48.8)], [new("CPU", 40)]));
         // Without the processor's own sensor, the mainboard has to do.
-        Expect(new("CPU", 40), Choice.Cpu(None, [new("System", 33), new("CPU", 40)]));
-        Expect(new("CPU", 40), Choice.Cpu([new("CPU Package", 0)], [new("CPU", 40)]));
-        Expect(null, Choice.Cpu(None, None));
+        Expect(new("CPU", 40), Choice.Package(None, [new("System", 33), new("CPU", 40)]));
+        Expect(new("CPU", 40), Choice.Package([new("CPU Package", 0)], [new("CPU", 40)]));
+        Expect(null, Choice.Package(None, None));
 
-        Expect(new("Motherboard", 34), Choice.Board([new("System", 30), new("CPU", 40), new("Motherboard", 34)]));
-        Expect(new("System", 30), Choice.Board([new("Motherboard", 127), new("System", 30)]));
-        // Only numbers: a guess, marked as one. Inputs without a sensor do not count.
-        Expect(new("Temperature #2", 35, IsCertain: false), Choice.Board([new("CPU Core", 50), new("Temperature #1", -55), new("Temperature #2", 35)]));
-        Expect(null, Choice.Board([new("Chipset", 55)]));
+        // The cores by themselves: Intel, and AMD Ryzen with two groups of cores or one.
+        Expect(new("Core Average", 52), Choice.Cores([new("Core Max", 60), new("Core Average", 52), new("CPU Package", 61)]));
+        Expect(new("CCDs Average (Tdie)", 43), Choice.Cores([new("Core (Tctl/Tdie)", 48.8), new("CCD1 (Tdie)", 44), new("CCDs Average (Tdie)", 43)]));
+        Expect(new("CCD1 (Tdie)", 44), Choice.Cores([new("Core (Tctl/Tdie)", 48.8), new("CCD1 (Tdie)", 44)]));
+        // A single temperature does not count twice.
+        Expect(null, Choice.Cores([new("Core (Tctl/Tdie)", 48.8)]));
+        Expect(null, Choice.Cores([new("Core Average", 0), new("CPU Package", 61)]));
         // One text per memory module: a limit is not its temperature, and one without a sensor still counts.
         Reading limit = new("Thermal Sensor High Limit", 55);
         ExpectMemory("", []);

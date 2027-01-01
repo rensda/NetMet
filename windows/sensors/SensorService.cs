@@ -76,11 +76,9 @@ sealed class SensorService : ServiceBase {
             foreach (var hardware in computer.Hardware) Update(hardware);
             var cpu = Temperatures(computer, HardwareType.Cpu);
             var board = Temperatures(computer, HardwareType.Motherboard);
-            Write(key, "Cpu", Choice.Cpu(cpu, board)?.Celsius);
-            var choice = Choice.Board(board);
-            Write(key, "Mainboard", choice?.Celsius);
-            if (choice is { IsCertain: false }) key.SetValue("MainboardSensor", choice.Name);
-            else key.DeleteValue("MainboardSensor", throwOnMissingValue: false);
+            // An older NetMet only knows this one.
+            Write(key, "Cpu", Choice.Package(cpu, board)?.Celsius);
+            Write(key, "CpuCores", Choice.Cores(cpu)?.Celsius);
             var modules = Choice.Memory(computer.Hardware.Where(IsMemoryModule).Select(Temperatures));
             // A module without a value is there all the same, so the value says how many there are.
             if (modules.Length > 0) key.SetValue("Memory", modules, RegistryValueKind.MultiString);
@@ -170,7 +168,7 @@ sealed class SensorService : ServiceBase {
     public static void RemoveValues() => Registry.LocalMachine.DeleteSubKeyTree(Parent, throwOnMissingSubKey: false);
 
     public static bool HasMeasured => Has("Updated");
-    public static bool HasFoundSensors => Has("Cpu") || Has("Mainboard");
+    public static bool HasFoundSensors => Has("Cpu");
 
     static bool Has(string value) {
         using var key = Registry.LocalMachine.OpenSubKey(Values);

@@ -108,7 +108,7 @@ static class Setup {
         if (restart) return "Der Treiber PawnIO ist eingerichtet. Die Messung beginnt nach einem Neustart von Windows.";
         // Some sensors only answer the second time.
         if (Wait(5, () => SensorService.HasFoundSensors)) return null;
-        return "Der Dienst läuft, findet auf diesem PC aber keine Temperatur von CPU oder Mainboard.";
+        return "Der Dienst läuft, findet auf diesem PC aber keine Temperatur der CPU.";
     }
 
     /// Returns what the user should know, or null.

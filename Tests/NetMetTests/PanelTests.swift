@@ -78,6 +78,7 @@ final class PanelSceneTests: XCTestCase {
         state.settings.refreshRate = .one
         state.settings.timeRange = .one
         state.settings.cpuView = .total
+        state.settings.networkView = .bandwidth
         state.settings.diskView = .traffic
         state.settings.sections = Set(Section.allCases).subtracting([.power, .fans])
         state.settings.fans = FanSettings()
@@ -107,6 +108,25 @@ final class PanelSceneTests: XCTestCase {
         state.settings.fans.shown = ["F0", "F1"]
         state.settings.sections.insert(.fans)
         state.overlaySections.insert(.fans)
+        return state
+    }
+
+    /// The same with what the adapters report. Wi-Fi loses some packets every now and then.
+    static func withLinks(_ given: PanelState? = nil) -> PanelState {
+        var state = given ?? demo()
+        let samples = state.history.samples
+        state.history = PanelHistory()
+        for var sample in samples {
+            let second = Int(sample.time)
+            let wireless = LinkChange(packets: 400, lost: second % 17 == 5 ? 6 : 0, errors: second == 30 ? 4 : 0)
+            let signal = -58 + 5 * sin(sample.time / 9)
+            sample.links = [LinkSample(id: "en0", change: wireless, isWireless: true, signal: signal, noise: -92), LinkSample(id: "en5", change: LinkChange(packets: 900))]
+            state.history.append(sample)
+        }
+        state.linkCounters = ["en0": LinkCounters(receivedPackets: 8_123_456, sentPackets: 2_345_678, receivedLost: 1_234, sentLost: 3, receivedErrors: 4, sentErrors: 0),
+                              "en5": LinkCounters(receivedPackets: 900_000, sentPackets: 500_000)]
+        state.linkSpeeds = ["en0": LinkSpeed(upload: 866e6), "en5": LinkSpeed(both: 2.5e9)]
+        state.settings.networkView = .quality
         return state
     }
 
@@ -275,6 +295,36 @@ final class PanelSceneTests: XCTestCase {
             state.settings.cpuView = .cores
             state.history = PanelHistory()
             state.history.append(PanelSample(time: 0))
+        }
+        add("network-quality") { $0 = withLinks($0) }
+        // In the curve of the signal.
+        add("network-quality-readout") {
+            $0 = withLinks($0)
+            $0.mouse = NSPoint(x: 540, y: 380)
+        }
+        // More adapters than the panel has space for, one with a very long name and another one that reports nothing.
+        add("network-quality-crowded") { state in
+            state = withLinks(state)
+            state.adapters += [PanelSource(id: "en12", name: "Belkin USB-C 2.5 Gigabit Ethernet Adapter mit einem Namen, der in keine Zeile passt und deshalb gekürzt wird", detail: "en12"),
+                               PanelSource(id: "en13", name: "iPhone USB", detail: "en13"), PanelSource(id: "en14", name: "Dock", detail: "en14"),
+                               PanelSource(id: "en15", name: "USB-LAN", detail: "en15")]
+            state.linkSpeeds["en12"] = LinkSpeed(download: 1.2e9, upload: 866.7e6)
+        }
+        add("network-quality-60-minutes") { state in
+            state = withLinks(state)
+            var history = PanelHistory(range: .sixty)
+            for second in 0...3700 {
+                let change = LinkChange(packets: 500, lost: second % 900 < 60 ? 20 : 0, errors: second % 1300 == 7 ? 9 : 0)
+                let signal = -62 + 12 * sin(Double(second) / 400)
+                history.append(PanelSample(time: Double(second), links: [LinkSample(id: "en0", change: change, isWireless: true, signal: signal, noise: -90)]))
+            }
+            state.history = history.shown(in: .sixty)
+            state.settings.timeRange = .sixty
+            state.adapters.removeLast()
+        }
+        add("network-quality-unconnected") { state in
+            state = withLinks(state)
+            for index in state.adapters.indices { state.adapters[index].isConnected = false }
         }
         add("disk-traffic") {
             $0 = withHealth($0)
@@ -480,7 +530,7 @@ final class PanelSceneTests: XCTestCase {
             PanelScene(state: state, canvas: canvas).draw()
             let item = canvas.items.first { $0.id == "extremes" }
             // The charts of the cores, drives and fans have no such line.
-            if name.hasPrefix("network-empty") || state.showsCores || state.showsHealth || state.device == .cooling {
+            if name.hasPrefix("network-empty") || state.showsCores || state.showsQuality || state.showsHealth || state.device == .cooling {
                 XCTAssertNil(item, name)
                 continue
             }
@@ -533,7 +583,8 @@ final class PanelSceneTests: XCTestCase {
 
     func testChartsGrowWithThePanel() throws {
         var state = Self.demo()
-        for change in [{ _ in }, { $0.device = .cpu }, { $0.settings.cpuView = .cores }] as [(inout PanelState) -> Void] {
+        for change in [{ _ in }, { $0.device = .cpu }, { $0.settings.cpuView = .cores },
+                       { $0.device = .network; $0.settings.networkView = .quality }] as [(inout PanelState) -> Void] {
             change(&state)
             state.size = PanelScene.size
             let before = try XCTUnwrap(PanelScene.grid(state))
@@ -610,6 +661,7 @@ final class PanelSceneTests: XCTestCase {
         expected.formUnion(TimeRange.allCases.map { PanelChoice.timeRange($0).id })
         expected.formUnion(RefreshRate.allCases.map { PanelChoice.refreshRate($0).id })
         expected.formUnion(CPUView.allCases.map { PanelChoice.cpuView($0).id })
+        expected.formUnion(NetworkView.allCases.map { PanelChoice.networkView($0).id })
         expected.formUnion(DiskView.allCases.map { PanelChoice.diskView($0).id })
         XCTAssertEqual(choices, expected)
         XCTAssertEqual(sections, Set(Section.allCases.map(\.rawValue)))
@@ -636,6 +688,52 @@ final class PanelSceneTests: XCTestCase {
         let value = PercentFormatter.string(Double(state.history.samples[30].cores[6]))
         XCTAssertTrue(scene().runs.contains { $0.text == "Kern 7, vor 30 s: \(value)" }, "\(scene().runs.map(\.text))")
         XCTAssertEqual(scene().items.first { $0.id == "core.7" }?.value, value)
+    }
+
+    func testTheQualityOfEveryAdapter() throws {
+        var state = Self.withLinks()
+        func scene() -> PanelCanvas {
+            let canvas = PanelCanvas(context: nil)
+            PanelScene(state: state, canvas: canvas).draw()
+            return canvas
+        }
+        func values() -> [String] { scene().items.filter { $0.id.hasPrefix("link.") }.map { "\($0.label): \($0.value ?? "")" } }
+        // By name. 4 times 6 packets of 61 times 400 were lost.
+        XCTAssertEqual(values(), [
+            "Thunderbolt Ethernet (en5): Link 2,5 Gbit/s", "Thunderbolt Ethernet, Paketverlust: 0 %, ↓ 0  ↑ 0", "Thunderbolt Ethernet, Fehler: 0, ↓ 0  ↑ 0",
+            "WLAN (en0): Link ↑ 866 Mbit/s", "WLAN, Paketverlust: 0,10 %, ↓ 1.234  ↑ 3", "WLAN, Fehler: 4, ↓ 4  ↑ 0",
+            "WLAN, Signal: \u{2212}56 dBm, Rauschen \u{2212}92 dBm",
+        ])
+        XCTAssertFalse(scene().items.contains { $0.id == "chart" })
+        XCTAssertTrue(scene().runs.contains { $0.text == "↓ ↑ Zählerstand insgesamt" })
+
+        // The middle of every chart is half a minute ago, when there were the errors.
+        let chart = PanelQuality.chart(in: PanelQuality(counts: [2, 3]).cells[1][1])
+        state.mouse = NSPoint(x: chart.midX + 1, y: 1 + PanelScene.tabHeight + chart.midY)
+        XCTAssertEqual(PanelScene.grid(state)?.contains(try XCTUnwrap(state.mouse)), true)
+        XCTAssertTrue(scene().runs.contains { $0.text == "vor 30 s" })
+        XCTAssertTrue(values().contains("WLAN, Paketverlust: 0 %, ↓ 1.234  ↑ 3"), "\(values())")
+        XCTAssertTrue(values().contains("WLAN, Fehler: 4, ↓ 4  ↑ 0"), "\(values())")
+
+        // Only what counts and is connected.
+        state.mouse = nil
+        state.adapters[1].isOn = false
+        XCTAssertEqual(values().count, 4)
+        state.adapters[0].isConnected = false
+        XCTAssertEqual(values(), [])
+        XCTAssertTrue(scene().runs.contains { $0.text == "Kein Netzwerkadapter verbunden" })
+        state.adapters[0].isOn = false
+        XCTAssertTrue(scene().runs.contains { $0.text == "Kein Netzwerkadapter eingeschaltet" })
+    }
+
+    func testAnAdapterWithoutReadingsShowsDashes() {
+        var state = Self.withLinks()
+        state.adapters = [PanelSource(id: "en9", name: "Dock")]
+        let canvas = PanelCanvas(context: nil)
+        PanelScene(state: state, canvas: canvas).draw()
+        let items = canvas.items.filter { $0.id.hasPrefix("link.en9") }
+        XCTAssertEqual(items.map(\.value), [nil, "kein Messwert", "kein Messwert"])
+        XCTAssertEqual(canvas.runs.filter { $0.text == "–" }.count, 2)
     }
 
     func testTheMouseReadsADrive() throws {
@@ -787,6 +885,14 @@ final class PanelViewTests: XCTestCase {
         view.update { $0.hasOwnOverlaySections = true }
         try click(PanelScene.resetOverlaySections)
         XCTAssertEqual(actions, [.toggleOverlaySection(.power), .resetOverlaySections])
+    }
+
+    func testTheNetworkHasTwoViews() throws {
+        try click("networkView.quality")
+        XCTAssertEqual(actions, [.choose(.networkView(.quality))])
+        XCTAssertEqual(view.items.first { $0.id == "networkView.bandwidth" }?.isOn, true)
+        view.update { $0.settings.networkView = .quality }
+        XCTAssertEqual(view.items.first { $0.id == "networkView.quality" }?.isOn, true)
     }
 
     func testAPressThatMovesAwayDoesNothing() throws {
@@ -974,7 +1080,8 @@ final class PanelViewTests: XCTestCase {
     }
 
     func testAKeyThatIsHeldPressesOnlyOnce() throws {
-        try press(kVK_Tab, kVK_Tab, kVK_Space)
+        // Past the two views of the network.
+        try press(kVK_Tab, kVK_Tab, kVK_Tab, kVK_Space)
         for code in [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter] { view.keyDown(with: try key(code, isARepeat: true)) }
         XCTAssertEqual(view.state.list, .timeRange)
         XCTAssertEqual(actions, [.open(.timeRange)])
@@ -987,7 +1094,8 @@ final class PanelViewTests: XCTestCase {
     }
 
     func testTheKeyboardUsesLists() throws {
-        try press(kVK_Tab, kVK_Tab, kVK_Space)
+        // Past the two views of the network.
+        try press(kVK_Tab, kVK_Tab, kVK_Tab, kVK_Space)
         XCTAssertEqual(view.state.list, .timeRange)
         try press(kVK_DownArrow, kVK_Return)
         XCTAssertEqual(actions.last, .choose(.timeRange(.five)))
