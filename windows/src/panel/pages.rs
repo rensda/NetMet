@@ -13,7 +13,8 @@ use crate::health::Drives;
 use crate::history::{Bounds, Excerpt, GpuSample, Sample};
 use crate::icons::{Icon, IconSet};
 use crate::look::{
-    Choice, Colors, CpuView, Design, DiskView, Graph, Layout, Look, NetworkView, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight,
+    Choice, Colors, CpuHeat, CpuView, Design, DiskView, Graph, Layout, Look, NetworkView, Refresh, Section, Size, TimeRange,
+    VideoMemoryUnit, Weight,
 };
 use crate::measure::{BandwidthUnit, Formatter, Memory, Power, Rate, RateHistory, TemperatureUnit, duration, percent};
 use crate::overlay::MAX_TRANSPARENCY;
@@ -92,6 +93,7 @@ pub struct Facts<'a> {
     pub formatter: &'a Formatter,
     pub refresh: Refresh,
     pub cpu_view: CpuView,
+    pub cpu_heat: CpuHeat,
     pub network_view: NetworkView,
     pub disk_view: DiskView,
     /// Whether the cores in Windows are threads.
@@ -143,6 +145,10 @@ impl Facts<'_> {
     fn gpu(&self, state: &State) -> Option<&Gpu> {
         let gpus = &self.readings.gpus;
         gpus.iter().find(|gpu| Some(gpu.id) == state.gpu).or(gpus.first())
+    }
+
+    fn has_package(&self) -> bool {
+        self.readings.has(Section::PackageTemperature)
     }
 
     /// Without the letter of the unit, for example "61°".
@@ -249,6 +255,13 @@ fn module_color(index: usize, dark: bool) -> Option<u32> {
     COLORS[index % COLORS.len()].color(Colors::Automatic, dark)
 }
 
+/// The name of the curve. Only the one of the cores is called like those of the other devices.
+const PACKAGE: &str = "Package";
+
+fn is_temperature(name: &str) -> bool {
+    name == PACKAGE || module_of(name).is_some()
+}
+
 /// The number of the module that a curve belongs to. A single one is just called "Temperatur".
 fn module_of(name: &str) -> Option<usize> {
     if name == "Temperatur" { Some(0) } else { MODULES.iter().position(|module| *module == name) }
@@ -262,7 +275,6 @@ fn describe(device: Device) -> (Icon, &'static str, &'static str) {
         Device::Cpu => (Icon::Cpu, "CPU", "tab:cpu"),
         Device::Gpu => (Icon::Gpu, "GPU", "tab:gpu"),
         Device::Memory => (Icon::Memory, "RAM", "tab:memory"),
-        Device::Board => (Icon::Board, "Mainboard", "tab:board"),
         Device::Cooling => (Icon::Fan, "Kühlung", "tab:cooling"),
         Device::Power => (Icon::Bolt, "Strom", "tab:power"),
     }
@@ -432,7 +444,7 @@ fn tab_values(facts: &Facts, device: Device) -> Vec<Value> {
             }
             temperature.into_iter().chain([(number, unit, heat)]).collect()
         }
-        Device::Power | Device::Board => {
+        Device::Power => {
             vec![value(&power(readings.power).1.map_or(MISSING.into(), |watts| formatter.watts(watts)))]
         }
     }
@@ -627,7 +639,11 @@ impl Chart {
             Device::Cpu => {
                 let mut series = vec![share(|sample| sample.cpu, "Auslastung")];
                 if readings.sensors.is_some() {
-                    series.push(temperature(Series::new("Temperatur", history, |sample| sample.cpu_temperature, 100.0)));
+                    series.push(temperature(if facts.has_package() && facts.cpu_heat == CpuHeat::Package {
+                        Series::new(PACKAGE, history, |sample| sample.package_temperature, 100.0)
+                    } else {
+                        Series::new("Temperatur", history, |sample| sample.cpu_temperature, 100.0)
+                    }));
                 }
                 plain(series, readings.sensors.is_some().then(degrees))
             }
@@ -664,7 +680,7 @@ impl Chart {
                 let fan = fans::main(&readings.fans);
                 plain(fan.map(|fan| speeds(history, fan)).into_iter().collect(), None)
             }
-            Device::Power | Device::Board => {
+            Device::Power => {
                 let scale = chart::power_scale(peak(history, |sample| sample.power));
                 // Earlier values may have had another meaning than the present one.
                 let series = Series::new("Leistung", history, |sample| sample.power, scale.top);
@@ -996,12 +1012,13 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
     let fans: Vec<_> = readings.fans.iter().chain(hidden).collect();
 
     type Temperature = fn(&Sample) -> Option<f64>;
+    let cpu = device_color(Device::Cpu, colors);
     let temperatures: [(Section, Icon, u32, &str, Temperature); 3] = [
-        (Section::CpuTemperature, Icon::Cpu, device_color(Device::Cpu, colors), "CPU", |sample| sample.cpu_temperature),
+        (Section::CpuTemperature, Icon::Cpu, cpu, "CPU", |sample| sample.cpu_temperature),
+        (Section::PackageTemperature, Icon::Cpu, cpu, "CPU Package", |sample| sample.package_temperature),
         (Section::GpuTemperature, Icon::Gpu, device_color(Device::Gpu, colors), "GPU", |sample| {
             sample.gpus.first().and_then(|gpu| gpu.temperature)
         }),
-        (Section::BoardTemperature, Icon::Board, colors.dim, "Mainboard", |sample| sample.board_temperature),
     ];
     struct Thermometer<'a> {
         icon: Icon,
@@ -1048,7 +1065,10 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
     let tiles: Vec<_> = (0..temperatures.len())
         .map(|index| {
             let tile = Area::new(strip.left + (width + GAP) * index as f32, strip.top, width, TILE);
-            let curve = Area { left: tile.left + 96.0, top: tile.top + 6.0, right: tile.right - 8.0, bottom: tile.bottom - 6.0 };
+            // Below a long name instead of through it.
+            let is_long = 32.0 + b.width(temperatures[index].name, SMALL, false) > 92.0;
+            let top = tile.top + if is_long { 25.0 } else { 6.0 };
+            let curve = Area { left: tile.left + 96.0, top, right: tile.right - 8.0, bottom: tile.bottom - 6.0 };
             (tile, Plot { area: curve, is_mirrored: false, span: history.range.seconds() })
         })
         .collect();
@@ -1254,6 +1274,21 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
         b.group(area, key, fields, &widths, true);
         left = area.right + 12.0;
     }
+    // The charts of the cores have no temperature.
+    if device == Device::Cpu && facts.has_package() && facts.cpu_view == CpuView::Total {
+        let heats = fields("heat", facts.cpu_heat, &titles::<CpuHeat>(), Action::CpuHeat);
+        let widths = b.group_widths(&heats);
+        let area = Area::new(left, top, widths.iter().sum(), 26.0);
+        let keys: Vec<_> = heats.iter().map(|field| (field.key.clone(), format!("Temperatur: {}", field.title))).collect();
+        b.group(area, "heat", heats, &widths, true);
+        left = area.right + 12.0;
+        for element in &mut b.scene.elements {
+            if let Some((_, name)) = keys.iter().find(|(key, _)| *key == element.key) {
+                element.name = name.clone();
+                element.hint = Some(name.clone());
+            }
+        }
+    }
 
     let refresh = title_of(facts.refresh).0;
     let width = b.choice_width(refresh, true);
@@ -1317,7 +1352,7 @@ fn chart_detail(facts: &Facts, device: Device) -> String {
             (name, _) => name.into(),
         },
         Device::Cooling => "Temperatur und Drehzahl".into(),
-        Device::Cpu | Device::Board => String::new(),
+        Device::Cpu => String::new(),
     }
 }
 
@@ -1370,15 +1405,14 @@ fn text_of(facts: &Facts, device: Device, name: &str, value: f64, gpu: Option<Id
     Some(match (device, name) {
         (Device::Network, _) => formatter.rate(value, value, look.bandwidth),
         (Device::Disk, _) => formatter.disk_rate(value, value),
-        (Device::Cpu | Device::Gpu, "Temperatur") => formatter.temperature(value, look.temperature),
-        (Device::Memory, name) if module_of(name).is_some() => formatter.temperature(value, look.temperature),
+        (Device::Cpu | Device::Gpu | Device::Memory, name) if is_temperature(name) => formatter.temperature(value, look.temperature),
         (Device::Gpu, "VRAM") if look.video_memory == VideoMemoryUnit::Gigabytes => {
             let total = readings.gpus.iter().find(|other| Some(other.id) == gpu)?.memory?.total;
             formatter.gigabytes((value * total as f64) as u64)
         }
         (Device::Cpu | Device::Gpu | Device::Memory, _) => percent(value),
         (Device::Cooling, _) => formatter.speed(value),
-        (Device::Power | Device::Board, _) => formatter.watts(value),
+        (Device::Power, _) => formatter.watts(value),
     })
 }
 
@@ -1393,6 +1427,7 @@ fn reading(facts: &Facts, device: Device, name: &str, sample: &Sample, gpu: Opti
         (Device::Disk, _) => sample.disk?.upload,
         // The box has little space.
         (Device::Cpu, "Temperatur") => return sample.cpu_temperature.map(|celsius| facts.short_degrees(celsius)),
+        (Device::Cpu, PACKAGE) => return sample.package_temperature.map(|celsius| facts.short_degrees(celsius)),
         (Device::Gpu, "Temperatur") => return gpu_sample?.temperature.map(|celsius| facts.short_degrees(celsius)),
         (Device::Cpu, _) => sample.cpu?,
         (Device::Gpu, "VRAM") => gpu_sample?.memory?,
@@ -1403,7 +1438,7 @@ fn reading(facts: &Facts, device: Device, name: &str, sample: &Sample, gpu: Opti
         },
         // It has charts of its own.
         (Device::Cooling, _) => return None,
-        (Device::Power | Device::Board, _) => sample.power?,
+        (Device::Power, _) => sample.power?,
     };
     text_of(facts, device, name, value, gpu)
 }
@@ -1419,6 +1454,7 @@ fn bounds_of(facts: &Facts, device: Device, name: &str, gpu: Option<Id>) -> Boun
         (Device::Disk, "Liest") => extremes.read,
         (Device::Disk, _) => extremes.written,
         (Device::Cpu, "Temperatur") => extremes.cpu_temperature,
+        (Device::Cpu, PACKAGE) => extremes.package_temperature,
         (Device::Cpu, _) => extremes.cpu,
         (Device::Gpu, "Temperatur") => card?.temperature,
         (Device::Gpu, "VRAM") => card?.memory,
@@ -1428,7 +1464,7 @@ fn bounds_of(facts: &Facts, device: Device, name: &str, gpu: Option<Id>) -> Boun
             None => extremes.memory,
         },
         (Device::Cooling, _) => None,
-        (Device::Power | Device::Board, _) => extremes.power,
+        (Device::Power, _) => extremes.power,
     }
 }
 
@@ -1449,7 +1485,7 @@ fn extremes(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, chart: 
         let Some((lowest, highest)) = bounds else { continue };
         let text = |value| text_of(facts, device, name, value, gpu);
         let (Some(low), Some(high)) = (text(lowest), text(highest)) else { continue };
-        let color = |value| colors.heat(if module_of(name).is_some() { Heat::new(value) } else { Heat::Normal });
+        let color = |value| colors.heat(if is_temperature(name) { Heat::new(value) } else { Heat::Normal });
         spoken.push(format!("{name}: Minimum {low}, Maximum {high}"));
         texts.push((if texts.is_empty() { 0.0 } else { BETWEEN_CURVES }, name.into(), false, colors.dim));
         texts.push((8.0, "Min".into(), false, colors.dim));
@@ -1544,7 +1580,7 @@ fn column_widths(device: Device) -> [f32; 3] {
     match device {
         Device::Network => [116.0, 208.0, 210.0],
         Device::Disk => [96.0, 264.0, 174.0],
-        Device::Cpu => [126.0, 192.0, 216.0],
+        Device::Cpu => [140.0, 214.0, 180.0],
         _ => [184.0, 176.0, 174.0],
     }
 }
@@ -1632,18 +1668,19 @@ fn columns(b: &mut Builder, facts: &Facts, device: Device, top: f32, list: f32) 
             // Three digits need more room next to the longest name.
             let is_wide =
                 |celsius: Option<f64>| look.temperature == TemperatureUnit::Fahrenheit || celsius.is_some_and(|celsius| celsius >= 99.5);
-            let extra = if readings.sensors.as_ref().is_some_and(|sensors| is_wide(sensors.cpu)) { 14.0 } else { 0.0 };
+            let extra =
+                if readings.sensors.as_ref().is_some_and(|sensors| is_wide(sensors.cpu) || is_wide(sensors.package)) { 14.0 } else { 0.0 };
             let now = Area { right: now.right + extra, ..now };
             small_value(b, now, 0, 18.0, "Auslastung", share(readings.cpu));
             let mut sections = vec![Section::Cpu];
             if let Some(sensors) = &readings.sensors {
-                small_value(b, now, 1, 18.0, "Temperatur", degrees(sensors.cpu));
-                let element = small_value(b, now, 2, 18.0, "Mainboard", degrees(sensors.board));
-                if let Some(sensor) = &sensors.board_sensor {
-                    element.name += &format!(" (Sensor „{sensor}“)");
-                    element.hint = Some(format!("Sensor „{sensor}“"));
+                let name = if facts.has_package() { "CPU" } else { "Temperatur" };
+                small_value(b, now, 1, 18.0, name, degrees(sensors.cpu));
+                if facts.has_package() {
+                    small_value(b, now, 2, 18.0, "CPU Package", degrees(sensors.package));
                 }
-                sections.extend([Section::CpuTemperature, Section::BoardTemperature]);
+                let all = [Section::CpuTemperature, Section::PackageTemperature];
+                sections.extend(all.into_iter().filter(|section| readings.has(*section)));
             }
             section_switches(b, facts, middle, &sections);
             let has_temperature = readings.sensors.is_some();
@@ -1716,7 +1753,7 @@ fn columns(b: &mut Builder, facts: &Facts, device: Device, top: f32, list: f32) 
         }
         // It has a page of its own.
         Device::Cooling => {}
-        Device::Power | Device::Board => {
+        Device::Power => {
             let (name, watts) = power(readings.power);
             small_value(b, now, 0, 18.0, name, watts.map(|watts| value(&formatter.watts(watts))));
             let display = if let Some(battery) = readings.battery {
@@ -1846,7 +1883,7 @@ fn rows(b: &mut Builder, column: Area, count: usize, mut content: impl FnMut(&mu
     scroll_bar(b, "scroll:column", Scroller::Column, track, scroll, overflow);
 }
 
-/// Sets up, updates or removes the service that measures CPU, mainboard and memory.
+/// Sets up, updates or removes the service that measures CPU, memory and fans.
 fn service_link(b: &mut Builder, facts: &Facts, column: Area, index: usize) {
     const MEASURE: &str = "Temperaturen messen …";
     let colors = b.colors;
@@ -2144,7 +2181,7 @@ fn system_page(b: &mut Builder, facts: &Facts) {
     let width = (b.right - b.left - COLUMN_GAP) / 2.0;
     use Section::*;
     for (left, sections) in [
-        (b.left, &[Network, Disk, Cpu, CpuTemperature, BoardTemperature, Fans][..]),
+        (b.left, &[Network, Disk, Cpu, CpuTemperature, PackageTemperature, Fans][..]),
         (b.left + width + COLUMN_GAP, &[Gpu, GpuTemperature, VideoMemory, Memory, MemoryTemperature, Power]),
     ] {
         for (index, section) in sections.iter().filter(|section| facts.readings.has(**section)).enumerate() {

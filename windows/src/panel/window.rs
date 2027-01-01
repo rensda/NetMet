@@ -519,6 +519,7 @@ impl App {
             formatter: &self.formatter,
             refresh: self.refresh,
             cpu_view: self.cpu_view,
+            cpu_heat: self.cpu_heat,
             network_view: self.network_view,
             disk_view: self.disk_view,
             drives: &self.drives,

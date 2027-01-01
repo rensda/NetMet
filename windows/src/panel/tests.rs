@@ -9,7 +9,8 @@ use crate::health::{Drives, Health};
 use crate::history::{Excerpt, GpuSample, History, Sample};
 use crate::links::{Frames, LinkSample, Packets, Wifi};
 use crate::look::{
-    self, Choice, Colors, CpuView, Design, DiskView, Graph, Layout, Look, NetworkView, Refresh, Section, TimeRange, VideoMemoryUnit,
+    self, Choice, Colors, CpuHeat, CpuView, Design, DiskView, Graph, Layout, Look, NetworkView, Refresh, Section, TimeRange,
+    VideoMemoryUnit,
 };
 use crate::measure::{BandwidthUnit, Battery, ByteCounters, Formatter, Memory, Power, Rate, TemperatureUnit};
 use crate::sensors::{Sensors, Service};
@@ -23,6 +24,7 @@ struct Fixture {
     look: Look,
     refresh: Refresh,
     cpu_view: CpuView,
+    cpu_heat: CpuHeat,
     network_view: NetworkView,
     disk_view: DiskView,
     has_threads: bool,
@@ -78,8 +80,8 @@ impl Fixture {
                 disk: Some(disk),
                 cpu: Some(0.06 + 0.04 * noise + 0.4 * peak(23.0, 3.0)),
                 cores: Vec::new(),
-                cpu_temperature: Some(82.0 + 7.0 * (x / 60.0) + 3.0 * peak(24.0, 6.0)),
-                board_temperature: Some(38.0),
+                cpu_temperature: Some(54.0 + 5.0 * (x / 60.0) + 3.0 * peak(24.0, 6.0)),
+                package_temperature: Some(82.0 + 7.0 * (x / 60.0) + 3.0 * peak(24.0, 6.0)),
                 fans: [2850.0, 1180.0, 0.0, 820.0, 790.0, 640.0]
                     .map(|speed| (speed * (1.0 + 0.01 * noise + if speed > 2000.0 { 0.0 } else { 0.35 * peak(28.0, 9.0) })) as f32)
                     .to_vec(),
@@ -101,7 +103,13 @@ impl Fixture {
         let name = "NVIDIA GeForce RTX 4070".to_string();
         readings.gpus =
             vec![Gpu { id: GPU, name, load: Some(0.01), memory: Some(gigabytes(2.9, 12)), temperature: Some(45.0), fan: Some(0.0) }];
-        readings.sensors = Some(Sensors { cpu: Some(89.0), board: Some(38.0), memory: vec![Some(41.3), Some(42.6)], ..Default::default() });
+        readings.sensors = Some(Sensors {
+            cpu: Some(59.0),
+            package: Some(89.0),
+            has_package: true,
+            memory: vec![Some(41.3), Some(42.6)],
+            fans: Vec::new(),
+        });
         let adapter = |name: &str, description: &str, is_connected| Adapter {
             id: name.to_lowercase(),
             name: name.into(),
@@ -116,6 +124,7 @@ impl Fixture {
             look: Look { design: Design::Tiles, ..look(Section::ALL.iter().map(|section| section.0).collect()) },
             refresh: Refresh::One,
             cpu_view: CpuView::Total,
+            cpu_heat: CpuHeat::Cpu,
             network_view: NetworkView::Bandwidth,
             disk_view: DiskView::Traffic,
             has_threads: false,
@@ -157,7 +166,7 @@ impl Fixture {
                 cores: Vec::new(),
                 drives: vec![(44.0 + 9.0 * busy) as f32, 41.0],
                 cpu_temperature: Some(60.0 + 3.0 * (x / 300.0).sin() + 15.0 * busy),
-                board_temperature: Some(38.0),
+                package_temperature: Some(68.0 + 4.0 * (x / 300.0).sin() + 18.0 * busy),
                 fans: vec![2850.0, (900.0 + 500.0 * busy) as f32],
                 memory: Some(0.43 + 0.05 * (x / 500.0).sin()),
                 modules: vec![Some((40.0 + 3.0 * busy) as f32), Some((44.0 + 4.0 * busy) as f32)],
@@ -241,6 +250,7 @@ impl Fixture {
             formatter: GERMAN.with(|formatter| *formatter),
             refresh: self.refresh,
             cpu_view: self.cpu_view,
+            cpu_heat: self.cpu_heat,
             network_view: self.network_view,
             disk_view: self.disk_view,
             drives: &self.drives,
@@ -518,6 +528,7 @@ fn every_setting_can_be_reached() {
             all::<Refresh>("refresh"),
             all::<TimeRange>("range"),
             all::<CpuView>("view"),
+            all::<CpuHeat>("heat"),
             all::<NetworkView>("view"),
             all::<DiskView>("disk-view"),
         ]
@@ -549,7 +560,7 @@ fn what_the_device_lacks_is_not_there() {
         assert!(!has(&system, key), "{key}");
     }
     let cpu = fixture.scene(&on(Page::Device(Device::Cpu)));
-    for key in ["sensors", "value:Temperatur", "value:Mainboard", "temperature:celsius"] {
+    for key in ["sensors", "value:Temperatur", "value:CPU", "value:CPU Package", "heat:package", "temperature:celsius"] {
         assert!(!has(&cpu, key), "{key}");
     }
     assert!(!has(&fixture.scene(&on(Page::Units)), "vram:percent"));
@@ -607,11 +618,11 @@ fn charts(scene: &Scene) -> Vec<&str> {
 fn every_fan_has_a_line_of_its_own() {
     let mut fixture = Fixture::new();
     let scene = fixture.scene(&on(COOLING));
-    let names = ["CPU", "GPU", "Mainboard", "SSD", "AIO-Pumpe", "CPU-Lüfter", "Grafikkarte", "Gehäuse 1", "Gehäuse 2", "Gehäuse 3"];
+    let names = ["CPU", "CPU Package", "GPU", "SSD", "AIO-Pumpe", "CPU-Lüfter", "Grafikkarte", "Gehäuse 1", "Gehäuse 2", "Gehäuse 3"];
     let found: Vec<_> = charts(&scene).into_iter().map(|name| name.split(": ").next().unwrap().to_string()).collect();
     assert_eq!(found, names);
     assert!(charts(&scene).contains(&"Grafikkarte: steht"));
-    assert_eq!(scene.find("tab:cooling").unwrap().name, "Kühlung: 89°, 1.180");
+    assert_eq!(scene.find("tab:cooling").unwrap().name, "Kühlung: 59°, 1.180");
     for id in 0..6 {
         let [line, name, switch] = ["chart", "rename", "fan"].map(|kind| scene.find(&format!("{kind}:/fan/{id}")).unwrap().visible());
         assert_eq!((line.left, line.right), (21.0, WIDTH - 21.0), "over the whole width");
@@ -788,7 +799,7 @@ fn an_old_service_can_be_updated_from_the_fans() {
     fixture.service = Service::Outdated;
     let scene = fixture.scene(&on(COOLING));
     let link = scene.find("sensors-update").unwrap().area;
-    for key in ["chart:Mainboard", "chart:/fan/0"] {
+    for key in ["chart:GPU", "chart:/fan/0"] {
         assert!(link.cut(&scene.find(key).unwrap().area).is_empty(), "{key}");
     }
     fixture.service = Service::Missing;
@@ -975,11 +986,11 @@ fn a_low_panel_scrolls_between_tabs_and_buttons() {
     let layout = |state: &State| scene(&fixture.facts(), state, low(400.0), &|text, size, _| text.chars().count() as f32 * size * 0.5);
     let before = layout(&state);
     assert_eq!(before.page_overflow, 247.0);
-    assert!(before.find("section:power").is_none() && before.find("section:boardTemperature").unwrap().visible().is_empty());
+    assert!(before.find("section:power").is_none() && before.find("section:packageTemperature").unwrap().visible().is_empty());
     assert_eq!(before.find("quit").unwrap().area.bottom, 392.0);
     state.wheel((300.0, 300.0), -100.0, &before);
     let after = layout(&state);
-    assert_eq!(after.find("section:boardTemperature").unwrap().visible().height(), 32.0);
+    assert_eq!(after.find("section:packageTemperature").unwrap().visible().height(), 32.0);
     assert_eq!(after.find("tab:cpu").unwrap().area, before.find("tab:cpu").unwrap().area);
 }
 
@@ -1167,16 +1178,16 @@ fn a_dragged_tab_takes_only_its_own_segment_along() {
     state.press(middle(&scene, "tab:memory"), &scene, &Order::default());
     let Effect::Arrange(order) = state.move_mouse((0.0, 50.0), &scene, &fixture.devices(), 4.0) else { panic!() };
     use crate::segments::Segment::*;
-    let mut groups = [[Network], [Temperature], [Board], [Memory]];
+    let mut groups = [[Network], [Temperature], [Fans], [Memory]];
     order.sort(&mut groups, |group| group);
-    assert_eq!(groups, [[Memory], [Network], [Temperature], [Board]]);
+    assert_eq!(groups, [[Memory], [Network], [Temperature], [Fans]]);
 }
 
 #[test]
 fn a_tab_that_comes_back_changes_nothing() {
     let mut fixture = Fixture::new();
     fixture.readings.power = Some(Power::OnBattery(Some(12.4)));
-    for chosen in [Order::default(), Order::starting_with(&[crate::segments::Segment::Board])] {
+    for chosen in [Order::default(), Order::starting_with(&[crate::segments::Segment::Temperature])] {
         fixture.look.order = chosen.clone();
         let mut state = on(Page::Device(Device::Network));
         let scene = fixture.scene(&state);
@@ -1395,6 +1406,38 @@ fn the_cooling_page_shows_the_warmest_drive() {
     assert_eq!((tile.name.as_str(), &tile.hint), ("SSD: 41 °C", &None));
     fixture.drives = Drives::default();
     assert!(!has(&fixture.scene(&on(COOLING)), "chart:SSD"));
+}
+
+#[test]
+fn the_chart_shows_the_chosen_temperature() {
+    let mut fixture = Fixture::new();
+    let mut state = on(Page::Device(Device::Cpu));
+    let scene = fixture.scene(&state);
+    let (first, last) = (scene.find("heat:cpu").unwrap(), scene.find("heat:package").unwrap());
+    assert!(first.on && !last.on && last.name == "Temperatur: CPU Package");
+    assert!(first.area.left > scene.find("view:cores").unwrap().area.right && last.area.right < scene.find("range").unwrap().area.left);
+    assert_eq!(scene.find("value:CPU").unwrap().name, "CPU: 59 °C");
+    assert_eq!(scene.find("value:CPU Package").unwrap().name, "CPU Package: 89 °C");
+    assert!(scene.find("extremes").unwrap().name.ends_with("Temperatur: Minimum 54 °C, Maximum 59 °C"));
+    let effect = click(&fixture, &mut state, "heat:package");
+    assert!(matches!(effect, Effect::Perform(Action::CpuHeat(CpuHeat::Package))), "{effect:?}");
+    fixture.cpu_heat = CpuHeat::Package;
+    let scene = fixture.scene(&state);
+    assert!(scene.find("heat:package").unwrap().on);
+    assert!(scene.find("extremes").unwrap().name.ends_with("Package: Minimum 82 °C, Maximum 89 °C"));
+    // The charts of the cores have no temperature.
+    fixture.cpu_view = CpuView::Cores;
+    assert!(!has(&fixture.scene(&state), "heat:cpu"));
+
+    // A processor with a single temperature, or a service that only knows one.
+    fixture.cpu_view = CpuView::Total;
+    fixture.readings.sensors = Some(Sensors { cpu: Some(59.0), ..Default::default() });
+    let scene = fixture.scene(&state);
+    for key in ["heat:cpu", "heat:package", "value:CPU Package", "section:packageTemperature"] {
+        assert!(!has(&scene, key), "{key}");
+    }
+    assert_eq!(scene.find("value:Temperatur").unwrap().name, "Temperatur: 59 °C");
+    assert!(scene.find("extremes").unwrap().name.ends_with("Temperatur: Minimum 54 °C, Maximum 59 °C"));
 }
 
 #[test]
@@ -1738,6 +1781,15 @@ fn every_page_can_be_drawn() {
     let unknown = |fixture: &mut Fixture| fixture.cpu_view = CpuView::Cores;
     scenes.push((Box::new(unknown), on(Page::Device(Device::Cpu))));
 
+    let package = |fixture: &mut Fixture| fixture.cpu_heat = CpuHeat::Package;
+    scenes.push((Box::new(package), State { mouse: Some((300.0, 300.0)), ..on(Page::Device(Device::Cpu)) }));
+    let hot = |fixture: &mut Fixture| {
+        fixture.look.temperature = TemperatureUnit::Fahrenheit;
+        fixture.cpu_heat = CpuHeat::Package;
+    };
+    scenes.push((Box::new(hot), on(Page::Device(Device::Cpu))));
+    let single = |fixture: &mut Fixture| fixture.readings.sensors = Some(Sensors { cpu: Some(59.0), ..Default::default() });
+    scenes.push((Box::new(single), on(Page::Device(Device::Cpu))));
     let quality = |fixture: &mut Fixture| *fixture = Fixture { dark: fixture.dark, ..Fixture::new().with_quality() };
     scenes.push((Box::new(quality), on(Page::Device(Device::Network))));
     scenes.push((Box::new(quality), State { mouse: Some((400.0, 375.0)), ..on(Page::Device(Device::Network)) }));

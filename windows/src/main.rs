@@ -31,7 +31,7 @@ use history::{GpuSample, History, Sample};
 use icons::IconSet;
 use links::{LinkMeter, WifiReader};
 use look::{
-    Choice, Colors, CpuView, Design, DiskView, Font, Graph, Layout, List, Look, NetworkView, Refresh, Section, Size, TimeRange,
+    Choice, Colors, CpuHeat, CpuView, Design, DiskView, Font, Graph, Layout, List, Look, NetworkView, Refresh, Section, Size, TimeRange,
     VideoMemoryUnit, Weight,
 };
 use measure::{BandwidthUnit, CoreMeter, CpuMeter, Formatter, Power, RateHistory, RateMeter, TemperatureUnit};
@@ -88,6 +88,7 @@ struct App {
     /// How far the curves of the panel look back.
     time_range: TimeRange,
     cpu_view: CpuView,
+    cpu_heat: CpuHeat,
     network_view: NetworkView,
     disk_view: DiskView,
     hidden_adapters: List,
@@ -151,6 +152,7 @@ enum Action {
     Refresh(Refresh),
     TimeRange(TimeRange),
     CpuView(CpuView),
+    CpuHeat(CpuHeat),
     NetworkView(NetworkView),
     DiskView(DiskView),
     Overlay,
@@ -218,6 +220,7 @@ fn main() -> Result<()> {
             refresh,
             time_range: TimeRange::load(),
             cpu_view: CpuView::load(),
+            cpu_heat: CpuHeat::load(),
             network_view: NetworkView::load(),
             disk_view: DiskView::load(),
             hidden_adapters: List::load(HIDDEN_ADAPTERS),
@@ -539,7 +542,7 @@ impl App {
             cpu: *cpu,
             cores,
             cpu_temperature: sensors.as_ref().and_then(|sensors| sensors.cpu),
-            board_temperature: sensors.as_ref().and_then(|sensors| sensors.board),
+            package_temperature: sensors.as_ref().and_then(|sensors| sensors.package),
             fans: self
                 .fans
                 .speeds(fans.iter().chain(hidden_fans))
@@ -723,6 +726,7 @@ impl App {
             }
             Action::TimeRange(choice) => choose(&mut self.time_range, choice),
             Action::CpuView(choice) => choose(&mut self.cpu_view, choice),
+            Action::CpuHeat(choice) => choose(&mut self.cpu_heat, choice),
             Action::NetworkView(choice) => choose(&mut self.network_view, choice),
             Action::DiskView(choice) => choose(&mut self.disk_view, choice),
             Action::Overlay => self.overlay.toggle(),

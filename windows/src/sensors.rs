@@ -1,4 +1,4 @@
-//! Temperature of CPU, mainboard and memory, and the speed of fans. Windows only hands them to a driver, so they come from a service with admin rights,
+//! Temperature of CPU and memory, and the speed of fans. Windows only hands them to a driver, so they come from a service with admin rights,
 //! windows/sensors, which the user sets up from the menu. The service writes to the registry, where NetMet reads.
 
 use crate::fans::Reported;
@@ -22,11 +22,12 @@ const MAXIMUM_AGE: u64 = 10_000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sensors {
-    /// In °C.
+    /// In °C. The average of the cores, or the only temperature that the processor has.
     pub cpu: Option<f64>,
-    pub board: Option<f64>,
-    /// Set if the mainboard does not say which of its sensors is the right one.
-    pub board_sensor: Option<String>,
+    /// The whole processor, which is as hot as its hottest spot.
+    pub package: Option<f64>,
+    /// Whether the processor tells the two apart.
+    pub has_package: bool,
     /// One for each memory module. None for a module without a sensor.
     pub memory: Vec<Option<f64>>,
     /// Only fans that have turned since the service started.
@@ -37,12 +38,28 @@ pub struct Sensors {
 pub fn read(before: Option<&Sensors>) -> Option<Sensors> {
     LOCAL_MACHINE.open(INSTALLED).ok()?;
     Some(match values() {
-        Some(sensors) => sensors.with_modules_of(before),
-        None => Sensors::default().with_modules_of(before).with_fans_of(before),
+        Some(sensors) => sensors.with_package_of(before).with_modules_of(before),
+        None => Sensors::default().with_package_of(before).with_modules_of(before).with_fans_of(before),
     })
 }
 
 impl Sensors {
+    /// From what the service calls the temperature of the CPU, and that of the cores.
+    fn with_cpu(mut self, package: Option<f64>, cores: Option<f64>) -> Self {
+        self.has_package = cores.is_some();
+        (self.cpu, self.package) = if self.has_package { (cores, package) } else { (package, None) };
+        self
+    }
+
+    /// While the cores say nothing, the value of the package must not pass for theirs.
+    fn with_package_of(mut self, before: Option<&Self>) -> Self {
+        if !self.has_package && before.is_some_and(|before| before.has_package) {
+            self.has_package = true;
+            self.package = self.cpu.take();
+        }
+        self
+    }
+
     /// Nobody swaps memory while the PC runs, so the modules keep their place while the service starts again.
     fn with_modules_of(mut self, before: Option<&Self>) -> Self {
         let modules = before.map_or(0, |before| before.memory.len());
@@ -73,14 +90,13 @@ fn values() -> Option<Sensors> {
     }
     // In tenths of a degree.
     let degrees = |name| key.get_u32(name).ok().map(|value| f64::from(value) / 10.0);
-    Some(Sensors {
-        cpu: degrees("Cpu"),
-        board: degrees("Mainboard"),
-        board_sensor: key.get_string("MainboardSensor").ok(),
+    let sensors = Sensors {
         // An older service does not write it.
         memory: key.get_multi_string("Memory").map(|texts| modules(&texts)).unwrap_or_default(),
         fans: key.get_multi_string("Fans").unwrap_or_default().iter().filter_map(|text| Reported::parse(text)).collect(),
-    })
+        ..Default::default()
+    };
+    Some(sensors.with_cpu(degrees("Cpu"), degrees("CpuCores")))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -121,7 +137,7 @@ fn setup() -> PathBuf {
 /// Asks first, then hands over to NetMetSensors.exe, for which Windows asks for admin rights.
 pub fn set_up(window: HWND) {
     let text = w!(
-        "Die Temperatur von CPU, Mainboard und RAM und die Drehzahl der Lüfter gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein:\n\n\
+        "Die Temperatur von CPU und RAM und die Drehzahl der Lüfter gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein:\n\n\
          • den Treiber PawnIO (Open Source)\n\
          • den Dienst „NetMet Sensoren“, der mit Systemrechten läuft\n\n\
          Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit wieder."
@@ -156,6 +172,19 @@ mod tests {
         assert_eq!(Sensors::default().with_modules_of(Some(&sensors)).memory, [None; 3]);
         assert_eq!(sensors.clone().with_modules_of(Some(&Sensors::default())), sensors);
         assert!(Sensors::default().with_modules_of(None).memory.is_empty());
+    }
+
+    #[test]
+    fn the_package_never_passes_for_the_cores() {
+        let values = |sensors: &Sensors| (sensors.cpu, sensors.package, sensors.has_package);
+        let both = Sensors::default().with_cpu(Some(61.0), Some(52.0));
+        assert_eq!(values(&both), (Some(52.0), Some(61.0), true));
+        // An older service, or a processor with a single temperature.
+        let single = Sensors::default().with_cpu(Some(61.0), None);
+        assert_eq!(values(&single), (Some(61.0), None, false));
+        assert_eq!(values(&single.clone().with_package_of(Some(&Sensors::default()))), values(&single));
+        assert_eq!(values(&single.with_package_of(Some(&both))), (None, Some(61.0), true));
+        assert_eq!(values(&Sensors::default().with_package_of(Some(&both))), (None, None, true));
     }
 
     #[test]

@@ -31,7 +31,6 @@ pub enum Device {
     Cpu,
     Gpu,
     Memory,
-    Board,
     Cooling,
     Power,
 }
@@ -44,13 +43,12 @@ impl Device {
             Self::Cpu => Segment::Cpu,
             Self::Gpu => Segment::Gpu,
             Self::Memory => Segment::Memory,
-            Self::Board => Segment::Board,
             Self::Cooling => Segment::Fans,
             Self::Power => Segment::Power,
         }
     }
 
-    /// None for mainboard and power, which have no color of their own.
+    /// None for power, which has no color of its own.
     pub fn color(self, colors: Colors, dark: bool) -> Option<u32> {
         let pick = |on_light, on_dark| if dark { on_dark } else { on_light };
         let own = match self {
@@ -60,7 +58,7 @@ impl Device {
             Self::Gpu => pick(0x0F7B0F, 0x5FD97A),
             Self::Memory => pick(0x8A2BC2, 0xC896FF),
             Self::Cooling => pick(0xC2255C, 0xFF8FB8),
-            Self::Board | Self::Power => return None,
+            Self::Power => return None,
         };
         let (primary, secondary) = colors.pair(dark);
         Some(match (colors, self) {
@@ -274,14 +272,14 @@ struct Values {
     network: Option<Vec<Value>>,
     disk: Option<Vec<Value>>,
     cpu: Option<Value>,
-    cpu_temperature: Option<Value>,
+    /// That of the cores and that of the package.
+    cpu_temperatures: Vec<Value>,
     gpu: Option<Value>,
     gpu_temperature: Option<Value>,
     video_memory: Option<Value>,
     memory: Option<Value>,
     /// One for each module.
     memory_temperatures: Vec<Value>,
-    board: Option<Value>,
     /// One for each fan that is switched on.
     fans: Vec<Value>,
     power: Option<(Icon, Value)>,
@@ -328,7 +326,13 @@ impl Values {
             // What is read comes out of the disk, what is written goes into it.
             disk: shows(Section::Disk).then(|| vec![disk(Icon::Up, |rate| rate.download), disk(Icon::Down, |rate| rate.upload)]),
             cpu: share(Section::Cpu, readings.cpu),
-            cpu_temperature: degrees(Section::CpuTemperature, sensors.and_then(|sensors| sensors.cpu)),
+            cpu_temperatures: [
+                degrees(Section::CpuTemperature, sensors.and_then(|sensors| sensors.cpu)),
+                degrees(Section::PackageTemperature, sensors.and_then(|sensors| sensors.package)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
             gpu: share(Section::Gpu, gpu.and_then(|gpu| gpu.load)),
             gpu_temperature: degrees(Section::GpuTemperature, gpu.and_then(|gpu| gpu.temperature)),
             video_memory: match look.video_memory {
@@ -342,7 +346,6 @@ impl Values {
                 .flat_map(|sensors| &sensors.memory)
                 .filter_map(|celsius| degrees(Section::MemoryTemperature, *celsius))
                 .collect(),
-            board: degrees(Section::BoardTemperature, sensors.and_then(|sensors| sensors.board)),
             fans: if shows(Section::Fans) {
                 let value = |fan: &Fan| {
                     let value = Value::new(fan.speed.map_or("– U/min".into(), |speed| formatter.speed(speed)), SPEED);
@@ -364,7 +367,7 @@ impl Values {
     }
 
     fn cpu_lines(&self) -> Option<Element> {
-        lines([&self.cpu, &self.cpu_temperature].map(|value| value.iter().cloned().collect()))
+        lines([self.cpu.iter().cloned().collect(), self.cpu_temperatures.clone()])
     }
 
     fn memory_lines(&self) -> Option<Element> {
@@ -409,8 +412,6 @@ impl Paint {
         match self.design {
             // One accent for everything.
             Design::Glass => Device::Cpu.color(self.colors, self.dark),
-            // Mainboard and memory share a tile.
-            Design::ColorTiles if device == Device::Board => Device::Memory.color(self.colors, self.dark),
             _ => device.color(self.colors, self.dark),
         }
         .unwrap_or(self.colors.pair(self.dark).0)
@@ -480,10 +481,7 @@ pub fn groups(readings: &Readings, look: &Look, formatter: &Formatter, dark: boo
         _ => icons_beside(&values, readings, look, &paint),
     };
     for group in &mut groups {
-        let tinted = matches!(design, Design::Tiles | Design::ColorTiles).then(|| group.device.color(look.colors, dark)).flatten();
-        // Memory and mainboard share a tile, also if only one of them is there.
-        let shared = design == Design::ColorTiles && group.device == Device::Board;
-        group.tint = if shared { Some(paint.device(Device::Board)) } else { tinted };
+        group.tint = matches!(design, Design::Tiles | Design::ColorTiles).then(|| group.device.color(look.colors, dark)).flatten();
         group.padding = match design {
             Design::Tiles if group.tint.is_some() => 7.0,
             Design::Tiles => 4.0,
@@ -557,7 +555,7 @@ fn bars(device: Device, values: &Values, readings: &Readings, paint: &Paint) -> 
     let shares = Shares::new(device, values, readings);
     let color = paint.device(device);
     if paint.design == Design::Glass {
-        // Memory may share its place with the mainboard.
+        // Memory changes so slowly that its bar would say little.
         return shares.load.filter(|_| device != Device::Memory).map(|load| (load, color)).into_iter().collect();
     }
     let is_load = device != Device::Memory;
@@ -568,8 +566,8 @@ fn bars(device: Device, values: &Values, readings: &Readings, paint: &Paint) -> 
 /// Two lines everywhere: an icon and below it all values.
 fn icons_above(values: &Values, look: &Look, paint: &Paint) -> Vec<Group> {
     let icon = |icon, device| Element::Icon(icon, SMALL_ICON, paint.icon(device));
-    let below = |shown: &[&Option<Value>]| -> Option<Element> {
-        let shown: Vec<_> = shown.iter().copied().flatten().cloned().map(Element::Value).collect();
+    let below = |load: &Option<Value>, temperatures: &[Value]| -> Option<Element> {
+        let shown: Vec<_> = load.iter().chain(temperatures).cloned().map(Element::Value).collect();
         (!shown.is_empty()).then_some(Element::Row(shown, CELL_GAP))
     };
     let rates = |rates: &Vec<Value>| Element::Row(rates.iter().cloned().map(Element::Value).collect(), 6.0);
@@ -586,11 +584,11 @@ fn icons_above(values: &Values, look: &Look, paint: &Paint) -> Vec<Group> {
     if let Some(disk) = &values.disk {
         add(Device::Disk, icon(Icon::Disk, Device::Disk), rates(disk));
     }
-    if let Some(below) = below(&[&values.cpu, &values.cpu_temperature]) {
+    if let Some(below) = below(&values.cpu, &values.cpu_temperatures) {
         add(Device::Cpu, icon(Icon::Cpu, Device::Cpu), below);
     }
     let gpu = icon(Icon::Gpu, Device::Gpu);
-    match (below(&[&values.gpu, &values.gpu_temperature]), &values.video_memory) {
+    match (below(&values.gpu, values.gpu_temperature.as_slice()), &values.video_memory) {
         (Some(below), Some(memory)) => add(Device::Gpu, row([gpu, Element::Value(memory.clone())]), below),
         (Some(below), None) => add(Device::Gpu, gpu, below),
         (None, Some(memory)) => add(Device::Gpu, gpu, Element::Value(memory.clone())),
@@ -599,9 +597,6 @@ fn icons_above(values: &Values, look: &Look, paint: &Paint) -> Vec<Group> {
     let memory: Vec<_> = values.memory.iter().chain(&values.memory_temperatures).cloned().map(Element::Value).collect();
     if !memory.is_empty() {
         add(Device::Memory, icon(Icon::Memory, Device::Memory), Element::Row(memory, CELL_GAP));
-    }
-    if let Some(board) = &values.board {
-        add(Device::Board, icon(Icon::Board, Device::Board), Element::Value(board.clone()));
     }
     match &values.fans[..] {
         [] => {}
@@ -649,12 +644,11 @@ fn icons_beside(values: &Values, readings: &Readings, look: &Look, paint: &Paint
     let ring_with_number = |share: Option<f64>, value: &Option<Value>, size, device| {
         value.as_ref().map(|value| ring(share.unwrap_or(0.0), device, 0.21, Inside::Number(value.number.clone(), size)))
     };
-    // In some designs, memory and mainboard are two lines of one group. Otherwise memory with temperatures looks like the processors.
-    let shares_group = matches!(design, Design::Icons | Design::Glass | Design::ColorTiles);
-    let has_lines = !values.memory_temperatures.is_empty() && !(shares_group && values.board.is_some());
+    // Memory with temperatures looks like the processors.
+    let has_lines = !values.memory_temperatures.is_empty();
     let memory_lines = if has_lines { values.memory_lines() } else { None };
     for (device, symbol, temperatures, text, load, video_memory) in [
-        (Device::Cpu, Icon::Cpu, values.cpu_temperature.as_slice(), values.cpu_lines(), &values.cpu, &None),
+        (Device::Cpu, Icon::Cpu, &values.cpu_temperatures[..], values.cpu_lines(), &values.cpu, &None),
         (Device::Gpu, Icon::Gpu, values.gpu_temperature.as_slice(), values.gpu_lines(), &values.gpu, &values.video_memory),
         (Device::Memory, Icon::Memory, &values.memory_temperatures, memory_lines, &values.memory, &None),
     ] {
@@ -686,30 +680,15 @@ fn icons_beside(values: &Values, readings: &Readings, look: &Look, paint: &Paint
         groups.push(Group::new(device, content));
     }
 
-    let memory = values.memory.iter().chain(&values.memory_temperatures).filter(|_| !has_lines).collect();
-    let small = [(Device::Memory, Icon::Memory, memory), (Device::Board, Icon::Board, values.board.iter().collect::<Vec<_>>())];
-    let small = small.into_iter().filter(|(_, _, shown)| !shown.is_empty());
+    // In some designs, everything has its icon on the left.
+    let is_beside = matches!(design, Design::Icons | Design::Glass | Design::ColorTiles);
+    let memory = values.memory.iter().filter(|_| !has_lines).map(|value| (Device::Memory, Icon::Memory, value));
     let fans = values.fan_lines(|symbol| icon(symbol, LARGE_ICON, Device::Cooling)).map(|lines| Group::new(Device::Cooling, lines));
-    if shares_group {
-        let small: Vec<_> = small.collect();
-        let size = if small.len() == 1 { LARGE_ICON } else { SMALL_ICON };
-        let line = |(device, symbol, shown): &(Device, Icon, Vec<&Value>)| {
-            let shown = shown.iter().map(|value| Element::Value((*value).clone())).collect();
-            row([icon(*symbol, size, *device), Element::Row(shown, CELL_GAP)])
-        };
-        if let Some(first) = small.first() {
-            let segments = small.iter().map(|small| small.0.segment()).collect();
-            groups.push(Group { segments, ..Group::new(first.0, Element::Column(small.iter().map(line).collect(), false)) });
+    for (device, symbol, value) in memory.chain(values.power.iter().map(|(icon, value)| (Device::Power, *icon, value))) {
+        if is_beside {
+            groups.push(Group::new(device, row([icon(symbol, LARGE_ICON, device), Element::Value(value.clone())])));
+            continue;
         }
-        groups.extend(fans);
-        if let Some((symbol, value)) = &values.power {
-            groups.push(Group::new(Device::Power, row([icon(*symbol, LARGE_ICON, Device::Power), Element::Value(value.clone())])));
-        }
-        return groups;
-    }
-    // Here, each of them is one value.
-    let small = small.flat_map(|(device, icon, shown)| shown.into_iter().map(move |value| (device, icon, value)));
-    for (device, symbol, value) in small.chain(values.power.iter().map(|(icon, value)| (Device::Power, *icon, value))) {
         let share = Shares::new(device, values, readings).load;
         let content = match (design, share) {
             (Design::Segments, Some(share)) => row([Element::Meter(share), above(symbol, Element::Value(value.clone()), device)]),
@@ -776,7 +755,7 @@ mod tests {
             for graph in [Graph::Off, Graph::Area] {
                 let groups = all(&readings, &Look { graph, ..everything(*design) });
                 let text = groups.iter().map(|group| texts(&group.content)).collect::<Vec<_>>().join(" ");
-                for value in ["62°", "48°", "41°", "43°", "34°", "2.850", "1.180", "8,4W"] {
+                for value in ["62°", "68°", "48°", "41°", "43°", "2.850", "1.180", "8,4W"] {
                     assert_eq!(text.matches(value).count(), 1, "{title}: {value} in {text}");
                 }
                 for (value, in_ring) in [("12%", "(12)"), ("34%", "(34)"), ("3,0GB", "(3,0)"), ("63%", "(63)")] {
@@ -784,10 +763,10 @@ mod tests {
                     assert_eq!(text.matches(value).count(), 1, "{title}: {value} in {text}");
                 }
                 // One icon each. The globe stands in for the graph, except where there are curves.
-                let mut expected = vec![Disk, Cpu, Gpu, Memory, Board, Bolt];
+                let mut expected = vec![Disk, Cpu, Gpu, Memory, Bolt];
                 // The fans have small ones in front of their values.
                 if *design == Design::IconsAbove {
-                    expected.insert(5, Fan);
+                    expected.insert(4, Fan);
                 }
                 if graph == Graph::Off && *design != Design::Tiles {
                     expected.insert(0, Net);
@@ -837,15 +816,20 @@ mod tests {
     }
 
     #[test]
-    fn memory_and_mainboard_can_share_a_place() {
-        let readings = readings(None);
-        let sections = vec![Section::Memory, Section::BoardTemperature];
-        let shared = Look { design: Design::ColorTiles, ..look(sections.clone()) };
-        assert_eq!(shown(&readings, &shared), [(Device::Memory, "63%|34°".into())]);
-        let alone = Look { design: Design::ColorTiles, ..look(vec![Section::BoardTemperature]) };
-        assert_eq!(all(&readings, &alone)[0].tint, all(&readings, &shared)[0].tint);
-        let apart = Look { design: Design::Underline, ..look(sections) };
-        assert_eq!(shown(&readings, &apart), [(Device::Memory, "63%".into()), (Device::Board, "34°".into())]);
+    fn the_cpu_shows_one_temperature_or_both() {
+        use Section::*;
+        let mut readings = readings(None);
+        for (sections, with_sensor, without) in [
+            (&[Cpu, CpuTemperature, PackageTemperature][..], "12%|62° 68°", "12%|62°"),
+            (&[CpuTemperature, PackageTemperature], "62° 68°", "62°"),
+            (&[Cpu, PackageTemperature], "12%|68°", "12%"),
+        ] {
+            let look = Look { design: Design::Tiles, ..look(sections.to_vec()) };
+            readings.sensors.as_mut().unwrap().has_package = true;
+            assert_eq!(shown(&readings, &look), [(Device::Cpu, with_sensor.into())]);
+            readings.sensors.as_mut().unwrap().has_package = false;
+            assert_eq!(shown(&readings, &look), [(Device::Cpu, without.into())]);
+        }
     }
 
     #[test]
@@ -928,7 +912,7 @@ mod tests {
                 readings.sensors = Some(Sensors { cpu: Some(celsius), ..Default::default() });
                 let look = Look { temperature, ..look(vec![Section::CpuTemperature]) };
                 let values = Values::new(&readings, &look, &Formatter { decimal: ",".into() }, Units::Full);
-                assert_eq!(values.cpu_temperature.unwrap().heat, heat, "{celsius}");
+                assert_eq!(values.cpu_temperatures[0].heat, heat, "{celsius}");
             }
         }
     }

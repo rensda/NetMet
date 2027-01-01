@@ -809,7 +809,7 @@ try {
         OpenPanel tab:cpu
         WaitFor 'The panel shows that the service is set up' 5 { (Item sensors) -and (IsOn (Item sensors)) }
         ClosePanel
-        # A virtual machine has no memory modules and no fans, so this takes the place of the service.
+        # A virtual machine has no thermometers and no fans, so this takes the place of the service.
         Stop-Service NetMetSensors
         [void](New-Item $values -Force)
         Set-ItemProperty $values Memory ([string[]]('413', '-', '380', '425')) -Type MultiString
@@ -821,6 +821,21 @@ try {
         Assert ((Item 'value:Riegel 2').Current.Name -match 'kein Messwert') 'A memory module without a sensor has none'
         Measured
         PanelScreenshot panel-memory-modules
+        Set-ItemProperty $values Cpu 612 -Type DWord
+        Measured
+        ClickItem tab:cpu
+        WaitFor 'A single temperature needs no choice' 10 { Measured; (Item value:Temperatur) -and (Item value:Temperatur).Current.Name -match '61 °C' -and -not (Item heat:package) }
+        Set-ItemProperty $values CpuCores 523 -Type DWord
+        WaitFor 'The panel shows both temperatures of the CPU' 10 { Measured; (Item 'value:CPU Package') -and (Item 'value:CPU Package').Current.Name -match '61 °C' -and (Item value:CPU).Current.Name -match '52 °C' }
+        Assert (IsOn (Item heat:cpu)) 'At first the chart shows the temperature of the cores'
+        Measured
+        ClickItem heat:package
+        WaitFor 'NetMet remembers the temperature' 5 { Measured; (Value $settings cpuHeat) -eq 'package' }
+        WaitFor 'The chart shows the temperature of the package' 5 { Measured; (Item extremes).Current.Name -match 'Package: Minimum 61 °C, Maximum 61 °C' }
+        Measured
+        PanelScreenshot panel-cpu-package
+        ClickItem heat:cpu
+        WaitFor 'The chart shows the temperature of the cores again' 5 { Measured; (Value $settings cpuHeat) -eq 'cpu' }
         $fans = "/lpc/test/fan/0`tAIO Pump`t2850", "/lpc/test/fan/1`tCPU Fan`t1180", "/lpc/test/fan/2`tSystem Fan #1`t-"
         Set-ItemProperty $values Fans ([string[]]$fans) -Type MultiString
         Measured
@@ -863,7 +878,7 @@ try {
         ClosePanel
     }
     CloseNetMet
-    Set-ItemProperty $settings shownSections ([string[]]('disk', 'gpu', 'videoMemory', 'cpuTemperature', 'gpuTemperature', 'boardTemperature')) -Type MultiString
+    Set-ItemProperty $settings shownSections ([string[]]('disk', 'gpu', 'videoMemory', 'cpuTemperature', 'gpuTemperature', 'packageTemperature')) -Type MultiString
     Set-ItemProperty $settings temperatureUnit fahrenheit
     Start-Process $exe
     WaitFor 'NetMet is visible with all values' 30 { DisplayIsVisible }
