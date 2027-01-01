@@ -261,10 +261,14 @@ struct PanelScene {
     // MARK: Chart
 
     /// `addition` is gray and stands next to the title.
-    func head(_ title: String, _ addition: String, limit: CGFloat) {
+    /// With something in between it starts at `start`, and only if there is enough space.
+    func head(_ title: String, _ addition: String, limit: CGFloat, start: CGFloat? = nil) {
         let baseline = PanelFont.baseline(PanelFont.title, top: 14, height: 24)
-        let x = Self.margin + canvas.text(title, x: Self.margin, baseline: baseline, PanelFont.title, PanelColor.text) + 8
-        canvas.text(addition, x: x, baseline: baseline, PanelFont.text, PanelColor.dim, limit: limit - x)
+        let end = Self.margin + canvas.text(title, x: Self.margin, baseline: baseline, PanelFont.title, PanelColor.text)
+        let x = start ?? end + 8
+        if start == nil || PanelCanvas.width(addition, PanelFont.text) <= limit - x {
+            canvas.text(addition, x: x, baseline: baseline, PanelFont.text, PanelColor.dim, limit: limit - x)
+        }
         canvas.add(PanelItem(id: "title", role: .text, frame: NSRect(x: Self.margin, y: 14, width: 300, height: 24), label: addition.isEmpty ? title : "\(title), \(addition)"))
     }
 
@@ -273,6 +277,7 @@ struct PanelScene {
         canvas.fill(NSRect(x: 0, y: layout.chartHeight - 1, width: layout.width, height: 1), PanelColor.border)
         head()
         if state.showsCores { return cores() }
+        if state.showsQuality { return quality() }
         canvas.shifted(y: Self.headHeight) { plot() }
     }
 
@@ -284,8 +289,10 @@ struct PanelScene {
         func start(_ title: String, right: CGFloat) -> CGFloat { right - 17 - PanelCanvas.width(title, PanelFont.text) - 22 }
         // Both light up 8 points beyond their ends, with 12 points in between.
         let rangeRight = start(rate.name, right: layout.width - Self.margin) - 28
-        head(state.device.title, state.subtitle(of: state.device), limit: start(range.name, right: rangeRight) - 16)
+        head(state.device.title, state.subtitle(of: state.device), limit: start(range.name, right: rangeRight) - 16,
+             start: state.device == .network ? networkViewsEnd + 12 : nil)
         if state.device == .cpu { cpuViews() }
+        if state.device == .network { networkViews() }
         dropDown(.timeRange, range.name, right: rangeRight, y: 13, icon: .history)
         dropDown(.refreshRate, rate.name, right: layout.width - Self.margin, y: 13, icon: .timer)
     }
@@ -315,7 +322,7 @@ struct PanelScene {
             let places = state.cooling
             return places.tiles.reduce(places.list) { $0.union($1) }.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll)
         }
-        if state.showsCores { return PanelCores.frame(in: state.layout).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
+        if state.showsCores || state.showsQuality { return PanelCores.frame(in: state.layout).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
         return PanelPlot(hasRightAxis: PanelChart(state.device, state).right != nil, layout: state.layout).frame.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll + headHeight)
     }
 
@@ -390,6 +397,7 @@ struct PanelScene {
                 canvas.circle(point, diameter: 7, fill: color)
             }
         }
+        if state.device == .network, !state.isConnected { noConnection(in: plot.frame.offsetBy(dx: 0, dy: -14)) }
         if let marked { readout(chart, marked, plot: plot, color: color) }
 
         let summary = state.lines(of: state.device).map { "\($0.name) \($0.value?.text ?? "")" }.joined(separator: ", ")

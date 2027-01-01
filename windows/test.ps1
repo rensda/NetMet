@@ -563,6 +563,23 @@ try {
     WaitFor 'The chart shows the whole CPU again' 5 { (Value $settings cpuView) -eq 'total' -and -not (Item core:1) }
     ClosePanel
 
+    Step 'Quality of the network'
+    OpenPanel tab:network
+    Assert (IsOn (Item view:bandwidth)) 'At first the chart shows the bandwidth'
+    ClickItem view:quality
+    WaitFor 'NetMet remembers the view of the network' 5 { (Value $settings networkView) -eq 'quality' }
+    $script:links = @()
+    WaitFor 'Every adapter has its values' 5 {
+        $all = [Windows.Automation.AutomationElement]::FromHandle((Panel)).FindAll('Children', [Windows.Automation.Condition]::TrueCondition)
+        $script:links = @($all | Where-Object { $_.Current.AutomationId -match '^(link:|no-link)' } | ForEach-Object { $_.Current.Name })
+        $script:links -match '^Paketverlust: [\d<]' -or $script:links -eq 'Kein Netzwerkadapter verbunden'
+    }
+    $script:links
+    PanelScreenshot panel-quality
+    ClickItem view:bandwidth
+    WaitFor 'The chart shows the bandwidth again' 5 { (Value $settings networkView) -eq 'bandwidth' -and (Item extremes) }
+    ClosePanel
+
     Step 'Size of the panel'
     OpenPanel tab:cpu
     $standard = Bounds (Panel)

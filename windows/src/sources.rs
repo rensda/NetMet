@@ -1,12 +1,13 @@
 //! Reads the raw values from Windows.
 
+use crate::links::{Packets, Wifi};
 use crate::measure::{ByteCounters, Memory, Power, Ticks};
 use std::ffi::c_void;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_ListW, CR_SUCCESS,
 };
 use windows::Win32::Foundation::{FILETIME, HANDLE, NTSTATUS, WIN32_ERROR};
-use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
+use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, IF_TYPE_IEEE80211, MIB_IF_ROW2, MIB_IF_TABLE2};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Storage::FileSystem::{
     BusTypeFileBackedVirtual, BusTypeVirtual, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW,
@@ -29,6 +30,7 @@ use windows::core::{HSTRING, Owned};
 /// From winioctl.h, missing in the `windows` crate.
 const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x56_0000;
 
+#[derive(Default)]
 pub struct Adapter {
     /// Stays the same across restarts.
     pub id: String,
@@ -37,6 +39,12 @@ pub struct Adapter {
     pub description: String,
     pub is_connected: bool,
     pub counters: ByteCounters,
+    pub packets: Packets,
+    /// What was negotiated, in bits per second. None without a connection.
+    pub receive_speed: Option<u64>,
+    pub send_speed: Option<u64>,
+    /// None for an adapter with a cable. Windows has to be asked separately for its values.
+    pub wifi: Option<Wifi>,
 }
 
 /// Every physical network adapter. VPN tunnels and virtual switches are left out
@@ -64,12 +72,26 @@ fn is_physical(row: &MIB_IF_ROW2) -> bool {
 
 fn adapter(row: &MIB_IF_ROW2) -> Adapter {
     let text = |text: &[u16]| String::from_utf16_lossy(text.split(|unit| *unit == 0).next().unwrap_or_default());
+    let is_connected = row.OperStatus == IfOperStatusUp;
+    // Windows writes the highest number if it does not know the speed.
+    let speed = |bits: u64| Some(bits).filter(|bits| is_connected && ![0, u64::MAX].contains(bits));
     Adapter {
         id: format!("{:?}", row.InterfaceGuid),
         name: text(&row.Alias),
         description: text(&row.Description),
-        is_connected: row.OperStatus == IfOperStatusUp,
+        is_connected,
         counters: ByteCounters { received: row.InOctets, sent: row.OutOctets },
+        packets: Packets {
+            received: row.InUcastPkts.saturating_add(row.InNUcastPkts),
+            sent: row.OutUcastPkts.saturating_add(row.OutNUcastPkts),
+            received_lost: row.InDiscards,
+            sent_lost: row.OutDiscards,
+            received_errors: row.InErrors,
+            sent_errors: row.OutErrors,
+        },
+        receive_speed: speed(row.ReceiveLinkSpeed),
+        send_speed: speed(row.TransmitLinkSpeed),
+        wifi: (row.Type == IF_TYPE_IEEE80211).then(|| Wifi { id: row.InterfaceGuid, ..Default::default() }),
     }
 }
 
