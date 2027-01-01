@@ -74,6 +74,13 @@ final class StatusImageTests: XCTestCase {
         }
     }
 
+    func testTheWidthStaysInEnglish() {
+        Language.shown = .english
+        defer { Language.shown = .german }
+        testWidthOfTheNewerSectionsDoesNotDependOnTheNumbers()
+        testWidthDoesNotDependOnTheNumbersInAnySizeAndWeight()
+    }
+
     func testLargerSizesAreWider() {
         let widths = FontSize.allCases.map { image(graph: .off, size: $0).size.width }
         XCTAssertEqual(widths, widths.sorted())

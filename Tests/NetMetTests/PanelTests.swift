@@ -78,6 +78,7 @@ final class PanelSceneTests: XCTestCase {
         state.settings.refreshRate = .one
         state.settings.timeRange = .one
         state.settings.cpuView = .total
+        state.settings.language = .automatic
         state.settings.sections = Set(Section.allCases).subtracting([.power, .fans])
         state.settings.fans = FanSettings()
         state.adapters = [PanelSource(id: "en0", name: "WLAN", detail: "en0"), PanelSource(id: "en5", name: "Thunderbolt Ethernet", detail: "en5")]
@@ -100,21 +101,23 @@ final class PanelSceneTests: XCTestCase {
             sample.fans = (0..<count).map { fan in fan == 1 && sample.time < 20 ? 0 : base + 420 * Double(fan) }
             state.history.append(sample)
         }
-        state.readings.fans = (0..<count).map { Fan(id: "F\($0)", name: count == 1 ? "Lüfter" : "Lüfter \($0 + 1)", rpm: state.history.samples.last?.fans[$0]) }
+        state.readings.fans = (0..<count).map { Fan(id: "F\($0)", name: count == 1 ? Fan.single : tr("Lüfter {}", $0 + 1), rpm: state.history.samples.last?.fans[$0]) }
         state.device = .cooling
         state.settings.fans.shown = ["F0", "F1"]
         state.settings.sections.insert(.fans)
         return state
     }
 
-    private static func look(_ state: PanelState) -> StatusImage {
+    static func look(_ state: PanelState) -> StatusImage {
         let settings = state.settings
         return StatusImage(readings: state.readings, sections: settings.sections, order: state.order, design: settings.design, icons: settings.icons, layout: settings.layout,
                            graph: settings.graph, colors: settings.colors, font: settings.font, size: settings.size, weight: settings.weight, fans: settings.fans)
     }
 
+    private static var longestKeys: String { tr("{} (nicht verfügbar)", "⌃⌥⇧⌘" + tr("Leertaste")) }
+
     /// Everything that looks different, by the name of its picture.
-    private static func states() -> [(name: String, state: PanelState)] {
+    static func states() -> [(name: String, state: PanelState)] {
         var states: [(String, PanelState)] = []
         func add(_ name: String, _ change: (inout PanelState) -> Void) {
             var state = demo()
@@ -314,7 +317,7 @@ final class PanelSceneTests: XCTestCase {
         add("overlay-off") { state in
             state.page = .overlay
             state.isOverlayOn = false
-            state.shortcut = "⌃⌥⇧⌘Leertaste (nicht verfügbar)"
+            state.shortcut = longestKeys
         }
         add("overlay-recording") { state in
             state.page = .overlay
@@ -323,9 +326,38 @@ final class PanelSceneTests: XCTestCase {
         // The longest text next to the longest keys.
         add("overlay-refused") { state in
             state.page = .overlay
-            state.recording = PanelState.Recording(keys: "⌃⌥⇧⌘Leertaste (nicht verfügbar)", hint: ShortcutRecording.refusedHint)
+            state.recording = PanelState.Recording(keys: longestKeys, hint: ShortcutRecording.refusedHint)
         }
         return states
+    }
+
+    /// What hardly any Mac shows. Nothing in here gets saved as a picture.
+    static func rare() -> [(name: String, state: PanelState)] {
+        func state(_ name: String, _ device: PanelDevice, _ change: (inout PanelState) -> Void) -> (name: String, state: PanelState) {
+            var state = demo()
+            state.device = device
+            change(&state)
+            return (name: name, state: state)
+        }
+        func power(_ battery: Double, _ time: BatteryReading.Time?) -> PowerReading {
+            PowerReading(system: 20.5, input: 12.3, battery: battery, adapterRating: 140, isConnected: true,
+                         condition: BatteryReading(wear: BatteryWear(capacity: 1, cycles: 1234), time: time))
+        }
+        return [
+            state("power-from-battery", .power) { $0.readings.power = power(-12.3, .left(1222)) },
+            state("power-not-charging", .power) { $0.readings.power = power(0, nil) },
+            state("power-missing", .power) { $0.readings.power = PowerReading() },
+            state("gpu-hot", .gpu) {
+                $0.settings.temperatureUnit = .fahrenheit
+                $0.readings.temperatures.gpu = 104
+            },
+            state("disk-none", .disk) { $0.disks = [] },
+            state("disk-off", .disk) { $0.disks = $0.disks.map { PanelSource(id: $0.id, name: $0.name, detail: $0.detail, isOn: false) } },
+            state("disk-many", .disk) { $0.disks.append(PanelSource(id: "3", name: "Backup")) },
+            state("network-many", .network) { $0.adapters.append(PanelSource(id: "en7", name: "iPhone USB")) },
+            state("network-disconnected", .network) { $0.adapters = [PanelSource(id: "en0", name: "WLAN", detail: "en0", isConnected: false)] },
+            state("network-none", .network) { $0.adapters = [] },
+        ]
     }
 
     /// The same at other sizes. Nothing in here gets saved as a picture.
@@ -383,6 +415,15 @@ final class PanelSceneTests: XCTestCase {
         for (name, state) in Self.states() {
             for isDark in [false, true] { pictures.append((name: name, isDark: isDark, state: state)) }
         }
+        try save(pictures, in: folder)
+        // Only the main ones, because every picture goes through the log.
+        Language.shown = .english
+        defer { Language.shown = .german }
+        let pages = Set(PanelDevice.allCases.map(\.rawValue) + PanelPage.allCases.map(\.rawValue))
+        try save(Self.states().filter { pages.contains($0.name) }.map { (name: $0.name, isDark: false, state: $0.state) }, in: folder, suffix: "-en")
+    }
+
+    private func save(_ pictures: [(name: String, isDark: Bool, state: PanelState)], in folder: URL?, suffix: String = "") throws {
         for (name, isDark, state) in pictures {
             let bitmap = try draw(state, dark: isDark).bitmap
             // The middle of the left edge is inside of the panel, the corner only if it fills the screen.
@@ -390,13 +431,13 @@ final class PanelSceneTests: XCTestCase {
             XCTAssertEqual(bitmap.colorAt(x: 0, y: 0)?.alphaComponent ?? 0.5, state.isMaximized ? 1 : 0, accuracy: 0.01, name)
             guard let folder else { continue }
             let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-            try png.write(to: folder.appendingPathComponent("\(name)-\(isDark ? "dark" : "light").png"))
+            try png.write(to: folder.appendingPathComponent("\(name)-\(isDark ? "dark" : "light")\(suffix).png"))
         }
     }
 
     /// No text is cut off, runs out of the panel or covers another one.
     func testEveryTextHasItsSpace() {
-        for (name, state) in Self.states() + Self.resized() {
+        for (name, state) in Self.states() + Self.rare() + Self.resized() {
             let canvas = PanelCanvas(context: nil)
             PanelScene(state: state, canvas: canvas).draw()
             let whole = NSRect(x: 1, y: 1, width: state.size.width - 2, height: state.size.height - 2)
@@ -476,6 +517,16 @@ final class PanelSceneTests: XCTestCase {
         }
     }
 
+    func testEnglishFitsAsWell() throws {
+        Language.shown = .english
+        defer { Language.shown = .german }
+        testEveryTextHasItsSpace()
+        try testExtremesFitAboveTheGrid()
+        testGroupsStayInsideTheirCells()
+        testNothingToClickOverlaps()
+        testEverythingHasANameAndIsUnique()
+    }
+
     func testChartsGrowWithThePanel() throws {
         var state = Self.demo()
         for change in [{ _ in }, { $0.device = .cpu }, { $0.settings.cpuView = .cores }] as [(inout PanelState) -> Void] {
@@ -553,6 +604,7 @@ final class PanelSceneTests: XCTestCase {
         expected.formUnion(TimeRange.allCases.map { PanelChoice.timeRange($0).id })
         expected.formUnion(RefreshRate.allCases.map { PanelChoice.refreshRate($0).id })
         expected.formUnion(CPUView.allCases.map { PanelChoice.cpuView($0).id })
+        expected.formUnion(LanguageChoice.allCases.map { PanelChoice.language($0).id })
         XCTAssertEqual(choices, expected)
         XCTAssertEqual(sections, Set(Section.allCases.map(\.rawValue)))
     }
@@ -1128,6 +1180,20 @@ final class PanelViewTests: XCTestCase {
         XCTAssertNil(view.state.shortcut)
         XCTAssertEqual(view.state.shortcutHint, ShortcutRecording.removedHint)
         XCTAssertFalse(isRegistered())
+    }
+
+    func testAnotherLanguageReplacesEveryText() throws {
+        let elements = try XCTUnwrap(view.accessibilityChildren() as? [NSAccessibilityElement])
+        let quit = try XCTUnwrap(elements.first { $0.accessibilityIdentifier() == "quit" })
+        XCTAssertEqual(quit.accessibilityLabel(), "NetMet beenden")
+        try click("page.system")
+        try click("language.english")
+        XCTAssertEqual(actions.last, .choose(.language(.english)))
+        // What the app does then.
+        Language.shown = .english
+        defer { Language.shown = .german }
+        view.updateTexts()
+        XCTAssertEqual(quit.accessibilityLabel(), "Quit NetMet")
     }
 
     func testVoiceOverFindsAndPressesEverything() throws {
