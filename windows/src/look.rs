@@ -481,22 +481,27 @@ impl Look {
     /// Hides or shows a fan. `shown` are those that the taskbar shows now, `all` those of this device. With the last one, the
     /// section goes as well.
     pub fn toggle_fan(&mut self, id: &str, shown: &[String], all: &[String], present: &[Section]) {
+        let fans = self.fans_with(id, shown, all);
+        if let Some(fans) = &fans {
+            self.fans = fans.clone();
+            self.fans.save(SHOWN_FANS);
+        }
+        if self.shows(Section::Fans) != fans.is_some() {
+            self.toggle(Section::Fans, present);
+        }
+    }
+
+    /// The chosen fans after this one was switched, None if none of this device is left.
+    fn fans_with(&self, id: &str, shown: &[String], all: &[String]) -> Option<List> {
         let mut chosen = shown.to_vec();
         if chosen.iter().any(|other| other == id) {
             chosen.retain(|other| other != id);
         } else {
             chosen.push(id.into());
         }
-        if chosen.is_empty() {
-            return self.toggle(Section::Fans, present);
-        }
         // Those that are not there at the moment come back as they were.
-        chosen.extend(self.fans.0.iter().filter(|other| !all.contains(other)).cloned());
-        self.fans = List(chosen);
-        self.fans.save(SHOWN_FANS);
-        if !self.shows(Section::Fans) {
-            self.toggle(Section::Fans, present);
-        }
+        let absent = self.fans.0.iter().filter(|other| !all.contains(other)).cloned();
+        (!chosen.is_empty()).then(|| List(chosen.into_iter().chain(absent).collect()))
     }
 }
 
@@ -542,18 +547,14 @@ mod tests {
     fn fans_are_chosen_one_by_one() {
         let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
         let all = ids(&["pump", "cpu", "case"]);
-        let present = [Section::Network, Section::Fans];
-        let mut look = crate::draw::tests::look(vec![Section::Network]);
-        look.toggle_fan("case", &[], &all, &present);
-        assert!(look.shows(Section::Fans) && look.fans.0 == ["case"]);
-        look.fans.0.push("gone".into());
-        look.toggle_fan("cpu", &ids(&["case"]), &all, &present);
-        assert_eq!(look.fans.0, ["case", "cpu", "gone"]);
-        look.toggle_fan("case", &ids(&["case"]), &all, &present);
-        assert!(!look.shows(Section::Fans), "the last one takes the section with it");
-        look = crate::draw::tests::look(vec![Section::Fans]);
-        look.toggle_fan("cpu", &ids(&["cpu"]), &all, &present);
-        assert!(look.shows(Section::Fans), "something has to stay in the taskbar");
+        let mut look = crate::draw::tests::look(vec![Section::Fans]);
+        look.fans = List(ids(&["case", "gone"]));
+        // This must not store anything, or NetMet on this device would change.
+        let after = |id: &str, shown: &[&str]| look.fans_with(id, &ids(shown), &all).map(|fans| fans.0);
+        assert_eq!(after("case", &[]), Some(ids(&["case", "gone"])));
+        assert_eq!(after("cpu", &["case"]), Some(ids(&["case", "cpu", "gone"])));
+        assert_eq!(after("case", &["case", "cpu"]), Some(ids(&["cpu", "gone"])));
+        assert_eq!(after("case", &["case"]), None, "the last one takes the section with it");
     }
 
     #[test]
