@@ -154,6 +154,21 @@ Riegel {} = Module {}
 Kein Riegel erkannt = No module found
 Sensor „{}“ = Sensor “{}”
 
+# Condition of the drives
+Durchsatz = Throughput
+Verschleiß = Wear
+Geschrieben = Written
+0 bis 100 °C = 0 to 100 °C
+32 bis 212 °F = 32 to 212 °F
+{} weitere Laufwerke = {} more drives
+{}: {}, Verschleiß {}, geschrieben {} = {}: {}, wear {}, written {}
+, Warnung: {} = , warning: {}
+nur noch lesbar = read-only
+nicht mehr zuverlässig = no longer reliable
+Reserve fast verbraucht = spare almost used up
+Puffer bei Stromausfall ungesichert = cache unprotected in a power failure
+Die wärmste von {} SSDs. {} = The warmest of {} SSDs. {}
+
 # Chart
 Gesamt = Total
 Kerne = Cores

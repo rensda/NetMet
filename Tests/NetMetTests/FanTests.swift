@@ -138,6 +138,22 @@ final class CoolingTests: XCTestCase {
         XCTAssertEqual(state.summary(of: .cooling).map(\.text), ["62°", "kein Messwert"])
     }
 
+    func testTheWarmestDriveIsNextToTheOthers() {
+        var state = PanelState(locale: Locale(identifier: "de_DE"))
+        state.readings.drives = [DriveHealth(id: "1", temperature: 40), DriveHealth(id: "2", temperature: 50)]
+        state.history.append(PanelSample(time: 1, drives: [40, 50]))
+        XCTAssertEqual(state.thermometers, [.disk])
+        XCTAssertEqual(state.temperature(of: .disk, in: PanelSample(time: 1, drives: [60, 50, nil])), 60)
+        XCTAssertNil(state.temperature(of: .disk, in: PanelSample(time: 1, drives: [nil])))
+        // Drives alone are no reason for this tab.
+        XCTAssertFalse(state.devices.contains(.cooling))
+        XCTAssertEqual(state.subtitle(of: .cooling), "Temperatur und Drehzahl")
+        var history = PanelHistory(range: .sixty)
+        let samples: [[Double?]] = [[40], [42, 50], [nil, 52]]
+        for (index, drives) in samples.enumerated() { history.append(PanelSample(time: Double(index), drives: drives)) }
+        XCTAssertEqual(history.shown(in: .sixty).samples.map(\.drives), [[41, 50], [nil, 52]])
+    }
+
     func testAHiddenFanKeepsItsHistory() {
         var state = PanelState(locale: Locale(identifier: "de_DE"))
         state.settings.sections = [.network]
@@ -167,7 +183,7 @@ final class CoolingTests: XCTestCase {
     func testEveryFanHasARow() {
         for size in [PanelScene.size, NSSize(width: 640, height: 400), NSSize(width: 1900, height: 1050)] {
             let layout = PanelLayout(size: size, sources: 0)
-            for temperatures in 0...2 {
+            for temperatures in 0...3 {
                 for fans in 1...12 {
                     let places = PanelCooling(temperatures: temperatures, fans: fans, in: layout)
                     let name = "\(size) \(temperatures) \(fans)"

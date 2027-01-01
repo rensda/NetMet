@@ -507,6 +507,7 @@ impl App {
                 panel.state.show(Page::Device(Device::Cpu));
             }
             self.read_gpu_sensors();
+            self.drives.read(&self.disks, self.last_refresh);
         }
     }
 
@@ -519,6 +520,8 @@ impl App {
             formatter: &self.formatter,
             refresh: self.refresh,
             cpu_view: self.cpu_view,
+            disk_view: self.disk_view,
+            drives: &self.drives,
             has_threads: self.has_threads,
             adapters: &self.adapters,
             hidden_adapters: &self.hidden_adapters,
