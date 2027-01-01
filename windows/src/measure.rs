@@ -353,6 +353,11 @@ pub fn percent(share: f64) -> String {
     format!("{} %", (share * 100.0).round())
 }
 
+/// In whole frames per second, for example "144 FPS".
+pub fn frame_rate(rate: f64) -> String {
+    format!("{} FPS", rate.round())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,6 +377,11 @@ mod tests {
             ["steht", "steht", "820 U/min", "1,180 U/min", "2,050 U/min", "12,005 U/min"]
         );
         assert_eq!(Formatter { decimal: ",".into() }.speed(1180.0), "1.180 U/min");
+    }
+
+    #[test]
+    fn frame_rates_are_whole_numbers() {
+        assert_eq!([0.0, 59.5, 143.7].map(frame_rate), ["0 FPS", "60 FPS", "144 FPS"]);
     }
 
     #[test]

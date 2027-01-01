@@ -15,8 +15,10 @@ use windows_registry::LOCAL_MACHINE;
 
 /// The version of the service that comes with this NetMet. It only changes when the service does, because replacing it needs admin rights.
 const VERSION: &str = include_str!("../sensors/version.txt");
+/// The first version of the service that counts frames, see frames.rs.
+const COUNTS_FRAMES: &str = "1.0.8";
 const PROGRAM: &str = "NetMetSensors.exe";
-const VALUES: &str = r"SOFTWARE\NetMet\Sensors";
+pub const VALUES: &str = r"SOFTWARE\NetMet\Sensors";
 const INSTALLED: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\NetMetSensors";
 /// In milliseconds. The service writes every two seconds.
 const MAXIMUM_AGE: u64 = 10_000;
@@ -33,15 +35,22 @@ pub struct Sensors {
     pub memory: Vec<Option<f64>>,
     /// Only fans that have turned since the service started.
     pub fans: Vec<Reported>,
+    /// Whether the service is new enough to count frames. It is, also while it says nothing.
+    pub counts_frames: bool,
 }
 
 /// None if the service is not set up. Without a recent reading, the values are missing.
 pub fn read(before: Option<&Sensors>) -> Option<Sensors> {
-    LOCAL_MACHINE.open(INSTALLED).ok()?;
-    Some(match values() {
+    let installed = LOCAL_MACHINE.open(INSTALLED).ok()?;
+    let sensors = match values() {
         Some(sensors) => sensors.with_package_of(before).with_modules_of(before),
         None => Sensors::default().with_package_of(before).with_modules_of(before).with_fans_of(before),
-    })
+    };
+    Some(Sensors { counts_frames: installed.get_string("DisplayVersion").is_ok_and(|version| counts_frames(&version)), ..sensors })
+}
+
+fn counts_frames(version: &str) -> bool {
+    numbers(version) >= numbers(COUNTS_FRAMES)
 }
 
 impl Sensors {
@@ -143,6 +152,8 @@ pub fn set_up(window: HWND) {
         "• den Treiber PawnIO (Open Source)",
         "• den Dienst „NetMet Sensoren“, der mit Systemrechten läuft",
         "",
+        "Der Dienst zählt auch die FPS für das Overlay.",
+        "",
         "Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit wieder.",
     ];
     let text = HSTRING::from(text.map(tr).join("\n"));
@@ -196,6 +207,11 @@ mod tests {
         let fans: Vec<_> = Reported::parse("/fan/1\tCPU Fan\t1180").into_iter().collect();
         let before = Sensors { fans: fans.clone(), ..Default::default() };
         assert_eq!(Sensors::default().with_fans_of(Some(&before)).fans, [Reported { speed: None, ..fans[0].clone() }]);
+    }
+
+    #[test]
+    fn only_a_new_service_counts_frames() {
+        assert_eq!(["1.0.7", "", "1.0.8", "1.0.10", "1.1.0"].map(counts_frames), [false, false, true, true, true]);
     }
 
     #[test]

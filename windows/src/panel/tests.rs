@@ -111,6 +111,7 @@ impl Fixture {
             has_package: true,
             memory: vec![Some(41.3), Some(42.6)],
             fans: Vec::new(),
+            counts_frames: true,
         });
         let adapter = |name: &str, description: &str, is_connected| Adapter {
             id: name.to_lowercase(),
@@ -549,7 +550,8 @@ fn every_setting_can_be_reached() {
         .concat(),
     );
     choices.extend([all::<crate::icons::IconSet>("icons"), all::<TemperatureUnit>("temperature"), all::<VideoMemoryUnit>("vram")].concat());
-    choices.extend(Section::ALL.iter().filter(|section| section.0 != Section::Power).map(|section| format!("section:{}", section.1)));
+    let in_taskbar = Section::ALL.iter().filter(|section| section.0 != Section::Power && !section.0.is_for_overlay_only());
+    choices.extend(in_taskbar.map(|section| format!("section:{}", section.1)));
     choices
         .extend(Section::ALL.iter().filter(|section| section.0 != Section::Power).map(|section| format!("overlay-section:{}", section.1)));
     for key in choices {
@@ -1738,7 +1740,7 @@ fn everything_is_translated() {
     const SAME: &str = "Design Icons Icon Graph Standard Orange Pink Indigo Overlay System Version Updates Upload Download Ethernet WLAN Tailscale \
                         Intel Wi-Fi Controller Samsung SSD PRO WD Blue NVIDIA GeForce RTX CPU GPU RAM VRAM Mainboard Thread Minimum Maximum Min Max \
                         Celsius Fahrenheit Serif Bahnschrift DIN Calibri Verdana Trebuchet MS Lucide Deutsch English Alt \
-                        Package Link Signal dBm kbit Mbit Gbit kB MB GB TB NetMet PawnIO";
+                        Package Link Signal FPS dBm kbit Mbit Gbit kB MB GB TB NetMet PawnIO";
     let fixture = |change: fn(&mut Fixture)| {
         let mut fixture = Fixture::new();
         for (index, fan) in fixture.readings.fans.iter_mut().enumerate() {

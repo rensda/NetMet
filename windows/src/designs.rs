@@ -5,7 +5,7 @@ use crate::fans::{Fan, Kind};
 use crate::icons::Icon;
 use crate::language::{is_english, tr};
 use crate::look::{Colors, Design, Graph, Layout, Look, Section, VideoMemoryUnit};
-use crate::measure::{BandwidthUnit, Formatter, LoadHistory, Power, Rate, RateHistory, TemperatureUnit, percent};
+use crate::measure::{BandwidthUnit, Formatter, LoadHistory, Power, Rate, RateHistory, TemperatureUnit, frame_rate, percent};
 use crate::segments::Segment;
 
 /// Below this peak (1 MB/s) the curve of the disks stops scaling up.
@@ -34,6 +34,7 @@ pub enum Device {
     Memory,
     Cooling,
     Power,
+    FrameRate,
 }
 
 impl Device {
@@ -46,10 +47,11 @@ impl Device {
             Self::Memory => Segment::Memory,
             Self::Cooling => Segment::Fans,
             Self::Power => Segment::Power,
+            Self::FrameRate => Segment::FrameRate,
         }
     }
 
-    /// None for power, which has no color of its own.
+    /// None for power and frame rate, which have no color of their own.
     pub fn color(self, colors: Colors, dark: bool) -> Option<u32> {
         let pick = |on_light, on_dark| if dark { on_dark } else { on_light };
         let own = match self {
@@ -59,7 +61,7 @@ impl Device {
             Self::Gpu => pick(0x0F7B0F, 0x5FD97A),
             Self::Memory => pick(0x8A2BC2, 0xC896FF),
             Self::Cooling => pick(0xC2255C, 0xFF8FB8),
-            Self::Power => return None,
+            Self::Power | Self::FrameRate => return None,
         };
         let (primary, secondary) = colors.pair(dark);
         Some(match (colors, self) {
@@ -155,6 +157,9 @@ fn speed_samples() -> Samples {
     };
     Samples { numbers, units }
 }
+
+/// As wide as any rate below 1,000.
+const FRAMES: Samples = Samples { numbers: &["111", "222", "333", "444", "555", "666", "777", "888", "999"], units: &["FPS"] };
 
 #[derive(Clone, Debug)]
 pub struct Value {
@@ -290,6 +295,7 @@ struct Values {
     /// One for each fan that is switched on.
     fans: Vec<Value>,
     power: Option<(Icon, Value)>,
+    frame_rate: Option<Value>,
 }
 
 impl Values {
@@ -371,6 +377,7 @@ impl Values {
                 };
                 (icon, Value::new(watts.map_or("– W".into(), |watts| formatter.watts(watts)), WATTS))
             }),
+            frame_rate: shows(Section::FrameRate).then(|| Value::new(readings.frame_rate.map_or("– FPS".into(), frame_rate), FRAMES)),
         }
     }
 
@@ -619,6 +626,9 @@ fn icons_above(values: &Values, look: &Look, paint: &Paint) -> Vec<Group> {
     if let Some((symbol, value)) = &values.power {
         add(Device::Power, icon(*symbol, Device::Power), Element::Value(value.clone()));
     }
+    if let Some(value) = &values.frame_rate {
+        add(Device::FrameRate, icon(Icon::FrameRate, Device::FrameRate), Element::Value(value.clone()));
+    }
     groups
 }
 
@@ -688,11 +698,14 @@ fn icons_beside(values: &Values, readings: &Readings, look: &Look, paint: &Paint
         groups.push(Group::new(device, content));
     }
 
+    let power = values.power.iter().map(|(icon, value)| (Device::Power, *icon, value));
+    let last: Vec<_> = power.chain(values.frame_rate.iter().map(|value| (Device::FrameRate, Icon::FrameRate, value))).collect();
+    let last_count = last.len();
     // In some designs, everything has its icon on the left.
     let is_beside = matches!(design, Design::Icons | Design::Glass | Design::ColorTiles);
     let memory = values.memory.iter().filter(|_| !has_lines).map(|value| (Device::Memory, Icon::Memory, value));
     let fans = values.fan_lines(|symbol| icon(symbol, LARGE_ICON, Device::Cooling)).map(|lines| Group::new(Device::Cooling, lines));
-    for (device, symbol, value) in memory.chain(values.power.iter().map(|(icon, value)| (Device::Power, *icon, value))) {
+    for (device, symbol, value) in memory.chain(last) {
         if is_beside {
             groups.push(Group::new(device, row([icon(symbol, LARGE_ICON, device), Element::Value(value.clone())])));
             continue;
@@ -711,7 +724,7 @@ fn icons_beside(values: &Values, readings: &Readings, look: &Look, paint: &Paint
         // Next to a ring the text is as large as in the other groups.
         groups.push(Group { lines: 2, ..Group::new(device, content) });
     }
-    let place = groups.len() - usize::from(values.power.is_some());
+    let place = groups.len() - last_count;
     fans.into_iter().for_each(|fans| groups.insert(place, fans));
     groups
 }
@@ -763,7 +776,7 @@ mod tests {
             for graph in [Graph::Off, Graph::Area] {
                 let groups = all(&readings, &Look { graph, ..everything(*design) });
                 let text = groups.iter().map(|group| texts(&group.content)).collect::<Vec<_>>().join(" ");
-                for value in ["62°", "68°", "48°", "41°", "43°", "2.850", "1.180", "8,4W"] {
+                for value in ["62°", "68°", "48°", "41°", "43°", "2.850", "1.180", "8,4W", "144FPS"] {
                     assert_eq!(text.matches(value).count(), 1, "{title}: {value} in {text}");
                 }
                 for (value, in_ring) in [("12%", "(12)"), ("34%", "(34)"), ("3,0GB", "(3,0)"), ("63%", "(63)")] {
@@ -771,7 +784,7 @@ mod tests {
                     assert_eq!(text.matches(value).count(), 1, "{title}: {value} in {text}");
                 }
                 // One icon each. The globe stands in for the graph, except where there are curves.
-                let mut expected = vec![Disk, Cpu, Gpu, Memory, Bolt];
+                let mut expected = vec![Disk, Cpu, Gpu, Memory, Bolt, FrameRate];
                 // The fans have small ones in front of their values.
                 if *design == Design::IconsAbove {
                     expected.insert(4, Fan);
@@ -821,6 +834,18 @@ mod tests {
         assert_eq!(shown(&readings, &[]), of("–U/min"));
         readings.fans.clear();
         assert_eq!(shown(&readings, &[0])[0].0, Device::Network, "never an empty display");
+    }
+
+    #[test]
+    fn the_frame_rate_has_a_place_of_its_own() {
+        let mut readings = readings(Some(Power::OnBattery(Some(8.4))));
+        for (rate, expected) in [(Some(143.7), "144FPS"), (None, "–FPS")] {
+            readings.frame_rate = rate;
+            for (design, _, title) in Design::ALL.iter().filter(|design| design.0 != Design::Text) {
+                let look = Look { design: *design, ..look(vec![Section::Power, Section::FrameRate]) };
+                assert_eq!(shown(&readings, &look), [(Device::Power, "8,4W".into()), (Device::FrameRate, expected.into())], "{title}");
+            }
+        }
     }
 
     #[test]

@@ -228,6 +228,7 @@ Temperaturen messen … = Measure temperatures …
 Die Temperatur von CPU und RAM und die Drehzahl der Lüfter gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein: = Windows only hands the temperature of CPU and RAM and the speed of the fans to a driver. NetMet sets this up once:
 • den Treiber PawnIO (Open Source) = • the driver PawnIO (open source)
 • den Dienst „NetMet Sensoren“, der mit Systemrechten läuft = • the service “NetMet Sensoren”, which runs with system rights
+Der Dienst zählt auch die FPS für das Overlay. = The service also counts the FPS for the overlay.
 Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit wieder. = Windows will now ask for administrator rights. Both can be removed again at any time.
 Dienst für Temperaturen = Update the service
 aktualisieren … = for temperatures …
