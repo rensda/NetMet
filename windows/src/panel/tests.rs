@@ -561,7 +561,8 @@ fn charts(scene: &Scene) -> Vec<&str> {
 fn every_fan_has_a_line_of_its_own() {
     let mut fixture = Fixture::new();
     let scene = fixture.scene(&on(COOLING));
-    let names = ["CPU", "CPU Package", "GPU", "AIO-Pumpe", "CPU-Lüfter", "Grafikkarte", "Gehäuse 1", "Gehäuse 2", "Gehäuse 3"];
+    let names =
+        ["CPU", "CPU Package", "GPU", "RAM 1", "RAM 2", "AIO-Pumpe", "CPU-Lüfter", "Grafikkarte", "Gehäuse 1", "Gehäuse 2", "Gehäuse 3"];
     let found: Vec<_> = charts(&scene).into_iter().map(|name| name.split(": ").next().unwrap().to_string()).collect();
     assert_eq!(found, names);
     assert!(charts(&scene).contains(&"Grafikkarte: steht"));
@@ -584,15 +585,45 @@ fn every_fan_has_a_line_of_its_own() {
 }
 
 #[test]
+fn the_cooling_page_shows_every_memory_module() {
+    let mut fixture = Fixture::new();
+    let page = on(COOLING);
+    for count in [0, 1, 2, 3, 4, 8] {
+        let modules: Vec<_> = (0..count).map(|index| (index != 2).then_some(40.0 + index as f64)).collect();
+        fixture.set_modules(&modules);
+        let scene = fixture.scene(&page);
+        let tiles: Vec<_> = scene.elements.iter().filter(|element| element.key.starts_with("chart:RAM")).collect();
+        assert_eq!(tiles.len(), count);
+        if count == 1 {
+            assert_eq!(tiles[0].name, "RAM: 40 °C");
+        }
+        if count > 2 {
+            assert_eq!([&tiles[0].name, &tiles[2].name], ["RAM 1: 40 °C", "RAM 3: –"]);
+        }
+        let gpu = scene.find("chart:GPU").unwrap().area;
+        let fan = scene.find("chart:/fan/0").unwrap().area;
+        for (index, tile) in tiles.iter().enumerate() {
+            assert!(tile.area.left >= 21.0 && tile.area.right <= WIDTH - 21.0, "{count}: {:?}", tile.area);
+            assert!(tile.area.top > gpu.bottom && tile.area.bottom < fan.top, "{count}: {:?}", tile.area);
+            assert!(tiles[..index].iter().all(|other| other.area.cut(&tile.area).is_empty()), "{count}: {index}");
+        }
+    }
+    // Without the other thermometers, the modules take their place.
+    let top = fixture.scene(&page).find("chart:GPU").unwrap().area.top;
+    fixture.readings.has_gpu_temperature = false;
+    assert_eq!(fixture.scene(&page).find("chart:RAM 1").unwrap().area.top, top);
+}
+
+#[test]
 fn any_number_of_fans_fits() {
     let mut fixture = Fixture::new();
     let one = fixture.readings.fans.pop().unwrap();
-    for count in [1, 2, 7, 9, 16, 30] {
+    for count in [1, 2, 7, 8, 9, 16, 30] {
         fixture.readings.fans = (0..count).map(|index| Fan { id: format!("/fan/{index}"), ..one.clone() }).collect();
         for (width, height) in [(WIDTH, HEIGHT), (WIDTH, LOWEST), (1400.0, 900.0)] {
             let mut state = on(COOLING);
             let scene = fixture.scene_in(sized(width, height), &state);
-            assert_eq!(scene.column_overflow > 0.0, count > if height > 800.0 { 16 } else { 9 }, "{count}: {height}");
+            assert_eq!(scene.column_overflow > 0.0, count > if height > 800.0 { 15 } else { 8 }, "{count}: {height}");
             let areas: Vec<_> = (0..count).map(|index| scene.find(&format!("chart:/fan/{index}")).unwrap().area).collect();
             assert!(areas.iter().all(|area| (36.0..=96.0).contains(&area.height())), "{count}: {areas:?}");
             assert!(areas.windows(2).all(|pair| (pair[0].bottom - pair[1].top).abs() < 0.01), "one below the other");
@@ -612,7 +643,7 @@ fn the_mouse_reads_all_fans_at_one_moment() {
     let fixture = Fixture::new();
     let scene = fixture.scene(&on(COOLING));
     let now = charts(&scene).into_iter().map(String::from).collect::<Vec<_>>();
-    for key in ["chart:/fan/3", "chart:CPU"] {
+    for key in ["chart:/fan/3", "chart:CPU", "chart:RAM 2"] {
         let area = scene.find(key).unwrap().area;
         let then = fixture.scene(&State { mouse: Some((area.middle().0 + 30.0, area.middle().1)), ..on(COOLING) });
         assert_ne!(now, charts(&then), "{key}");
@@ -1624,6 +1655,14 @@ fn every_page_can_be_drawn() {
     scenes.push((Box::new(move |fixture| hide(fixture, 6)), on(COOLING)));
     scenes.push((Box::new(full_board), State { hover: Some("rename:/fan/1".into()), ..on(COOLING) }));
 
+    let four = |fixture: &mut Fixture| {
+        fixture.set_modules(&[Some(41.3), None, Some(42.6), Some(80.2)]);
+        fixture.look.temperature = TemperatureUnit::Fahrenheit;
+    };
+    scenes.push((Box::new(four), State { mouse: Some((420.0, 390.0)), ..on(COOLING) }));
+    let eight = |fixture: &mut Fixture| fixture.set_modules(&(0..8).map(|index| Some(40.0 + 3.0 * f64::from(index))).collect::<Vec<_>>());
+    scenes.push((Box::new(eight), on(COOLING)));
+
     let scale = std::env::var("NETMET_PANEL_SCALE").map_or(1.0, |scale| scale.parse().unwrap());
     let (width, height) = ((WIDTH * scale) as usize, (HEIGHT * scale) as usize);
     let gap = 20;
@@ -1754,6 +1793,8 @@ fn long_values_do_not_run_into_anything() {
             check(&fixture, &on(Page::Device(Device::Memory)));
             check(&fixture, &State { mouse: Some((300.0, 300.0)), ..on(Page::Device(Device::Memory)) });
             check(&fixture, &on(Page::Device(Device::Cpu)));
+            check(&fixture, &on(COOLING));
+            check(&fixture, &State { mouse: Some((420.0, 390.0)), ..on(COOLING) });
         }
     }
 }

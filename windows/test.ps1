@@ -807,6 +807,8 @@ try {
         ClickItem tab:cooling
         WaitFor 'The panel shows the speed of every fan' 10 { Measured; (Item 'chart:/lpc/test/fan/0') -and (Item 'chart:/lpc/test/fan/0').Current.Name -match '2[.,]?850 U/min' }
         Assert ((Item 'chart:/lpc/test/fan/2').Current.Name -match '–$') 'A fan without a value has a dash'
+        Assert ((Item 'chart:RAM 1').Current.Name -match '41 °C' -and (Item 'chart:RAM 4').Current.Name -match '4[23] °C') 'The fans page shows the temperature of every memory module'
+        Assert ((Item 'chart:RAM 2').Current.Name -match '–$') 'A memory module without a sensor has a dash there'
         ClickItem 'fan:/lpc/test/fan/1'
         WaitFor 'A fan can be shown in the taskbar' 5 { Measured; @(Value $settings shownFans) -contains '/lpc/test/fan/1' }
         Measured
