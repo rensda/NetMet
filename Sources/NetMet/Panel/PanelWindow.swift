@@ -36,7 +36,8 @@ final class PanelWindow: NSObject, NSWindowDelegate {
         window = KeyPanel(contentRect: NSRect(origin: .zero, size: PanelScene.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         super.init()
         window.title = "NetMet"
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        // Stationary, or macOS would move a pinned panel off the screen with a click on the wallpaper.
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         window.hidesOnDeactivate = false
         window.isReleasedWhenClosed = false
         window.isOpaque = false

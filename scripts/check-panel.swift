@@ -152,29 +152,19 @@ expect(large, "restored")
 drag(from: grip(large), x: isLeft ? wider : -wider, y: -higher)
 expect(frame, "after dragging the corner back")
 
-// A pinned panel stays open when something else is clicked, here a window of this script at the edge of the screen.
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
-app.finishLaunching()
-let other = NSWindow(contentRect: NSRect(x: isLeft ? room.minX + 5 : room.maxX - 45, y: screen.frame.maxY - frame.midY - 50, width: 40, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
-other.backgroundColor = .systemTeal
-other.level = .floating
-other.orderFrontRegardless()
+// A pinned panel stays open when something else is clicked, here the wallpaper. With that click macOS also moves
+// the windows of all programs out of the way, and back with the next one.
 func clickElsewhere() {
     click(CGPoint(x: isLeft ? room.minX + 25 : room.maxX - 25, y: frame.midY))
-    // Takes the click, and with it the keyboard.
-    MainActor.assumeIsolated {
-        let end = Date() + 1.5
-        while Date() < end {
-            if let event = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
-        }
-    }
+    sleep(1)
 }
 func pin(_ frame: CGRect) { click(CGPoint(x: frame.maxX - 13 - quitWidth - 64, y: frame.maxY - 23)) }
 pin(frame)
 guard stored("panelPinned") as? Bool == true else { fail("the panel did not store that it is pinned") }
 clickElsewhere()
 expect(frame, "after a click elsewhere, pinned")
+clickElsewhere()
+expect(frame, "after another click elsewhere, pinned")
 // Between the title of the chart and its time range there is nothing to click.
 drag(from: CGPoint(x: frame.minX + 280, y: frame.minY + 128), x: isLeft ? -wider / 2 : wider / 2, y: 0)
 guard let moved = panel(), moved.size == frame.size, abs(moved.minX - frame.minX) >= wider / 4 else { fail("the mouse did not move the pinned panel: \(String(describing: panel()))") }
@@ -184,6 +174,7 @@ pin(moved)
 guard stored("panelPinned") as? Bool == false else { fail("the panel did not store that it is no longer pinned") }
 clickElsewhere()
 guard panel() == nil else { fail("a click elsewhere did not close the panel") }
+clickElsewhere()
 // The next steps start with the standard size.
 for key in ["panelWidth", "panelHeight", "panelMaximized", "panelPinned"] { CFPreferencesSetAppValue(key as CFString, nil, domain) }
 CFPreferencesAppSynchronize(domain)
