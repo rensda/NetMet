@@ -999,7 +999,8 @@ pub mod tests {
         let formatter = Formatter { decimal: ",".into() };
         let mut idle = readings(None);
         (idle.history, idle.disk) = (RateHistory::new(1.0), RateHistory::new(1.0));
-        (idle.cpu, idle.memory, idle.sensors) = (None, None, Some(Sensors::default()));
+        // The number of memory modules stays known, see `sensors::read`.
+        (idle.cpu, idle.memory, idle.sensors) = (None, None, Some(Sensors { memory: vec![None; 2], ..Default::default() }));
         idle.gpus = vec![Gpu::default()];
         for (font, _, title) in Font::ALL {
             for (temperature, _, _) in TemperatureUnit::ALL {
