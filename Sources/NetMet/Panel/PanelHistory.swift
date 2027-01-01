@@ -65,6 +65,9 @@ struct PanelExtremes: Equatable {
 
     init() { fans = [] }
 
+    mutating func forgetNetwork() { (upload, download, traffic) = (nil, nil, nil) }
+    mutating func forgetDisks() { (read, written) = (nil, nil) }
+
     init(of samples: some Collection<PanelSample>) {
         /// `kept` are those of a minute whose single readings are gone.
         func extremes(_ kept: (PanelExtremes) -> Extremes?, _ value: (PanelSample) -> Double?) -> Extremes? {
@@ -151,11 +154,17 @@ struct PanelHistory: Equatable {
 
     /// The old rates include or lack the traffic of an adapter that was just switched.
     mutating func forgetNetwork() {
-        for index in samples.indices { samples[index].network = nil }
+        for index in samples.indices {
+            samples[index].network = nil
+            samples[index].extremes?.forgetNetwork()
+        }
     }
 
     mutating func forgetDisks() {
-        for index in samples.indices { samples[index].disk = nil }
+        for index in samples.indices {
+            samples[index].disk = nil
+            samples[index].extremes?.forgetDisks()
+        }
     }
 
     /// What the charts show for a range that is not longer than this one. In longer ranges a point is the mean of several samples,

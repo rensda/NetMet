@@ -1,12 +1,16 @@
-//! The last hour of every device for the panel. The display in the taskbar has its own, shorter memory in measure.rs.
+//! The last seven days of every device for the panel: every sample of the last hour, and before that one average for each minute.
+//! archive.rs keeps those of the minutes for the next start. The display in the taskbar has its own, shorter memory in measure.rs.
 
 use crate::gpu::Id;
 use crate::look::TimeRange;
 use crate::measure::Rate;
 use std::collections::VecDeque;
 
-/// How much is kept, in seconds: the longest range, and a little more so that the average at its start does not change.
+/// How much is kept of the samples, in seconds: an hour, and a little more so that the average at its start does not change.
 const KEPT: f64 = 3630.0;
+/// The same for the minutes: seven days.
+pub const KEPT_MINUTES: f64 = 7.0 * 86_400.0 + 4100.0;
+pub const MINUTE: f64 = 60.0;
 /// Enough for that at the fastest rate. Only a limit, normally the time decides.
 const CAPACITY: usize = 7300;
 /// Points further apart belong to different curves, for example after sleep. The slowest rate has 10 seconds.
@@ -19,6 +23,10 @@ const POINTS: f64 = 300.0;
 pub struct Sample {
     /// In seconds, as in `App::start`.
     pub time: f64,
+    /// How many seconds it stands for if it is an average that was stored. 0 for a single reading.
+    pub span: f64,
+    /// The lowest and highest single readings of such an average.
+    pub extremes: Option<Box<Extremes>>,
     pub network: Option<Rate>,
     pub disk: Option<Rate>,
     pub cpu: Option<f64>,
@@ -79,6 +87,8 @@ impl Sample {
             .map(|place| mean(samples.iter().map(|sample| sample.fan(place))).map_or(f32::NAN, |speed| speed as f32));
         Sample {
             time: of(|sample| Some(sample.time)).unwrap_or_default(),
+            span: samples.iter().map(|sample| sample.span).fold(0.0, f64::max),
+            extremes: None,
             network: mean_rate(samples.iter().map(|sample| sample.network)),
             disk: mean_rate(samples.iter().map(|sample| sample.disk)),
             cpu: of(|sample| sample.cpu),
@@ -106,11 +116,13 @@ fn module_count(samples: &[&Sample]) -> usize {
 /// The lowest and the highest one of some values.
 pub type Bounds = Option<(f64, f64)>;
 
-fn bounds(values: impl Iterator<Item = Option<f64>>) -> Bounds {
-    values.flatten().filter(|value| value.is_finite()).fold(None, |bounds, value| {
-        let (lowest, highest) = bounds.unwrap_or((value, value));
-        Some((lowest.min(value), highest.max(value)))
-    })
+fn bounds(all: impl Iterator<Item = Bounds>) -> Bounds {
+    all.flatten().reduce(|(lowest, highest), (low, high)| (lowest.min(low), highest.max(high)))
+}
+
+/// Those of a single reading.
+fn single(value: Option<f64>) -> Bounds {
+    value.filter(|value| value.is_finite()).map(|value| (value, value))
 }
 
 /// The lowest and highest single readings of a range. Averages would hide short peaks.
@@ -124,6 +136,7 @@ pub struct Extremes {
     pub written: Bounds,
     pub cpu: Bounds,
     pub cpu_temperature: Bounds,
+    pub board_temperature: Bounds,
     pub memory: Bounds,
     /// Of the temperature of every memory module.
     pub modules: Vec<Bounds>,
@@ -131,7 +144,7 @@ pub struct Extremes {
     pub power: Bounds,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpuExtremes {
     pub id: Id,
     pub load: Bounds,
@@ -152,25 +165,43 @@ fn gpu_ids(samples: &[&Sample]) -> Vec<Id> {
 
 impl Extremes {
     fn new(samples: &[&Sample]) -> Self {
-        let of = |value: fn(&Sample) -> Option<f64>| bounds(samples.iter().map(|sample| value(sample)));
+        // An average knows the extremes of its readings.
+        let of = |value: fn(&Sample) -> Option<f64>, known: fn(&Extremes) -> Bounds| {
+            bounds(samples.iter().map(|sample| sample.extremes.as_deref().map_or_else(|| single(value(sample)), known)))
+        };
         let gpus = gpu_ids(samples).into_iter().map(|id| {
-            let of = |value: fn(&GpuSample) -> Option<f64>| {
-                bounds(samples.iter().flat_map(|sample| &sample.gpus).filter(|gpu| gpu.id == id).map(value))
+            let of = |value: fn(&GpuSample) -> Option<f64>, known: fn(&GpuExtremes) -> Bounds| {
+                bounds(samples.iter().map(|sample| match &sample.extremes {
+                    Some(extremes) => extremes.gpus.iter().find(|gpu| gpu.id == id).and_then(known),
+                    None => single(sample.gpus.iter().find(|gpu| gpu.id == id).and_then(value)),
+                }))
             };
-            GpuExtremes { id, load: of(|gpu| gpu.load), memory: of(|gpu| gpu.memory), temperature: of(|gpu| gpu.temperature) }
+            GpuExtremes {
+                id,
+                load: of(|gpu| gpu.load, |gpu| gpu.load),
+                memory: of(|gpu| gpu.memory, |gpu| gpu.memory),
+                temperature: of(|gpu| gpu.temperature, |gpu| gpu.temperature),
+            }
         });
+        let module = |index: usize| {
+            bounds(samples.iter().map(|sample| match &sample.extremes {
+                Some(extremes) => extremes.modules.get(index).copied().flatten(),
+                None => single(sample.module(index)),
+            }))
+        };
         Self {
-            upload: of(|sample| sample.network.map(|rate| rate.upload)),
-            download: of(|sample| sample.network.map(|rate| rate.download)),
-            traffic: of(|sample| sample.network.map(|rate| rate.total())),
-            read: of(|sample| sample.disk.map(|rate| rate.download)),
-            written: of(|sample| sample.disk.map(|rate| rate.upload)),
-            cpu: of(|sample| sample.cpu),
-            cpu_temperature: of(|sample| sample.cpu_temperature),
-            memory: of(|sample| sample.memory),
-            modules: (0..module_count(samples)).map(|index| bounds(samples.iter().map(|sample| sample.module(index)))).collect(),
+            upload: of(|sample| sample.network.map(|rate| rate.upload), |known| known.upload),
+            download: of(|sample| sample.network.map(|rate| rate.download), |known| known.download),
+            traffic: of(|sample| sample.network.map(|rate| rate.total()), |known| known.traffic),
+            read: of(|sample| sample.disk.map(|rate| rate.download), |known| known.read),
+            written: of(|sample| sample.disk.map(|rate| rate.upload), |known| known.written),
+            cpu: of(|sample| sample.cpu, |known| known.cpu),
+            cpu_temperature: of(|sample| sample.cpu_temperature, |known| known.cpu_temperature),
+            board_temperature: of(|sample| sample.board_temperature, |known| known.board_temperature),
+            memory: of(|sample| sample.memory, |known| known.memory),
+            modules: (0..module_count(samples)).map(module).collect(),
             gpus: gpus.collect(),
-            power: of(|sample| sample.power),
+            power: of(|sample| sample.power, |known| known.power),
         }
     }
 }
@@ -197,15 +228,79 @@ impl Excerpt {
 pub struct History {
     /// Oldest first.
     samples: VecDeque<Sample>,
+    /// One average for each minute, oldest first.
+    minutes: VecDeque<Sample>,
+    /// The samples of the minute that has not ended yet, and which one it is.
+    unfinished: (i64, Vec<Sample>),
+}
+
+/// Removes what is older than `start`, except for the last one, so that the curves reach the left edge.
+fn trim(samples: &mut VecDeque<Sample>, start: f64) {
+    while samples.get(1).is_some_and(|second| second.time <= start) {
+        samples.pop_front();
+    }
+}
+
+/// The average of a minute, with the extremes of its readings.
+fn minute(samples: &[Sample]) -> Option<Sample> {
+    let samples: Vec<_> = samples.iter().collect();
+    (!samples.is_empty()).then(|| Sample { span: MINUTE, extremes: Some(Box::new(Extremes::new(&samples))), ..Sample::average(&samples) })
 }
 
 impl History {
+    /// Adds a sample to those of the last hour only.
     pub fn push(&mut self, sample: Sample) {
         let start = sample.time - KEPT;
         self.samples.push_back(sample);
-        // The last one before the start stays, so that the curves reach the left edge.
-        while self.samples.len() > CAPACITY || self.samples.get(1).is_some_and(|second| second.time <= start) {
+        trim(&mut self.samples, start);
+        while self.samples.len() > CAPACITY {
             self.samples.pop_front();
+        }
+    }
+
+    /// Adds a sample that was taken in this minute of the clock. Returns the average of the one before when that has ended.
+    pub fn record(&mut self, sample: Sample, minute: i64) -> Option<&Sample> {
+        let has_ended = self.unfinished.0 != minute && self.finish_minute().is_some();
+        self.unfinished.0 = minute;
+        self.unfinished.1.push(sample.clone());
+        self.push(sample);
+        self.minutes.back().filter(|_| has_ended)
+    }
+
+    /// Ends the minute now, for example because NetMet quits.
+    pub fn finish_minute(&mut self) -> Option<&Sample> {
+        let finished = minute(&std::mem::take(&mut self.unfinished.1))?;
+        let start = finished.time - KEPT_MINUTES;
+        self.minutes.push_back(finished);
+        trim(&mut self.minutes, start);
+        self.minutes.back()
+    }
+
+    /// Puts stored minutes, oldest first, before everything else. Those of the last hour also continue the curves of the
+    /// shorter ranges.
+    pub fn restore(&mut self, mut stored: Vec<Sample>) {
+        let now = self.samples.back().map_or(0.0, |sample| sample.time);
+        let first = self.samples.front().map_or(0.0, |sample| sample.time);
+        stored.retain(|sample| sample.time < first && sample.time > now - KEPT_MINUTES);
+        for sample in stored.into_iter().rev() {
+            if sample.time > now - KEPT {
+                self.samples.push_front(sample.clone());
+            }
+            self.minutes.push_front(sample);
+        }
+    }
+
+    /// The minutes including the one that has not ended yet, oldest first.
+    pub fn minutes(&self) -> Vec<Sample> {
+        self.minutes.iter().cloned().chain(minute(&self.unfinished.1)).collect()
+    }
+
+    /// Windows gives a graphics card a new number at every restart.
+    pub fn renumber_gpu(&mut self, old: Id, new: Id) {
+        for sample in self.samples.iter_mut().chain(&mut self.minutes).chain(&mut self.unfinished.1) {
+            sample.gpus.iter_mut().filter(|gpu| gpu.id == old).for_each(|gpu| gpu.id = new);
+            let extremes = sample.extremes.iter_mut().flat_map(|extremes| &mut extremes.gpus);
+            extremes.filter(|gpu| gpu.id == old).for_each(|gpu| gpu.id = new);
         }
     }
 
@@ -220,7 +315,13 @@ impl History {
         let is_exact = range == TimeRange::One;
         let mut excerpt =
             Excerpt { samples: Vec::new(), range, gap: if is_exact { GAP } else { GAP.max(3.0 * part) }, extremes: Extremes::default() };
-        let samples: Vec<&Sample> = self.samples.iter().collect();
+        let is_long = range.seconds() > TimeRange::Sixty.seconds();
+        let unfinished = self.unfinished.1.split_last().filter(|_| is_long).and_then(|(_, others)| minute(others));
+        let samples: Vec<&Sample> = if is_long {
+            self.minutes.iter().chain(&unfinished).chain(self.samples.back()).collect()
+        } else {
+            self.samples.iter().collect()
+        };
         // The newest one always stands for itself, so that the curves end at the current values.
         let Some((newest, others)) = samples.split_last() else { return excerpt };
         let start = newest.time - range.seconds();
@@ -236,16 +337,29 @@ impl History {
             }
         }
         excerpt.samples.reverse();
+        // Stored minutes are further apart than samples.
+        excerpt.gap = excerpt.samples.iter().map(|sample| 3.0 * sample.span).fold(excerpt.gap, f64::max);
         excerpt
     }
 
-    /// The old rates include or lack an adapter that was just switched.
+    /// The old rates include or lack an adapter that was just switched. The minutes keep theirs, as a switch should not cost
+    /// the traffic of seven days.
     pub fn forget_network(&mut self) {
-        self.samples.iter_mut().for_each(|sample| sample.network = None);
+        for sample in self.samples.iter_mut().chain(&mut self.unfinished.1) {
+            sample.network = None;
+            if let Some(known) = &mut sample.extremes {
+                (known.download, known.upload, known.traffic) = (None, None, None);
+            }
+        }
     }
 
     pub fn forget_disk(&mut self) {
-        self.samples.iter_mut().for_each(|sample| sample.disk = None);
+        for sample in self.samples.iter_mut().chain(&mut self.unfinished.1) {
+            sample.disk = None;
+            if let Some(known) = &mut sample.extremes {
+                (known.read, known.written) = (None, None);
+            }
+        }
     }
 }
 
@@ -285,7 +399,7 @@ mod tests {
     fn every_range_is_full_at_every_rate() {
         for interval in [0.5, 1.0, 2.0, 5.0, 10.0] {
             let history = history(interval, 9000);
-            for (range, ..) in TimeRange::ALL {
+            for (range, ..) in TimeRange::ALL.iter().filter(|range| range.0.minutes() <= 60) {
                 let excerpt = history.excerpt(*range);
                 let ages: Vec<_> = excerpt.samples.iter().map(|sample| excerpt.now() - sample.time).collect();
                 assert!(ages[0] >= range.seconds() && ages[1] < range.seconds(), "{range:?} {interval}: {} {}", ages[0], ages[1]);
@@ -422,6 +536,96 @@ mod tests {
         assert!(history.excerpt(TimeRange::Five).samples.iter().all(|sample| sample.network.is_none() && sample.disk.is_some()));
         history.forget_disk();
         assert!(history.excerpt(TimeRange::One).samples.iter().all(|sample| sample.disk.is_none()));
+    }
+
+    /// Recorded every ten seconds, as at the slowest rate.
+    fn recorded(seconds: u32, cpu: impl Fn(u32) -> f64) -> (History, Vec<Sample>) {
+        let mut history = History::default();
+        let mut finished = Vec::new();
+        for time in (0..=seconds).step_by(10) {
+            let sample = Sample { time: f64::from(time), cpu: Some(cpu(time)), ..Default::default() };
+            finished.extend(history.record(sample, i64::from(time / 60)).cloned());
+        }
+        (history, finished)
+    }
+
+    #[test]
+    fn long_ranges_are_full_and_end_at_the_newest_value() {
+        let days = 8 * 86_400;
+        let (history, finished) = recorded(days, |time| if time % 86_400 == 0 { 0.9 } else { 0.5 });
+        assert_eq!(finished.len(), 8 * 24 * 60);
+        assert!(history.minutes.len() < 7 * 24 * 60 + 72 && history.samples.len() < 370);
+        for (range, oldest) in [(TimeRange::Day, 86_400.0), (TimeRange::Week, 7.0 * 86_400.0)] {
+            let excerpt = history.excerpt(range);
+            let ages: Vec<_> = excerpt.samples.iter().map(|sample| excerpt.now() - sample.time).collect();
+            assert!(ages[0] >= oldest && ages[1] < oldest && ages.len() <= 304, "{range:?}: {} {} {}", ages[0], ages[1], ages.len());
+            assert!(ages.windows(2).all(|pair| pair[0] > pair[1] && pair[0] - pair[1] <= excerpt.gap), "{range:?}");
+            assert_eq!(excerpt.samples.last().unwrap().cpu, Some(0.9));
+            // A single reading in a day, long averaged away.
+            assert_eq!(excerpt.extremes.cpu, Some((0.5, 0.9)));
+            assert!(excerpt.samples[1..excerpt.samples.len() - 1].iter().all(|sample| sample.cpu.unwrap() < 0.6));
+        }
+    }
+
+    #[test]
+    fn a_minute_knows_its_lowest_and_highest_reading() {
+        let (mut history, finished) = recorded(90, |time| if time == 20 { 0.8 } else { 0.2 });
+        let [minute] = &finished[..] else { panic!("{finished:?}") };
+        assert_eq!((minute.time, minute.span), (25.0, MINUTE));
+        assert!((minute.cpu.unwrap() - 0.3).abs() < 1e-9);
+        assert_eq!(minute.extremes.as_ref().unwrap().cpu, Some((0.2, 0.8)));
+        // The minute that has not ended yet counts as well, but its newest sample stands for itself.
+        let times = |history: &History| history.excerpt(TimeRange::Day).samples.iter().map(|sample| sample.time).collect::<Vec<_>>();
+        assert_eq!(times(&history), [60.0 * 95.0 / 120.0, 90.0]);
+        assert_eq!(history.minutes().iter().map(|sample| sample.time).collect::<Vec<_>>(), [25.0, 75.0]);
+        assert_eq!(history.finish_minute().unwrap().time, 75.0);
+        assert!(history.finish_minute().is_none());
+        assert_eq!(history.minutes().len(), 2);
+    }
+
+    #[test]
+    fn stored_minutes_come_before_the_first_sample() {
+        let stored = |time| Sample { time, span: MINUTE, cpu: Some(0.3), extremes: Some(Box::default()), ..Default::default() };
+        let mut history = History::default();
+        history.record(Sample { time: 1.0, cpu: Some(0.5), ..Default::default() }, 0);
+        history.restore((1..=7300).rev().map(|minute| stored(-60.0 * f64::from(minute))).chain([stored(1.0), stored(50.0)]).collect());
+        assert_eq!((history.samples.len(), history.minutes.len()), (61, 7300));
+        for range in [TimeRange::Five, TimeRange::Sixty, TimeRange::Day] {
+            let excerpt = history.excerpt(range);
+            assert!(excerpt.samples.windows(2).all(|pair| pair[1].time - pair[0].time <= excerpt.gap), "{range:?}");
+            assert!(excerpt.now() - excerpt.samples[0].time >= range.seconds(), "{range:?}");
+        }
+        history.forget_network();
+        // Once they have left the range, the usual gap is back.
+        (2..200).for_each(|second| history.push(Sample { time: f64::from(second), ..Default::default() }));
+        assert_eq!(history.excerpt(TimeRange::One).gap, GAP);
+    }
+
+    #[test]
+    fn a_switch_does_not_cost_the_finished_minutes() {
+        let mut history = History::default();
+        for time in 0..90 {
+            let rate = Some(Rate { download: 1.0, upload: 1.0 });
+            history.record(Sample { time: f64::from(time), network: rate, disk: rate, ..Default::default() }, i64::from(time / 60));
+        }
+        history.forget_network();
+        history.forget_disk();
+        let minutes = history.minutes();
+        assert!(minutes[0].network.is_some() && minutes[0].disk.is_some());
+        assert!(minutes[1].network.is_none() && minutes[1].disk.is_none() && minutes[1].extremes.as_ref().unwrap().download.is_none());
+    }
+
+    #[test]
+    fn a_switch_also_forgets_the_extremes_of_stored_minutes() {
+        let known = Extremes { download: Some((1.0, 2.0)), read: Some((1.0, 2.0)), cpu: Some((0.1, 0.2)), ..Default::default() };
+        let mut history = History::default();
+        history.push(Sample { time: 100.0, ..Default::default() });
+        history.restore(vec![Sample { time: 50.0, span: MINUTE, extremes: Some(Box::new(known)), ..Default::default() }]);
+        history.forget_network();
+        history.forget_disk();
+        let extremes = history.excerpt(TimeRange::Five).extremes;
+        assert_eq!((extremes.download, extremes.read, extremes.cpu), (None, None, Some((0.1, 0.2))));
+        assert!(history.excerpt(TimeRange::Day).extremes.download.is_some());
     }
 
     #[test]

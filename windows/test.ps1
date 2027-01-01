@@ -143,6 +143,7 @@ $folder = "$env:LOCALAPPDATA\Programs\NetMet"
 $exe = "$folder\NetMet.exe"
 $shortcut = "$([Environment]::GetFolderPath('Programs'))\NetMet.lnk"
 $settings = 'HKCU:\Software\NetMet'
+$history = "$env:LOCALAPPDATA\NetMet\History"
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $sensorEntry = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\NetMetSensors'
 $driverEntry = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO'
@@ -341,6 +342,7 @@ function Uninstall($name) {
     Assert (-not (Test-Path $folder)) 'The program folder is gone'
     Assert (-not (Test-Path $shortcut)) 'The start menu entry is gone'
     Assert (-not (Test-Path $settings)) 'The settings are gone'
+    Assert (-not (Test-Path $history)) 'The history is gone'
     Assert ($null -eq (Value $run NetMet)) 'The autostart entry is gone'
     Assert ($null -eq (Value $approved NetMet)) 'The autostart switch is gone'
     SensorsAreGone
@@ -680,12 +682,50 @@ try {
     WaitFor 'The standard order is back again' 5 { $null -eq (Value $settings segmentOrder) }
     ClosePanel
 
-    Step 'All values'
+    Step 'History'
     function CloseNetMet {
         [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('NetMetMain', [IntPtr]::Zero), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
         foreach ($i in 1..20) { if (Running) { Start-Sleep -Milliseconds 500 } }
         Get-Process NetMet -ErrorAction Ignore | Stop-Process -Force
     }
+    OpenPanel page:system
+    WaitFor 'The page says where the history is' 5 { (Item 'setting:Verlauf').Current.Name -like 'Verlauf: Die letzten 7 Tage*' }
+    PanelScreenshot panel-system
+    ClickItem export
+    WaitFor 'Windows asks where the table should go' 15 {
+        $front = [Test.Native]::GetForegroundWindow()
+        $front -ne [IntPtr]::Zero -and [Windows.Automation.AutomationElement]::FromHandle($front).Current.Name -eq 'Verlauf speichern'
+    }
+    $table = "$Output\history.csv"
+    Start-Sleep 1
+    [Windows.Forms.SendKeys]::SendWait("$table{ENTER}")
+    WaitFor 'The table is there' 15 { (Test-Path $table) -and (Get-Item $table).Length -gt 0 }
+    $lines = @(Get-Content $table)
+    Write-Host ($lines | Select-Object -First 3 | Out-String)
+    Assert ($lines[0] -match '^Zeit[;,]Download \(Mbit/s\)[;,]Download Min' -and $lines.Count -gt 2) "The table has names and $($lines.Count - 1) minutes"
+    Assert ($lines[-1] -match '^\d{4}-\d\d-\d\d \d\d:\d\d[;,]') 'A line begins with its time'
+    CloseNetMet
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $files = @(Get-ChildItem $history -Filter history-*.tsv)
+    Assert ($files.Count -ge 1) 'The history is stored'
+    $last = [long](@(Get-Content $files[-1].FullName)[-1] -split "`t")[0]
+    Assert ($now - $last -lt 60) "The last minute was stored when NetMet quit ($($now - $last) seconds ago)"
+    # A minute that this PC cannot have measured: almost no memory in use.
+    Set-Content $files[0].FullName "#1`ttime`tmemory`n$($now - 1800)`t0.5/0.01/0.6"
+    $files | Select-Object -Skip 1 | Remove-Item
+    Set-ItemProperty $settings timeRange 1440
+    Start-Process $exe
+    WaitFor 'NetMet is back in the taskbar' 60 { DisplayIsVisible }
+    OpenPanel tab:memory
+    WaitFor 'The chart knows what was measured before the restart' 10 { (Item extremes).Current.Name -match '^Belegt: Minimum 1 %, ' }
+    WaitFor 'The panel names the long time range' 5 { (Item range).Current.Name -eq 'Zeitraum: 24 Stunden' }
+    PanelScreenshot panel-day
+    ClickItem range
+    ClickItem range:1
+    WaitFor 'The charts show one minute' 5 { (Value $settings timeRange) -eq '1' }
+    ClosePanel
+
+    Step 'All values'
     Assert ($null -eq (Get-Service NetMetSensors -ErrorAction Ignore)) 'Nobody gets the sensor service without asking for it'
     # The driver has to match the processor, and the app offers it only there.
     if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'X64') {
@@ -1058,6 +1098,7 @@ http.server.ThreadingHTTPServer(('127.0.0.1', 8123), lambda *a: Handler(*a, dire
     WaitFor 'NetMet updated itself to 1.0.1' 180 { (InstalledVersion) -eq '1.0.1' }
     WaitFor 'The new version was started' 60 { (Running) -and (DisplayIsVisible) }
     Assert ((Value $settings TestSetting) -eq 'kept') 'The settings survived the update'
+    Assert (Test-Path "$history\history-*.tsv") 'The history survived the update'
     Assert ((Value $settings Installed) -eq 1) 'NetMet is still marked as installed'
     WaitFor 'The installer is done' 60 { @(InstallerWindows).Count -eq 0 }
 

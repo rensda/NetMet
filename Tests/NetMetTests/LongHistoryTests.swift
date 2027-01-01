@@ -86,6 +86,9 @@ final class LongHistoryTests: XCTestCase {
         hour.insert(older: loaded)
         XCTAssertEqual(hour.samples.map(\.time), [-970, -910, 0])
         XCTAssertEqual(hour.extremes.fans, [1200...1200, nil, 0...0])
+        hour.forgetNetwork()
+        hour.forgetDisks()
+        XCTAssertEqual([hour.extremes.download, hour.extremes.traffic, hour.extremes.read, hour.extremes.cpu], [nil, nil, nil, 0.125...0.5])
     }
 
     func testAMinuteFitsOnALine() {

@@ -1,7 +1,7 @@
 //! Every fan and pump that reports its speed: those at the mainboard come from the sensor service, those of the graphics cards
 //! from their drivers. Here they get names that say where they are, and the user can give them others.
 
-use crate::gpu::Gpu;
+use crate::gpu::{self, Gpu};
 use crate::icons::Icon;
 use crate::look::List;
 use crate::sensors::Sensors;
@@ -190,6 +190,16 @@ impl Fans {
         self.hidden.contains(id)
     }
 
+    /// Their identifiers, each at its `place`.
+    pub fn known(&self) -> &[String] {
+        &self.known
+    }
+
+    /// Takes the identifiers of a stored history. They must begin with those that are known already.
+    pub fn know(&mut self, ids: Vec<String>) {
+        self.known = ids;
+    }
+
     /// Hides a fan or brings it back.
     pub fn toggle_hidden(&mut self, id: &str) {
         self.hidden.toggle(id, HIDDEN);
@@ -209,8 +219,7 @@ impl Fans {
             self.add(&mut fans, id, kind, name, *speed);
         }
         for (index, gpu) in gpus.iter().enumerate() {
-            let number = gpus[..index].iter().filter(|other| other.name == gpu.name).count();
-            let id = if number == 0 { format!("gpu:{}", gpu.name) } else { format!("gpu:{}#{}", gpu.name, number + 1) };
+            let id = format!("gpu:{}", gpu::label(gpus, index));
             if gpu.fan.is_some_and(|speed| speed > 0.0) && !self.gpus.contains(&id) {
                 self.gpus.toggle(&id, GPU_FANS);
             }
