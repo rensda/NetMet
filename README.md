@@ -46,6 +46,7 @@ Größer gezogen bekommt jeder Verlauf mehr Platz, hier die Auslastung der einze
 - **Oben** steht je Gerät ein Reiter mit aktuellem Wert und kleinem Verlauf.
 - **In der Mitte** zeigt ein Diagramm den Verlauf des gewählten Geräts. Wie weit er zurückreicht, steht darüber zur Auswahl: 1, 5, 15, 30 oder 60 Minuten. Das gilt auch für die kleinen Verläufe in den Reitern. Die Zeile über dem Diagramm nennt zu jeder Kurve den kleinsten und den größten Messwert in diesem Zeitraum. Steht die Maus im Diagramm, erscheinen die Werte zu diesem Zeitpunkt.
 - **Neben dem Titel „CPU“** lässt sich von „Gesamt“ auf „Kerne“ umschalten. Dann zeigt jeder Kern seine eigene Auslastung mit eigenem Verlauf im gewählten Zeitraum. Steht die Maus in einem der Verläufe, zeigen alle Kerne die Werte zu diesem Zeitpunkt. Kleinsten und größten Messwert nennt nur „Gesamt“. Unter Windows wählt „CPU“ oder „CPU Package“ daneben, welche Temperatur das Diagramm zeigt.
+- **Neben dem Titel „Netzwerk“** lässt sich von „Bandbreite“ auf „Qualität“ umschalten. Dann hat jeder angehakte und verbundene Adapter eine eigene Zeile mit Linkgeschwindigkeit, Paketverlust und Fehlern, bei WLAN auch mit Signalstärke in dBm und unter Windows mit wiederholten Paketen, jeweils mit Verlauf im gewählten Zeitraum. Steht die Maus in einem der Verläufe, zeigen alle die Werte zu diesem Zeitpunkt.
 - **Neben dem Titel „Festplatte“** lässt sich von „Durchsatz“ auf „Zustand“ umschalten. Dann hat jedes Laufwerk eine eigene Zeile: Temperatur mit Verlauf im gewählten Zeitraum, Verschleiß in Prozent und die Datenmenge, die es in seinem ganzen Leben geschrieben hat. Warnt ein Laufwerk selbst, etwa weil es nur noch lesbar ist, steht das orange unter seinem Namen. Meldet kein Laufwerk etwas, fehlt die Auswahl.
 - **Beim Reiter „Kühlung“** stehen oben die Temperaturen, auch die der wärmsten SSD und unter Windows die jedes RAM-Riegels, darunter hat jeder Lüfter und die Pumpe einer Wasserkühlung eine eigene Zeile: Name, Verlauf, Drehzahl und rechts der Schalter für die Leiste. Ein Klick auf den Namen ändert ihn: Enter speichert, Tab speichert und springt zum nächsten Lüfter, Esc bricht ab, ein leerer Name stellt den ursprünglichen wieder her. Das Auge am Ende der Zeile blendet einen Lüfter überall aus; über „ausgeblendete anzeigen“ oben in der Liste kommt er zurück. Der Reiter erscheint nur, wenn das Gerät Drehzahlen meldet.
 - **Beim Reiter „Strom“** steht auf Geräten mit Akku, wie lange er noch reicht, in welchem Zustand er ist und wie viele Ladezyklen er hinter sich hat. Den Reiter gibt es unter Windows nur mit Akku.
@@ -156,6 +157,15 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 ## Was gemessen wird
 
 **Bandbreite:** Der Verkehr der angehakten Adapter: WLAN, Ethernet und USB-Tethering, auch im lokalen Netz. Die Einheit ist wählbar. Bei „Automatisch“ (kbit/s, Mbit/s oder Gbit/s, auf Wunsch kB/s, MB/s oder GB/s) richtet sie sich nach dem höchsten Wert der letzten 10 Sekunden, bei getrennter Anzeige für Upload und Download einzeln. VPN-Verkehr wird nicht doppelt gezählt.
+
+**Qualität der Verbindung:** Die Werte kommen von den Adaptern selbst, NetMet schickt dafür nichts ins Netz.
+
+- **Linkgeschwindigkeit:** Was Adapter und Gegenstelle ausgehandelt haben, nicht der tatsächliche Durchsatz. Bei WLAN ändert sie sich laufend; der Mac nennt dort nur die Senderate.
+- **Paketverlust:** Der Anteil der Pakete im gewählten Zeitraum, die der Adapter oder das System verworfen hat, obwohl sie nicht beschädigt waren. Was unterwegs im Internet verloren geht, sieht ein Adapter nicht. Manche Treiber zählen hier auch Pakete mit, die nur aussortiert wurden.
+- **Fehler:** Die Anzahl der Pakete im gewählten Zeitraum, die beschädigt ankamen oder sich nicht senden ließen.
+- **Zählerstand:** Unter Paketverlust und Fehlern steht mit ↓ und ↑, was das System insgesamt gezählt hat, normalerweise seit dem letzten Start.
+- **Signal (nur WLAN):** Die Empfangsstärke in dBm, auf dem Mac dazu das Rauschen. Je näher der Wert an 0 liegt, desto stärker ist das Signal. NetMet fragt dafür weder den Namen noch die Kennung des WLANs ab und braucht deshalb keinen Zugriff auf den Standort.
+- **Wiederholt (nur WLAN unter Windows):** Der Anteil der gesendeten WLAN-Pakete, die mehr als einen Versuch brauchten. Ob das gezählt wird, hängt vom WLAN-Treiber ab. Ein Strich heißt, dass er nichts meldet; bleibt der Wert dauerhaft bei 0, zählt er die Wiederholungen womöglich nicht. Für macOS ist keine dokumentierte Schnittstelle bekannt, dort fehlt der Wert.
 
 **CPU:** Die Auslastung aller Kerne zusammen, im Leistungsmonitor auf Wunsch auch die jedes einzelnen Kerns. Die Kerne stehen dort in der Reihenfolge, in der macOS sie meldet.
 

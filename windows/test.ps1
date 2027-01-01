@@ -451,7 +451,9 @@ try {
     }
     Start-Process $exe
     WaitFor 'Opening NetMet again opens the panel' 10 { PanelIsOpen }
-    Assert (@(Get-Process NetMet).Count -eq 1 -and (Get-Process NetMet).Id -eq $id) 'The second NetMet has quit'
+    # It asks for the panel first and quits after that.
+    WaitFor 'The second NetMet has quit' 5 { @(Get-Process NetMet).Count -eq 1 }
+    Assert ((Get-Process NetMet).Id -eq $id) 'The first NetMet kept running'
 
     Step 'Keyboard'
     WaitFor 'The panel is in front' 5 { [Test.Native]::GetForegroundWindow() -eq (Panel) }
@@ -561,6 +563,23 @@ try {
     PanelScreenshot panel-cores
     ClickItem view:total
     WaitFor 'The chart shows the whole CPU again' 5 { (Value $settings cpuView) -eq 'total' -and -not (Item core:1) }
+    ClosePanel
+
+    Step 'Quality of the network'
+    OpenPanel tab:network
+    Assert (IsOn (Item view:bandwidth)) 'At first the chart shows the bandwidth'
+    ClickItem view:quality
+    WaitFor 'NetMet remembers the view of the network' 5 { (Value $settings networkView) -eq 'quality' }
+    $script:links = @()
+    WaitFor 'Every adapter has its values' 5 {
+        $all = [Windows.Automation.AutomationElement]::FromHandle((Panel)).FindAll('Children', [Windows.Automation.Condition]::TrueCondition)
+        $script:links = @($all | Where-Object { $_.Current.AutomationId -match '^(link:|no-link)' } | ForEach-Object { $_.Current.Name })
+        $script:links -match '^Paketverlust: [\d<]' -or $script:links -eq 'Kein Netzwerkadapter verbunden'
+    }
+    $script:links
+    PanelScreenshot panel-quality
+    ClickItem view:bandwidth
+    WaitFor 'The chart shows the bandwidth again' 5 { (Value $settings networkView) -eq 'bandwidth' -and (Item extremes) }
     ClosePanel
 
     Step 'Condition of the drives'
@@ -847,8 +866,11 @@ try {
         PanelScreenshot panel-fans
         ClosePanel
         TaskbarScreenshot taskbar-fans
+        $wide = (Bounds (Display)).Width
         Remove-Item $values -Recurse
         Start-Service NetMetSensors
+        # The service knows no fan. Without the wait, the display can move away from under the next click.
+        WaitFor 'The display gets narrower without the fan' 20 { $width = (Bounds (Display)).Width; $width -gt 0 -and $width -lt $wide }
         $version = Value $sensorEntry DisplayVersion
         Set-ItemProperty $sensorEntry DisplayVersion 0.9.0
         OpenPanel

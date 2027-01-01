@@ -94,7 +94,7 @@ enum PanelChoice: Equatable {
     case design(Design), icons(IconSet), layout(Layout), graph(GraphStyle), colors(ColorScheme)
     case font(FontStyle), size(FontSize), weight(FontWeight)
     case bandwidthUnit(BandwidthUnit), temperatureUnit(TemperatureUnit), videoMemoryUnit(VideoMemoryUnit), refreshRate(RefreshRate), timeRange(TimeRange)
-    case cpuView(CPUView), diskView(DiskView)
+    case cpuView(CPUView), networkView(NetworkView), diskView(DiskView)
 
     private var value: any MenuChoice {
         switch self {
@@ -112,6 +112,7 @@ enum PanelChoice: Equatable {
         case .refreshRate(let value): value
         case .timeRange(let value): value
         case .cpuView(let value): value
+        case .networkView(let value): value
         case .diskView(let value): value
         }
     }
@@ -169,6 +170,7 @@ struct PanelSettings: Equatable {
     var refreshRate = RefreshRate.current
     var timeRange = TimeRange.current
     var cpuView = CPUView.current
+    var networkView = NetworkView.current
     var diskView = DiskView.current
     var sections = Section.visible()
     var fans = FanSettings(defaults: .standard)
@@ -190,6 +192,7 @@ struct PanelSettings: Equatable {
         case .refreshRate(let value): value == refreshRate
         case .timeRange(let value): value == timeRange
         case .cpuView(let value): value == cpuView
+        case .networkView(let value): value == networkView
         case .diskView(let value): value == diskView
         }
     }
@@ -269,6 +272,9 @@ struct PanelState {
     var settings = PanelSettings()
     var order = SegmentOrder()
     var adapters: [PanelSource] = []
+    /// What macOS has counted so far and how fast the connections are, by the ID of the adapter.
+    var linkCounters: [String: LinkCounters] = [:]
+    var linkSpeeds: [String: LinkSpeed] = [:]
     var disks: [PanelSource] = []
     /// Such as "Apple M3 Pro".
     var chip = ""
