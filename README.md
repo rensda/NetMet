@@ -64,7 +64,7 @@ Unter „System“ lässt sich jeder Wert der Anzeige einzeln ein- und ausschalt
 | Lüfter | Lüfter-Icon, Umdrehungen pro Minute | aus |
 | Strom | Blitz oder Stecker, Watt | an |
 
-Welche Lüfter die Anzeige zeigt, lässt sich beim Reiter „Kühlung“ für jeden einzeln wählen. Ohne Auswahl sind es die Pumpe und der CPU-Lüfter.
+Welche Lüfter die Anzeige zeigt, lässt sich beim Reiter „Kühlung“ für jeden einzeln wählen. Ohne Auswahl sind es unter Windows die Pumpe und der CPU-Lüfter, auf dem Mac die ersten beiden Lüfter.
 
 **Reihenfolge ändern:** Ein Segment in der Menü- oder Taskleiste mit der linken Maustaste an die gewünschte Stelle ziehen, zum Beispiel CPU ganz nach links, dann RAM, dann die Bandbreite. Während des Ziehens sind die anderen Segmente abgedunkelt. NetMet merkt sich die Reihenfolge, sie gilt in allen Designs und auch im Overlay. Die Reiter im Leistungsmonitor lassen sich genauso ziehen und ordnen auch die Anzeige um. „Reihenfolge zurücksetzen“ unter „System“ stellt die ursprüngliche wieder her. Was sich ein Segment teilt, bleibt beisammen, etwa CPU und RAM bei „Nur Text“.
 
