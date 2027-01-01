@@ -507,6 +507,23 @@ extension PanelState {
         }
     }
 
+    /// The condition of the battery. Empty on a Mac without one.
+    var batteryLines: [Line] {
+        guard let battery = readings.power?.condition else { return [] }
+        /// Hours and minutes, such as "3:42 Std.".
+        func duration(_ minutes: Int?) -> PanelValue {
+            minutes.map { PanelValue(number: String(format: "%d:%02d", $0 / 60, $0 % 60), unit: "Std.") } ?? .missing
+        }
+        var lines: [Line] = []
+        switch battery.time {
+        case .left(let minutes): lines.append(Line(name: "Restlaufzeit", value: duration(minutes)))
+        case .untilFull(let minutes): lines.append(Line(name: "Voll in", value: duration(minutes)))
+        case nil: break
+        }
+        return lines + [Line(name: "Zustand", value: percent(battery.wear.capacity)),
+                        Line(name: "Ladezyklen", value: battery.wear.cycles.map { PanelValue(number: String($0)) } ?? .missing)]
+    }
+
     /// Next to the title of the chart.
     func subtitle(of device: PanelDevice) -> String {
         func names(_ names: [String], many: String) -> String {

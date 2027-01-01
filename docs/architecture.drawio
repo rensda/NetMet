@@ -52,11 +52,11 @@
         <mxCell id="hid-text" value="Temperatur, falls SMC keine&#xa;liefert (M1 mit macOS 13)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="hid">
           <mxGeometry x="0" y="26" width="180" height="30" as="geometry"/>
         </mxCell>
-        <mxCell id="iops" value="IOKit Power Sources" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=9;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="src">
+        <mxCell id="iops" value="Akku und Netzteil" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="src">
           <mxGeometry x="680" y="36" width="180" height="62" as="geometry"/>
         </mxCell>
-        <mxCell id="iops-text" value="Akku, Netzteil" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="iops">
-          <mxGeometry x="0" y="34" width="180" height="15" as="geometry"/>
+        <mxCell id="iops-text" value="IOKit Power Sources,&#xa;system_profiler: Zustand" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="iops">
+          <mxGeometry x="0" y="26" width="180" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="cnet" value="CNetCounters" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
           <mxGeometry x="130" y="36" width="180" height="54" as="geometry"/>
@@ -253,11 +253,11 @@
         <mxCell id="wcpu-text" value="GetSystemTimes, ntdll,&#xa;GlobalMemoryStatusEx" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wcpu">
           <mxGeometry x="0" y="26" width="180" height="30" as="geometry"/>
         </mxCell>
-        <mxCell id="wbat" value="Akku" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wsrc">
+        <mxCell id="wbat" value="Akku" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wsrc">
           <mxGeometry x="350" y="116" width="180" height="62" as="geometry"/>
         </mxCell>
-        <mxCell id="wbat-text" value="CallNtPowerInformation" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wbat">
-          <mxGeometry x="0" y="33" width="180" height="15" as="geometry"/>
+        <mxCell id="wbat-text" value="CallNtPowerInformation,&#xa;IOCTL_BATTERY: Zustand" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wbat">
+          <mxGeometry x="0" y="26" width="180" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="wapp" value="NetMet.exe" style="rounded=1;absoluteArcSize=1;arcSize=16;container=1;collapsible=0;pointerEvents=0;fillColor=#EFF5FF;strokeColor=#2563EB;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#2563EB;" vertex="1" parent="1">
           <mxGeometry x="10" y="1378" width="880" height="282" as="geometry"/>

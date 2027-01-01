@@ -3,7 +3,7 @@
 use crate::fans::{self, Fan, Kind};
 use crate::gpu::Gpu;
 use crate::look::{Design, Font, Graph, Layout, Look, Section, VideoMemoryUnit, Weight};
-use crate::measure::{BandwidthUnit, Formatter, LoadHistory, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
+use crate::measure::{BandwidthUnit, Battery, Formatter, LoadHistory, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
 use crate::segments::{Segment, Slot};
 use crate::sensors::Sensors;
 use windows::Win32::Foundation::RECT;
@@ -32,6 +32,8 @@ pub struct Readings {
     pub sensors: Option<Sensors>,
     /// None on a device without a battery.
     pub power: Option<Power>,
+    /// Likewise.
+    pub battery: Option<Battery>,
     /// From the pump to those of the case. Empty if none has been found.
     pub fans: Vec<Fan>,
     /// Those that the user has hidden. Only the panel can show them, to bring them back.
@@ -761,6 +763,7 @@ pub mod tests {
             has_gpu_temperature: true,
             sensors: Some(sensors),
             power,
+            battery: None,
             hidden_fans: Vec::new(),
             fans: crate::fans::tests::example(),
             loads,

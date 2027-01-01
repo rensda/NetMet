@@ -7,6 +7,7 @@ import IOKit.ps
 /// values in the I/O Registry only change every 20 to 60 seconds.
 public final class PowerReader {
     private let smc = netmet_smc_open()
+    private let wearReader = BatteryWearReader()
     /// Differences between input and use in the last few seconds, see PowerReading.init(source:...).
     private var surplus: [(watts: Double, time: ContinuousClock.Instant)] = []
 
@@ -34,7 +35,9 @@ public final class PowerReader {
         if source.isConnected, let system, let input {
             surplus.append((input - system, now))
         }
-        return PowerReading(source: source, system: system, input: input, surplus: surplus.map(\.watts))
+        var reading = PowerReading(source: source, system: system, input: input, surplus: surplus.map(\.watts))
+        if source.hasBattery { reading.condition = BatteryReading(wear: wearReader.read(), time: source.time) }
+        return reading
     }
 
     private func smcValue(_ key: String) -> Double? {
@@ -61,6 +64,14 @@ struct PowerSource: Equatable {
     var isConnected = false
     var isCharging = false
     var adapterRating: Int?
+    /// In minutes. Nil while macOS is still calculating.
+    var minutesLeft: Int?
+    var minutesUntilFull: Int?
+
+    var time: BatteryReading.Time? {
+        if !isConnected { return .left(minutesLeft) }
+        return isCharging ? .untilFull(minutesUntilFull) : nil
+    }
 
     static func read() -> PowerSource {
         var result = PowerSource()
@@ -72,6 +83,10 @@ struct PowerSource: Equatable {
             result.hasBattery = true
             result.isConnected = values[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue
             result.isCharging = values[kIOPSIsChargingKey] as? Bool ?? false
+            /// -1 while macOS is still calculating, and 0 for the one that does not apply.
+            func minutes(_ key: String) -> Int? { (values[key] as? Int).flatMap { $0 > 0 ? $0 : nil } }
+            result.minutesLeft = minutes(kIOPSTimeToEmptyKey)
+            result.minutesUntilFull = minutes(kIOPSTimeToFullChargeKey)
         }
         if result.isConnected, let adapter = IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any] {
             result.adapterRating = (adapter[kIOPSPowerAdapterWattsKey] as? NSNumber)?.intValue

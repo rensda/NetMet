@@ -64,6 +64,19 @@ final class ReadingsTests: XCTestCase {
         XCTAssertEqual(lines(PowerReading(system: 8, battery: -8)), [])
     }
 
+    func testTheBatterySaysHowWornItIsAndHowLongItLasts() {
+        func lines(_ condition: BatteryReading?) -> [String] {
+            state(Readings(power: PowerReading(system: 8, condition: condition))).batteryLines.map { "\($0.name) \($0.value?.text ?? "")" }
+        }
+        let wear = BatteryWear(capacity: 0.92, cycles: 212)
+        XCTAssertEqual(lines(nil), [])
+        XCTAssertEqual(lines(BatteryReading(wear: wear, time: .left(222))), ["Restlaufzeit 3:42 Std.", "Zustand 92 %", "Ladezyklen 212"])
+        XCTAssertEqual(lines(BatteryReading(wear: wear, time: .untilFull(65))), ["Voll in 1:05 Std.", "Zustand 92 %", "Ladezyklen 212"])
+        // Plugged in without charging.
+        XCTAssertEqual(lines(BatteryReading(wear: wear)), ["Zustand 92 %", "Ladezyklen 212"])
+        XCTAssertEqual(lines(BatteryReading(time: .left(nil))), ["Restlaufzeit kein Messwert", "Zustand kein Messwert", "Ladezyklen kein Messwert"])
+    }
+
     func testWarmAndHotTemperaturesStandOut() {
         let state = state(Readings())
         XCTAssertEqual([79.4, 79.6, 89.4, 89.6].map { state.temperature($0).heat }, [.calm, .warm, .warm, .hot])
