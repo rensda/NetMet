@@ -331,7 +331,7 @@
         <mxCell id="wexe" value="NetMetSensors.exe" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wserv">
           <mxGeometry x="240" y="36" width="400" height="62" as="geometry"/>
         </mxCell>
-        <mxCell id="wexe-text" value="Windows-Dienst in C#, misst alle 2 s&#xa;mit LibreHardwareMonitorLib" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wexe">
+        <mxCell id="wexe-text" value="misst alle 2 s CPU-Kerne, CPU Package, RAM und Lüfter&#xa;(Windows-Dienst in C#, LibreHardwareMonitorLib)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wexe">
           <mxGeometry x="0" y="26" width="400" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="wreg" value="Registry" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wserv">

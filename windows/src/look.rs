@@ -338,6 +338,18 @@ impl Choice for CpuView {
     const ALL: &'static [(Self, &'static str, &'static str)] = &[(Self::Total, "total", "Gesamt"), (Self::Cores, "cores", "Kerne")];
 }
 
+/// Which temperature the chart of the CPU shows, if the processor has two.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CpuHeat {
+    Cpu,
+    Package,
+}
+
+impl Choice for CpuHeat {
+    const KEY: &'static str = "cpuHeat";
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[(Self::Cpu, "cpu", "CPU"), (Self::Package, "package", "CPU Package")];
+}
+
 impl Choice for BandwidthUnit {
     const KEY: &'static str = "bandwidthUnit";
     const ALL: &'static [(Self, &'static str, &'static str)] = &[
@@ -380,9 +392,9 @@ pub enum Section {
     Gpu,
     VideoMemory,
     CpuTemperature,
+    PackageTemperature,
     GpuTemperature,
     MemoryTemperature,
-    BoardTemperature,
     Fans,
     Power,
 }
@@ -396,9 +408,9 @@ impl Section {
         (Self::Gpu, "gpu", "GPU"),
         (Self::VideoMemory, "videoMemory", "VRAM"),
         (Self::CpuTemperature, "cpuTemperature", "CPU-Temperatur"),
+        (Self::PackageTemperature, "packageTemperature", "CPU-Package-Temperatur"),
         (Self::GpuTemperature, "gpuTemperature", "GPU-Temperatur"),
         (Self::MemoryTemperature, "memoryTemperature", "RAM-Temperatur"),
-        (Self::BoardTemperature, "boardTemperature", "Mainboard-Temperatur"),
         (Self::Fans, "fans", "Lüfter"),
         (Self::Power, "power", "Strom in Watt"),
     ];

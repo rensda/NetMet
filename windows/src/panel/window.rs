@@ -518,6 +518,7 @@ impl App {
             formatter: &self.formatter,
             refresh: self.refresh,
             cpu_view: self.cpu_view,
+            cpu_heat: self.cpu_heat,
             has_threads: self.has_threads,
             adapters: &self.adapters,
             hidden_adapters: &self.hidden_adapters,

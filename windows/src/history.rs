@@ -25,7 +25,7 @@ pub struct Sample {
     /// Loads in the order of Windows, empty if unknown. An hour has thousands of them, so they are small.
     pub cores: Vec<f32>,
     pub cpu_temperature: Option<f64>,
-    pub board_temperature: Option<f64>,
+    pub package_temperature: Option<f64>,
     /// Revolutions per minute, each at the `place` of its fan. NaN where nothing could be measured.
     pub fans: Vec<f32>,
     pub memory: Option<f64>,
@@ -84,7 +84,7 @@ impl Sample {
             cpu: of(|sample| sample.cpu),
             cores: (0..count).filter_map(core).map(|load| load as f32).collect(),
             cpu_temperature: of(|sample| sample.cpu_temperature),
-            board_temperature: of(|sample| sample.board_temperature),
+            package_temperature: of(|sample| sample.package_temperature),
             fans: fans.collect(),
             memory: of(|sample| sample.memory),
             modules: (0..module_count(samples)).map(module).collect(),
@@ -124,6 +124,7 @@ pub struct Extremes {
     pub written: Bounds,
     pub cpu: Bounds,
     pub cpu_temperature: Bounds,
+    pub package_temperature: Bounds,
     pub memory: Bounds,
     /// Of the temperature of every memory module.
     pub modules: Vec<Bounds>,
@@ -167,6 +168,7 @@ impl Extremes {
             written: of(|sample| sample.disk.map(|rate| rate.upload)),
             cpu: of(|sample| sample.cpu),
             cpu_temperature: of(|sample| sample.cpu_temperature),
+            package_temperature: of(|sample| sample.package_temperature),
             memory: of(|sample| sample.memory),
             modules: (0..module_count(samples)).map(|index| bounds(samples.iter().map(|sample| sample.module(index)))).collect(),
             gpus: gpus.collect(),

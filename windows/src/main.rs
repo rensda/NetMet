@@ -26,7 +26,9 @@ use fans::{Fans, Kind};
 use gpu::GpuReader;
 use history::{GpuSample, History, Sample};
 use icons::IconSet;
-use look::{Choice, Colors, CpuView, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
+use look::{
+    Choice, Colors, CpuHeat, CpuView, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight,
+};
 use measure::{BandwidthUnit, CoreMeter, CpuMeter, Formatter, Power, RateHistory, RateMeter, TemperatureUnit};
 use overlay::Overlay;
 use panel::Panel;
@@ -77,6 +79,7 @@ struct App {
     /// How far the curves of the panel look back.
     time_range: TimeRange,
     cpu_view: CpuView,
+    cpu_heat: CpuHeat,
     hidden_adapters: List,
     hidden_disks: List,
     dark: bool,
@@ -130,6 +133,7 @@ enum Action {
     Refresh(Refresh),
     TimeRange(TimeRange),
     CpuView(CpuView),
+    CpuHeat(CpuHeat),
     Overlay,
     TemperatureUnit(TemperatureUnit),
     VideoMemoryUnit(VideoMemoryUnit),
@@ -195,6 +199,7 @@ fn main() -> Result<()> {
             refresh,
             time_range: TimeRange::load(),
             cpu_view: CpuView::load(),
+            cpu_heat: CpuHeat::load(),
             hidden_adapters: List::load(HIDDEN_ADAPTERS),
             hidden_disks: List::load(HIDDEN_DISKS),
             dark: taskbar_is_dark(),
@@ -479,7 +484,7 @@ impl App {
             cpu: *cpu,
             cores,
             cpu_temperature: sensors.as_ref().and_then(|sensors| sensors.cpu),
-            board_temperature: sensors.as_ref().and_then(|sensors| sensors.board),
+            package_temperature: sensors.as_ref().and_then(|sensors| sensors.package),
             fans: self
                 .fans
                 .speeds(fans.iter().chain(hidden_fans))
@@ -662,6 +667,7 @@ impl App {
             }
             Action::TimeRange(choice) => choose(&mut self.time_range, choice),
             Action::CpuView(choice) => choose(&mut self.cpu_view, choice),
+            Action::CpuHeat(choice) => choose(&mut self.cpu_heat, choice),
             Action::Overlay => self.overlay.toggle(),
             Action::TemperatureUnit(choice) => choose(&mut self.look.temperature, choice),
             Action::VideoMemoryUnit(choice) => choose(&mut self.look.video_memory, choice),
