@@ -333,6 +333,14 @@ impl Formatter {
         let value = bytes as f64 / (1u64 << 30) as f64;
         format!("{} GB", self.number(value, if value >= 99.95 { 0 } else { 1 }))
     }
+
+    /// What a drive has written in its life, for example "56.6 TB". Counts 1000 GB per TB, like its manufacturer.
+    pub fn terabytes(&self, bytes: u64) -> String {
+        match bytes as f64 / 1e9 {
+            gigabytes if gigabytes < 999.5 => format!("{} GB", self.number(gigabytes, 0)),
+            gigabytes => format!("{} TB", self.number(gigabytes / 1e3, if gigabytes >= 99_950.0 { 0 } else { 1 })),
+        }
+    }
 }
 
 /// Hours and minutes, for example "3:42 Std.".
@@ -363,6 +371,15 @@ mod tests {
             ["steht", "steht", "820 U/min", "1,180 U/min", "2,050 U/min", "12,005 U/min"]
         );
         assert_eq!(Formatter { decimal: ",".into() }.speed(1180.0), "1.180 U/min");
+    }
+
+    #[test]
+    fn what_a_drive_has_written() {
+        for (gigabytes, expected) in
+            [(0.0, "0 GB"), (812.4, "812 GB"), (999.6, "1.0 TB"), (56_579.4, "56.6 TB"), (99_949.0, "99.9 TB"), (1_250_000.0, "1250 TB")]
+        {
+            assert_eq!(english().terabytes((gigabytes * 1e9) as u64), expected);
+        }
     }
 
     #[test]

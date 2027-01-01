@@ -32,6 +32,8 @@ pub struct Sample {
     pub board_temperature: Option<f64>,
     /// Revolutions per minute, each at the `place` of its fan. NaN where nothing could be measured.
     pub fans: Vec<f32>,
+    /// In °C, each at the place of its drive in `Drives`. NaN where nothing could be measured.
+    pub drives: Vec<f32>,
     pub memory: Option<f64>,
     /// One temperature per memory module, None for one without a sensor. Small for the same reason as the cores.
     pub modules: Vec<Option<f32>>,
@@ -64,6 +66,10 @@ impl Sample {
         self.fans.get(place).filter(|speed| !speed.is_nan()).map(|speed| f64::from(*speed))
     }
 
+    pub fn drive(&self, place: usize) -> Option<f64> {
+        self.drives.get(place).filter(|celsius| !celsius.is_nan()).map(|celsius| f64::from(*celsius))
+    }
+
     /// `samples` must not be empty.
     fn average(samples: &[&Sample]) -> Sample {
         if let [only] = samples {
@@ -81,6 +87,8 @@ impl Sample {
         let module = |index: usize| mean(samples.iter().map(|sample| sample.module(index))).map(|celsius| celsius as f32);
         let fans = (0..samples.iter().map(|sample| sample.fans.len()).max().unwrap_or(0))
             .map(|place| mean(samples.iter().map(|sample| sample.fan(place))).map_or(f32::NAN, |speed| speed as f32));
+        let drives = (0..samples.iter().map(|sample| sample.drives.len()).max().unwrap_or(0))
+            .map(|place| mean(samples.iter().map(|sample| sample.drive(place))).map_or(f32::NAN, |celsius| celsius as f32));
         Sample {
             time: of(|sample| Some(sample.time)).unwrap_or_default(),
             network: mean_rate(samples.iter().map(|sample| sample.network)),
@@ -91,6 +99,7 @@ impl Sample {
             cpu_temperature: of(|sample| sample.cpu_temperature),
             board_temperature: of(|sample| sample.board_temperature),
             fans: fans.collect(),
+            drives: drives.collect(),
             memory: of(|sample| sample.memory),
             modules: (0..module_count(samples)).map(module).collect(),
             gpus: gpus.collect(),
@@ -303,6 +312,13 @@ mod tests {
         let samples = [vec![1000.0, f32::NAN], vec![2000.0], vec![f32::NAN, f32::NAN]].map(|fans| Sample { fans, ..Default::default() });
         let average = Sample::average(&samples.iter().collect::<Vec<_>>());
         assert_eq!([0, 1, 2].map(|place| average.fan(place)), [Some(1500.0), None, None]);
+    }
+
+    #[test]
+    fn a_drive_that_was_unplugged_does_not_count_for_the_average() {
+        let samples = [vec![40.0], vec![42.0, 50.0], vec![f32::NAN, 52.0]].map(|drives| Sample { drives, ..Default::default() });
+        let average = Sample::average(&samples.iter().collect::<Vec<_>>());
+        assert_eq!([0, 1, 2].map(|place| average.drive(place)), [Some(41.0), Some(51.0), None]);
     }
 
     fn history(interval: f64, count: u32) -> History {

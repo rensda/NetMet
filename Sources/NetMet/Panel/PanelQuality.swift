@@ -128,16 +128,6 @@ extension PanelState {
 }
 
 extension PanelScene {
-    private var networkChoices: [(choice: PanelChoice, title: String)] { NetworkView.allCases.map { (choice: PanelChoice.networkView($0), title: $0.title) } }
-    private var networkViewsX: CGFloat { Self.margin + PanelCanvas.width(PanelDevice.network.title, PanelFont.title).rounded(.up) + 16 }
-    private var networkViewWidths: [CGFloat] { networkChoices.map { (PanelCanvas.width($0.title, PanelFont.smallBold) + 20).rounded(.up) } }
-    var networkViewsEnd: CGFloat { networkViewWidths.reduce(networkViewsX + 4, +) }
-
-    /// Next to the title of the chart.
-    func networkViews() {
-        group("Ansicht", networkChoices, x: networkViewsX, y: 15, widths: networkViewWidths, rowHeight: 20)
-    }
-
     /// Next to the title there is not always enough space for this.
     func noConnection(in frame: NSRect) {
         canvas.text(state.subtitle(of: .network), x: frame.midX, baseline: frame.midY, PanelFont.text, PanelColor.dim, align: .center, halo: PanelColor.chart)

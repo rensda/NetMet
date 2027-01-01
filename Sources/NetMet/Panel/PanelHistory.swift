@@ -26,6 +26,8 @@ struct PanelSample: Equatable {
     var fans: [Double?] = []
     /// One for every connected adapter.
     var links: [LinkSample] = []
+    /// In °C, in the order of `Readings.drives`.
+    var drives: [Double?] = []
 }
 
 extension PanelSample {
@@ -46,9 +48,12 @@ extension PanelSample {
         let fans = (0..<(samples.map(\.fans.count).max() ?? 0)).map { fan in
             mean { fan < $0.fans.count ? $0.fans[fan] : nil }
         }
+        let drives = (0..<(samples.map(\.drives.count).max() ?? 0)).map { drive in
+            mean { drive < $0.drives.count ? $0.drives[drive] : nil }
+        }
         self.init(time: samples.reduce(0) { $0 + $1.time } / Double(samples.count), interval: max(interval, samples.map(\.interval).max() ?? 0),
                   network: meanRate { $0.network }, disk: meanRate { $0.disk }, cpu: mean { $0.cpu }, cores: cores, memory: mean { $0.memory }, gpu: mean { $0.gpu },
-                  videoMemory: mean { $0.videoMemory }, cpuTemperature: mean { $0.cpuTemperature }, gpuTemperature: mean { $0.gpuTemperature }, power: mean { $0.power }, fans: fans, links: LinkSample.combined(samples))
+                  videoMemory: mean { $0.videoMemory }, cpuTemperature: mean { $0.cpuTemperature }, gpuTemperature: mean { $0.gpuTemperature }, power: mean { $0.power }, fans: fans, links: LinkSample.combined(samples), drives: drives)
     }
 }
 
@@ -107,7 +112,7 @@ struct PanelHistory: Equatable {
     var capacity: Int { 2 * Int(seconds) + 5 }
 
     /// Values that not every Mac reports.
-    enum Extra { case cpuTemperature, gpu, gpuTemperature, videoMemory, power }
+    enum Extra { case cpuTemperature, gpu, gpuTemperature, videoMemory, power, driveTemperature }
 
     /// Oldest first.
     private(set) var samples: [PanelSample] = []
@@ -131,6 +136,7 @@ struct PanelHistory: Equatable {
         if sample.gpuTemperature != nil { reported.insert(.gpuTemperature) }
         if sample.videoMemory != nil { reported.insert(.videoMemory) }
         if sample.power != nil { reported.insert(.power) }
+        if sample.drives.contains(where: { $0 != nil }) { reported.insert(.driveTemperature) }
     }
 
     /// The old rates include or lack the traffic of an adapter that was just switched.

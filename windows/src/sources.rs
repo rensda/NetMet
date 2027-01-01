@@ -10,18 +10,21 @@ use windows::Win32::Foundation::{FILETIME, GENERIC_READ, HANDLE, NTSTATUS, WIN32
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, IF_TYPE_IEEE80211, MIB_IF_ROW2, MIB_IF_TABLE2};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Storage::FileSystem::{
-    BusTypeFileBackedVirtual, BusTypeVirtual, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW,
-    GetLogicalDrives, OPEN_EXISTING,
+    BusTypeAta, BusTypeFileBackedVirtual, BusTypeNvme, BusTypeRAID, BusTypeSata, BusTypeVirtual, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW, GetLogicalDrives, OPEN_EXISTING,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
-    DISK_EXTENT, DISK_PERFORMANCE, GUID_DEVINTERFACE_DISK, IOCTL_DISK_PERFORMANCE, IOCTL_STORAGE_GET_DEVICE_NUMBER,
-    IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
+    AtaDataTypeLogPage, DEVICE_SEEK_PENALTY_DESCRIPTOR, DISK_EXTENT, DISK_PERFORMANCE, GUID_DEVINTERFACE_DISK, IOCTL_DISK_PERFORMANCE,
+    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, NVMeDataTypeLogPage, PropertyStandardQuery, ProtocolTypeAta,
+    ProtocolTypeNvme, STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_ID,
+    STORAGE_PROPERTY_QUERY, STORAGE_PROTOCOL_SPECIFIC_DATA, STORAGE_PROTOCOL_TYPE, StorageAccessAlignmentProperty, StorageDeviceProperty,
+    StorageDeviceProtocolSpecificProperty, StorageDeviceSeekPenaltyProperty,
 };
 use windows::Win32::System::Power::{
     BATTERY_INFORMATION, BATTERY_IS_SHORT_TERM, BATTERY_QUERY_INFORMATION, BATTERY_SYSTEM_BATTERY, BatteryInformation,
-    CallNtPowerInformation, GUID_DEVICE_BATTERY, IOCTL_BATTERY_QUERY_INFORMATION, IOCTL_BATTERY_QUERY_TAG, SYSTEM_BATTERY_STATE,
-    SystemBatteryState,
+    CallNtPowerInformation, GUID_DEVICE_BATTERY, GetDevicePowerState, IOCTL_BATTERY_QUERY_INFORMATION, IOCTL_BATTERY_QUERY_TAG,
+    SYSTEM_BATTERY_STATE, SystemBatteryState,
 };
 use windows::Win32::System::SystemInformation::{
     GetLogicalProcessorInformationEx, GlobalMemoryStatusEx, MEMORYSTATUSEX, RelationProcessorCore,
@@ -29,7 +32,7 @@ use windows::Win32::System::SystemInformation::{
 use windows::Win32::System::SystemServices::LTP_PC_SMT;
 use windows::Win32::System::Threading::{GetActiveProcessorGroupCount, GetSystemTimes};
 use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE, SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION};
-use windows::core::{GUID, HSTRING, Owned};
+use windows::core::{BOOL, GUID, HSTRING, Owned};
 
 /// From winioctl.h, missing in the `windows` crate.
 const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x56_0000;
@@ -195,6 +198,90 @@ pub fn drive_letters() -> Vec<(u32, char)> {
     letters.sort();
     letters.dedup();
     letters
+}
+
+/// How a drive is asked about its condition.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Protocol {
+    Nvme,
+    /// A hard disk or an SSD at a SATA port. `sector` is the size of its blocks in bytes.
+    Ata {
+        rotates: bool,
+        sector: u64,
+    },
+    /// Cannot be asked, for example through USB.
+    Other,
+}
+
+pub fn protocol(id: &str) -> Protocol {
+    let Some(device) = open(id, 0) else { return Protocol::Other };
+    fn property<T: Default>(device: HANDLE, id: STORAGE_PROPERTY_ID) -> Option<T> {
+        let query = STORAGE_PROPERTY_QUERY { PropertyId: id, ..Default::default() };
+        let mut answer = T::default();
+        ask(device, IOCTL_STORAGE_QUERY_PROPERTY, Some(&query), &mut answer)?;
+        Some(answer)
+    }
+    let Some(description) = property::<STORAGE_DEVICE_DESCRIPTOR>(*device, StorageDeviceProperty) else { return Protocol::Other };
+    match description.BusType {
+        // Drivers for RAID also pass it on for a single drive.
+        bus if bus == BusTypeNvme || bus == BusTypeRAID => Protocol::Nvme,
+        bus if bus == BusTypeSata || bus == BusTypeAta => {
+            let penalty = property::<DEVICE_SEEK_PENALTY_DESCRIPTOR>(*device, StorageDeviceSeekPenaltyProperty);
+            let alignment = property::<STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR>(*device, StorageAccessAlignmentProperty);
+            Protocol::Ata {
+                rotates: penalty.is_none_or(|penalty| penalty.IncursSeekPenalty != 0),
+                sector: alignment.map(|alignment| alignment.BytesPerLogicalSector.into()).filter(|size| *size > 0).unwrap_or(512),
+            }
+        }
+        _ => Protocol::Other,
+    }
+}
+
+/// What a drive tells about itself at once.
+pub type Page = [u8; 512];
+
+pub fn nvme_health(id: &str) -> Option<Page> {
+    const HEALTH: u32 = 2;
+    log_page(id, ProtocolTypeNvme, NVMeDataTypeLogPage.0 as u32, HEALTH, 0)
+}
+
+pub fn ata_statistics(id: &str, page: u8) -> Option<Page> {
+    const DEVICE_STATISTICS: u32 = 4;
+    log_page(id, ProtocolTypeAta, AtaDataTypeLogPage.0 as u32, DEVICE_STATISTICS, page.into())
+}
+
+fn log_page(id: &str, protocol: STORAGE_PROTOCOL_TYPE, kind: u32, log: u32, page: u32) -> Option<Page> {
+    /// STORAGE_PROPERTY_QUERY with what it has to contain for this. The answer has the same form.
+    #[repr(C)]
+    struct Exchange {
+        header: [u32; 2],
+        protocol: STORAGE_PROTOCOL_SPECIFIC_DATA,
+        page: Page,
+    }
+    let exchange = |header| Exchange {
+        header,
+        protocol: STORAGE_PROTOCOL_SPECIFIC_DATA {
+            ProtocolType: protocol,
+            DataType: kind,
+            ProtocolDataRequestValue: log,
+            ProtocolDataRequestSubValue: page,
+            ProtocolDataOffset: size_of::<STORAGE_PROTOCOL_SPECIFIC_DATA>() as u32,
+            ProtocolDataLength: size_of::<Page>() as u32,
+            ..Default::default()
+        },
+        page: [0; 512],
+    };
+    let query = exchange([StorageDeviceProtocolSpecificProperty.0 as u32, PropertyStandardQuery.0 as u32]);
+    let mut answer = exchange([0, 0]);
+    ask(*open(id, 0)?, IOCTL_STORAGE_QUERY_PROPERTY, Some(&query), &mut answer)?;
+    Some(answer.page)
+}
+
+/// Whether a hard disk stands still.
+pub fn is_asleep(id: &str) -> bool {
+    let mut is_on = BOOL::from(true);
+    // SAFETY: The handle and the pointer are valid.
+    open(id, 0).is_some_and(|device| unsafe { GetDevicePowerState(*device, &mut is_on) }.as_bool() && !is_on.as_bool())
 }
 
 /// Opens a device. No `access` at all is enough to ask a disk or volume about itself, and needs no admin rights.

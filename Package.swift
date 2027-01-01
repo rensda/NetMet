@@ -11,7 +11,8 @@ let package = Package(
         .target(name: "CNetCounters"),
         .target(name: "CSMC", linkerSettings: [.linkedFramework("IOKit")]),
         .target(name: "CHIDSensors", linkerSettings: [.linkedFramework("CoreFoundation"), .linkedFramework("IOKit")]),
-        .target(name: "NetMetCore", dependencies: ["CNetCounters", "CSMC", "CHIDSensors"]),
+        .target(name: "CNVMeSMART", linkerSettings: [.linkedFramework("CoreFoundation"), .linkedFramework("IOKit")]),
+        .target(name: "NetMetCore", dependencies: ["CNetCounters", "CSMC", "CHIDSensors", "CNVMeSMART"]),
         .executableTarget(
             name: "NetMet",
             dependencies: ["NetMetCore", .product(name: "Sparkle", package: "Sparkle")],
