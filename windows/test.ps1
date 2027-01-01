@@ -832,7 +832,10 @@ try {
         PanelScreenshot panel-fans
         ClosePanel
         TaskbarScreenshot taskbar-fans
+        $wide = (Bounds (Display)).Width
         Remove-Item $values -Recurse
+        # Otherwise it can move away from under the next click.
+        WaitFor 'The display gets narrower without the fan' 10 { $width = (Bounds (Display)).Width; $width -gt 0 -and $width -lt $wide }
         Start-Service NetMetSensors
         $version = Value $sensorEntry DisplayVersion
         Set-ItemProperty $sensorEntry DisplayVersion 0.9.0
