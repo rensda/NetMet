@@ -375,7 +375,7 @@ enum CPUView: String, MenuChoice {
 
 /// What the menu bar shows. At least one stays on, or there would be nothing left to click.
 enum Section: String, CaseIterable {
-    case network, disk, cpu, memory, gpu, videoMemory, cpuTemperature, gpuTemperature, power
+    case network, disk, cpu, memory, gpu, videoMemory, cpuTemperature, gpuTemperature, fans, power
 
     private static let hiddenKey = "hiddenSections"
     private static let shownKey = "shownSections"
@@ -390,6 +390,7 @@ enum Section: String, CaseIterable {
         case .videoMemory: "VRAM"
         case .cpuTemperature: "CPU-Temperatur"
         case .gpuTemperature: "GPU-Temperatur"
+        case .fans: "Lüfter"
         case .power: "Strom in Watt"
         }
     }
@@ -399,19 +400,20 @@ enum Section: String, CaseIterable {
     private var startsVisible: Bool {
         switch self {
         case .network, .cpu, .memory, .power: true
-        case .disk, .gpu, .videoMemory, .cpuTemperature, .gpuTemperature: false
+        case .disk, .gpu, .videoMemory, .cpuTemperature, .gpuTemperature, .fans: false
         }
     }
 
-    static func visible(in defaults: UserDefaults = .standard) -> Set<Section> {
+    /// On a Mac without fans, which can have the settings of another one, their section does not count.
+    static func visible(in defaults: UserDefaults = .standard, hasFans: Bool = true) -> Set<Section> {
         let hidden = defaults.stringArray(forKey: hiddenKey) ?? []
         let shown = defaults.stringArray(forKey: shownKey) ?? []
-        let visible = allCases.filter { $0.startsVisible ? !hidden.contains($0.rawValue) : shown.contains($0.rawValue) }
+        let visible = allCases.filter { $0 != .fans || hasFans }.filter { $0.startsVisible ? !hidden.contains($0.rawValue) : shown.contains($0.rawValue) }
         return visible.isEmpty ? [.network] : Set(visible)
     }
 
-    static func toggle(_ section: Section, in defaults: UserDefaults = .standard) {
-        let sections = visible(in: defaults).symmetricDifference([section])
+    static func toggle(_ section: Section, in defaults: UserDefaults = .standard, hasFans: Bool = true) {
+        let sections = visible(in: defaults, hasFans: hasFans).symmetricDifference([section])
         guard !sections.isEmpty else { return }
         defaults.set(allCases.filter { $0.startsVisible && !sections.contains($0) }.map(\.rawValue), forKey: hiddenKey)
         defaults.set(allCases.filter { !$0.startsVisible && sections.contains($0) }.map(\.rawValue), forKey: shownKey)

@@ -324,18 +324,18 @@ final class PanelOrderTests: XCTestCase {
     func testTabsAndDisplayShareTheirOrder() {
         var state = PanelState()
         state.history.append(PanelSample(time: 1, power: 8))
-        XCTAssertEqual(state.devices, PanelDevice.allCases)
+        XCTAssertEqual(state.devices, PanelDevice.allCases.filter { $0 != .cooling })
         state.order = state.order(moving: .cpu, to: 0)
         XCTAssertEqual(state.devices, [.cpu, .network, .disk, .gpu, .memory, .power])
         // The temperatures of the text design stay where they were.
-        XCTAssertEqual(state.order.segments, [.cpu, .network, .disk, .gpu, .memory, .temperature, .power])
+        XCTAssertEqual(state.order.segments, [.cpu, .network, .disk, .gpu, .memory, .temperature, .fans, .power])
         XCTAssertEqual(state.order(moving: .cpu, to: 0), state.order)
     }
 
     func testTabsFillTheWholeWidth() {
         for width in [640, 901, 1900] as [CGFloat] {
             let layout = PanelLayout(size: NSSize(width: width, height: 635), sources: 0)
-            for count in 1...6 {
+            for count in 1...7 {
                 let frames = (0..<count).map { layout.tabFrame($0, of: count) }
                 XCTAssertEqual(frames.first?.minX, 0)
                 XCTAssertEqual(frames.last?.maxX, width - 2)
@@ -411,7 +411,7 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertEqual([layout.pageX, layout.pageWidth], [0, 598])
         let expected: [(PanelDevice, [CGFloat], [CGFloat])] = [
             (.network, [20, 168, 424], [116, 224, 194]), (.disk, [20, 148, 444], [96, 264, 174]), (.cpu, [20, 188, 402], [136, 182, 216]),
-            (.gpu, [20, 236, 444], [184, 176, 174]), (.memory, [20, 236, 444], [184, 176, 174]), (.power, [20, 260, 468], [208, 176, 150]),
+            (.gpu, [20, 236, 444], [184, 176, 174]), (.memory, [20, 236, 444], [184, 176, 174]), (.cooling, [20, 224, 448], [172, 192, 170]), (.power, [20, 260, 468], [208, 176, 150]),
         ]
         for (device, starts, widths) in expected {
             XCTAssertEqual(layout.columns(of: device).map { $0.x }, starts, "\(device)")

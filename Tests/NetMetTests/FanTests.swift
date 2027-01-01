@@ -1,0 +1,223 @@
+import AppKit
+import NetMetCore
+import XCTest
+@testable import NetMet
+
+final class FanSettingsTests: XCTestCase {
+    private let suite = "NetMetTests-\(UUID().uuidString)"
+    private lazy var defaults = UserDefaults(suiteName: suite)!
+    private let fans = (0..<3).map { Fan(id: "F\($0)", name: "Lüfter \($0 + 1)", rpm: 1000) }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    private var shown: [String] { FanSettings(defaults: defaults).visible(fans).map(\.id) }
+
+    func testTheFirstTwoAreShownUntilSomeoneChooses() {
+        XCTAssertEqual(shown, ["F0", "F1"])
+        defaults.set(["F2", "F0"], forKey: "shownFans")
+        XCTAssertEqual(shown, ["F0", "F2"])
+        // From a Mac with more fans.
+        defaults.set(["F7"], forKey: "shownFans")
+        XCTAssertEqual(shown, ["F0", "F1"])
+    }
+
+    func testAFanBringsItsSectionAlongAndTakesItAway() {
+        XCTAssertFalse(Section.visible(in: defaults).contains(.fans))
+        FanSettings.toggle("F1", of: fans, in: defaults)
+        XCTAssertTrue(Section.visible(in: defaults).contains(.fans))
+        XCTAssertEqual(shown, ["F1"])
+        FanSettings.toggle("F0", of: fans, in: defaults)
+        XCTAssertEqual(shown, ["F0", "F1"])
+        FanSettings.toggle("F1", of: fans, in: defaults)
+        XCTAssertEqual(shown, ["F0"])
+        FanSettings.toggle("F0", of: fans, in: defaults)
+        XCTAssertFalse(Section.visible(in: defaults).contains(.fans))
+    }
+
+    func testTheLastValueOfTheDisplayStaysOn() {
+        Section.toggle(.fans, in: defaults)
+        for section in [Section.network, .cpu, .memory, .power] { Section.toggle(section, in: defaults) }
+        XCTAssertEqual(Section.visible(in: defaults), [.fans])
+        FanSettings.toggle("F0", of: fans, in: defaults)
+        FanSettings.toggle("F1", of: fans, in: defaults)
+        XCTAssertEqual(Section.visible(in: defaults), [.fans])
+        XCTAssertEqual(shown, ["F1"])
+        // The same settings on a Mac without fans.
+        XCTAssertEqual(Section.visible(in: defaults, hasFans: false), [.network])
+
+        var state = PanelState()
+        state.readings.fans = fans
+        state.settings.sections = [.fans]
+        state.settings.fans = FanSettings(shown: ["F1"])
+        XCTAssertEqual(state.fanSources.map(\.isOn), [false, true, false])
+        XCTAssertEqual(state.fanSources.map(\.canToggle), [true, false, true])
+        state.settings.sections = [.fans, .cpu]
+        XCTAssertEqual(state.fanSources.map(\.canToggle), [true, true, true])
+        state.settings.sections = [.cpu]
+        XCTAssertEqual(state.fanSources.map(\.isOn), [false, false, false])
+    }
+
+    func testNamesAreRemembered() {
+        var settings = FanSettings(defaults: defaults)
+        settings.rename(fans[0], to: "  Hinten ")
+        settings.rename(fans[1], to: String(repeating: "x", count: 30))
+        settings.save(in: defaults)
+        settings = FanSettings(defaults: defaults)
+        XCTAssertEqual(fans.map(settings.name), ["Hinten", String(repeating: "x", count: 24), "Lüfter 3"])
+        settings.rename(fans[0], to: " ")
+        settings.rename(fans[1], to: "Lüfter 2")
+        XCTAssertEqual(settings.names, [:])
+    }
+}
+
+final class CoolingTests: XCTestCase {
+    func testEveryFanHasItsOwnMean() {
+        var history = PanelHistory(range: .sixty)
+        let samples: [[Double?]] = [[], [1000, 500], [2000, nil], [nil, 1500]]
+        for (index, fans) in samples.enumerated() { history.append(PanelSample(time: Double(index), fans: fans)) }
+        let shown = history.shown(in: .fifteen)
+        XCTAssertEqual(shown.samples.map(\.fans), [[1500, 500], [nil, 1500]])
+        XCTAssertEqual(shown.extremes.fans, [1000...2000, 500...1500])
+    }
+
+    func testOnlyAMacWithFansHasTheTab() {
+        var state = PanelState(locale: Locale(identifier: "de_DE"))
+        XCTAssertFalse(state.devices.contains(.cooling))
+        state.readings = Readings(temperatures: Temperatures(cpu: 62), fans: [Fan(id: "F0", name: "Lüfter", rpm: 2850)])
+        state.settings.temperatureUnit = .celsius
+        XCTAssertTrue(state.devices.contains(.cooling))
+        XCTAssertEqual(state.summary(of: .cooling).map(\.text), ["2.850 U/min"])
+        XCTAssertEqual(state.subtitle(of: .cooling), "Drehzahl")
+        state.history.append(PanelSample(time: 1, cpuTemperature: 62, fans: [2850]))
+        XCTAssertEqual(state.summary(of: .cooling).map(\.text), ["62°", "2.850"])
+        state.readings.fans[0].rpm = 0.4
+        XCTAssertEqual(state.summary(of: .cooling).map(\.text), ["62°", "steht"])
+        state.readings.fans[0].rpm = nil
+        XCTAssertEqual(state.lines(of: .cooling).map { $0.value?.text }, ["62 °C", "kein Messwert"])
+    }
+
+    func testTheScaleEndsAtTheNextFiveHundred() {
+        XCTAssertEqual([0, 499, 500, 501, 2850].map(PanelAxis.speed), [500, 500, 500, 1000, 3000])
+        var state = PanelState()
+        state.readings.fans = [Fan(id: "F0", name: "Lüfter 1"), Fan(id: "F1", name: "Lüfter 2")]
+        state.history.append(PanelSample(time: 1, fans: [1000, 0]))
+        state.history.append(PanelSample(time: 2, fans: [1250, nil]))
+        XCTAssertEqual(PanelChart(.cooling, state).series.map(\.shares), [[1000.0 / 1500, 1250.0 / 1500], [0, nil]])
+    }
+
+    func testCellsFillTheirPlace() {
+        for size in [PanelScene.size, NSSize(width: 1900, height: 1050)] {
+            let layout = PanelLayout(size: size, sources: 0)
+            for temperatures in 0...2 {
+                for fans in 1...10 {
+                    let cooling = PanelCooling(temperatures: temperatures, fans: fans, in: layout)
+                    let cells = cooling.temperatures + cooling.fans
+                    XCTAssertEqual(cells.count, temperatures + fans)
+                    for (index, cell) in cells.enumerated() {
+                        XCTAssertTrue(cooling.frame.insetBy(dx: -0.01, dy: -0.01).contains(cell), "\(temperatures) \(fans)")
+                        XCTAssertGreaterThanOrEqual(min(PanelCooling.chart(cell).width, PanelCooling.chart(cell).height), 70, "\(temperatures) \(fans)")
+                        for other in cells[..<index] { XCTAssertFalse(cell.insetBy(dx: 1, dy: 1).intersects(other), "\(temperatures) \(fans)") }
+                    }
+                    XCTAssertEqual(cooling.fans.last?.maxY ?? 0, cooling.frame.maxY, accuracy: 0.01)
+                    if temperatures == 0 { XCTAssertEqual(cooling.fans[0].minX, cooling.frame.minX) }
+                }
+            }
+        }
+        XCTAssertEqual(PanelCooling(temperatures: 2, fans: 2).temperatures[0].width, 150)
+        // Two fans have the whole height, four have half of it.
+        XCTAssertEqual(PanelCooling(temperatures: 2, fans: 2).fans[1].height, 266)
+        XCTAssertEqual(PanelCooling(temperatures: 2, fans: 4).fans[3].height, 127)
+    }
+
+    @MainActor
+    func testSevenTabsGetSmallerTogether() {
+        var state = PanelSceneTests.withFans(2)
+        XCTAssertEqual(state.devices.count, 7)
+        let scale = PanelScene.tabScale(state)
+        XCTAssertLessThan(scale, 1)
+        XCTAssertGreaterThan(scale, 0.7)
+        state.size.width = 1000
+        XCTAssertEqual(PanelScene.tabScale(state), 1)
+        XCTAssertEqual(PanelScene.tabScale(PanelSceneTests.demo()), 1)
+    }
+
+    @MainActor
+    func testTheMouseReadsAllCells() {
+        var state = PanelSceneTests.withFans(2)
+        func scene() -> PanelCanvas {
+            let canvas = PanelCanvas(context: nil)
+            PanelScene(state: state, canvas: canvas).draw()
+            return canvas
+        }
+        XCTAssertTrue(scene().runs.contains { $0.text == "jeweils ab 0" })
+        XCTAssertEqual(scene().items.filter { $0.id.hasPrefix("cooling.") }.map(\.label), ["CPU", "GPU", "Lüfter 1", "Lüfter 2"])
+        let chart = PanelCooling.chart(PanelCooling(temperatures: 2, fans: 2).fans[0])
+        state.mouse = NSPoint(x: chart.midX + 1, y: 1 + PanelScene.tabHeight + chart.midY)
+        let sample = state.history.samples[30]
+        XCTAssertTrue(scene().runs.contains { $0.text == "Werte vor 30 s" }, "\(scene().runs.map(\.text))")
+        XCTAssertEqual(scene().items.filter { $0.id.hasPrefix("cooling.") }.map(\.value), [
+            state.temperature(sample.cpuTemperature).text, state.temperature(sample.gpuTemperature).text, state.speed(sample.fans[0]).text, state.speed(sample.fans[1]).text,
+        ])
+    }
+}
+
+/// The fans in the menu bar.
+final class FanImageTests: XCTestCase {
+    private func look(_ speeds: [Double?], design: Design, font: FontStyle = .system) -> StatusImage {
+        var readings = Readings()
+        readings.fans = speeds.enumerated().map { Fan(id: "F\($0)", name: "Lüfter \($0 + 1)", rpm: $1) }
+        readings.recordLoads()
+        return StatusImage(readings: readings, sections: [.cpu, .fans], design: design, font: font, fans: FanSettings(shown: speeds.indices.map { "F\($0)" }))
+    }
+
+    private func flat(_ element: DesignImage.Element) -> [DesignImage.Element] {
+        switch element {
+        case .row(let elements, _), .column(let elements, _): elements.flatMap { flat($0) }
+        default: [element]
+        }
+    }
+
+    func testEveryDesignShowsEveryChosenFanOnce() throws {
+        for design in Design.allCases {
+            for count in 1...4 {
+                let speeds = (0..<count).map { 700 + 1000 * Double($0) }
+                let look = look(speeds, design: design)
+                let expected = speeds.map { String(RPMFormatter.string($0).dropLast(6)) }
+                XCTAssertEqual(look.slots.map(\.segments), [[.cpu], [.fans]], "\(design)")
+                guard design != .text else {
+                    let columns = look.columns.filter { $0.segments == [.fans] }
+                    XCTAssertEqual(columns.flatMap(\.lines).map(\.text), speeds.map { RPMFormatter.string($0) })
+                    XCTAssertEqual(columns.map(\.lines.count).max(), min(2, count))
+                    continue
+                }
+                let group = try XCTUnwrap(DesignImage(look: look).groups.last)
+                XCTAssertEqual(group.segment, .fans)
+                XCTAssertLessThanOrEqual(group.content.lines, 2)
+                var numbers: [String] = [], icons = 0
+                for element in flat(group.content) {
+                    if case .icon(.fan, _, _) = element { icons += 1 }
+                    guard case .value(let value) = element else { continue }
+                    numbers.append(value.number)
+                    if value.icon == .fan { icons += 1 }
+                    XCTAssertEqual(value.unit, design == .iconsAbove ? "" : "U/min")
+                }
+                XCTAssertEqual(numbers, expected, "\(design)")
+                XCTAssertEqual(icons, design == .iconsAbove ? 1 : count, "\(design)")
+                XCTAssertEqual(group.curve, [0.7], "\(design)")
+            }
+        }
+    }
+
+    func testTheWidthDoesNotDependOnTheSpeed() {
+        for design in Design.allCases {
+            for font in FontStyle.allCases {
+                for count in [1, 2, 3] {
+                    let widths = [nil, 0, 7, 820, 1111, 2850, 9999].map { look(Array(repeating: $0, count: count), design: design, font: font).make().size.width }
+                    XCTAssertEqual(Set(widths).count, 1, "\(design) \(font) \(count): \(widths)")
+                }
+            }
+        }
+    }
+}

@@ -21,6 +21,8 @@ struct DesignImage {
         var hasDecimals = false
         /// Longest number without decimals to keep space for.
         var digits = 3
+        /// Other texts to keep space for.
+        var samples: [String] = []
         var color = DesignImage.textColor
     }
 
@@ -172,7 +174,8 @@ struct DesignImage {
 
     /// The space for the number, up to "99,9" or "100", or more digits in a small unit.
     private func numberWidth(_ value: Value, _ metrics: Metrics) -> CGFloat {
-        max(3 * metrics.digit + (value.hasDecimals ? metrics.separator : 0), CGFloat(value.digits) * metrics.digit, metrics.number.width(of: value.number))
+        let samples = value.samples.map { metrics.number.width(of: $0) }.max() ?? 0
+        return max(3 * metrics.digit + (value.hasDecimals ? metrics.separator : 0), CGFloat(value.digits) * metrics.digit, metrics.number.width(of: value.number), samples)
     }
 
     private func unitFont(_ value: Value, _ metrics: Metrics) -> NSFont {
@@ -180,7 +183,7 @@ struct DesignImage {
     }
 
     private func unitGap(_ value: Value, _ metrics: Metrics) -> CGFloat {
-        value.unit == "°" ? 0 : metrics.number.pointSize * 0.14
+        value.unit == "°" || value.units.isEmpty ? 0 : metrics.number.pointSize * 0.14
     }
 
     private func width(of value: Value, _ metrics: Metrics) -> CGFloat {
@@ -272,6 +275,8 @@ struct DesignImage {
             x += size + Self.cellGap
         }
         x += numberWidth(value, metrics)
+        // A word takes the place of the unit, too.
+        if value.unit.isEmpty { x = line.maxX }
         let baseline = metrics.number.baseline(in: line)
         metrics.number.draw(value.number, at: NSPoint(x: x - metrics.number.width(of: value.number), y: baseline), color: value.color)
         unitFont(value, metrics).draw(value.unit, at: NSPoint(x: x + unitGap(value, metrics), y: baseline), color: value.color.withAlphaComponent(0.85))

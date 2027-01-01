@@ -5,6 +5,7 @@ enum Segment: String, CaseIterable {
     case network, disk, cpu, gpu, memory
     /// Only the text design has a column of its own for temperatures.
     case temperature
+    case fans
     case power
 }
 
@@ -18,6 +19,7 @@ extension Section {
         case .memory: .memory
         case .gpu, .videoMemory: .gpu
         case .cpuTemperature, .gpuTemperature: .temperature
+        case .fans: .fans
         case .power: .power
         }
     }
