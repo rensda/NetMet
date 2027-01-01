@@ -263,10 +263,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         if panel.isOpen { panel.view.updateLabels() }
     }
 
+    /// Whether there is one that is not hidden.
+    private var hasFans: Bool { !FanSettings(defaults: .standard).available(readings.fans).isEmpty }
+
     /// The display as it is set up right now.
     private var look: StatusImage {
         StatusImage(
-            readings: readings, sections: Section.visible(hasFans: !readings.fans.isEmpty), order: segmentOrder, badge: pendingUpdate != nil,
+            readings: readings, sections: Section.visible(hasFans: hasFans), order: segmentOrder, badge: pendingUpdate != nil,
             design: .current, icons: .current, layout: .current, graph: .current, colors: .current, font: .current, size: .current, weight: .current,
             bandwidthUnit: .current, temperatureUnit: .current, videoMemoryUnit: .current, fans: FanSettings(defaults: .standard)
         )
@@ -347,7 +350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
 
     private func perform(_ action: PanelAction) {
         switch action {
-        case .show, .toggle, .open, .editFanName, .endRecording:
+        case .show, .toggle, .open, .editFanName, .toggleHiddenFans, .endRecording:
             updatePanel()
         case .choose(let choice):
             let interval = RefreshRate.current.seconds
@@ -360,10 +363,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             updateImage()
             if case .timeRange = choice { panel.view.updateLabels() }
         case .toggleSection(let section):
-            Section.toggle(section, hasFans: !readings.fans.isEmpty)
+            Section.toggle(section, hasFans: hasFans)
             updateImage()
         case .toggleFan(let id):
             FanSettings.toggle(id, of: readings.fans)
+            updateImage()
+        case .hideFan(let id):
+            FanSettings.toggleHidden(id, of: readings.fans)
             updateImage()
         case .renameFan(let id, let name):
             guard let fan = readings.fans.first(where: { $0.id == id }) else { return }

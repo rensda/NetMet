@@ -223,6 +223,7 @@ struct PanelScene {
     private func miniature(_ device: PanelDevice, _ color: NSColor, width: CGFloat) {
         let height: CGFloat = 26
         // The tab has one value for reading and writing together, and so has its curve.
+        if device == .cooling, state.availableFans.isEmpty { return }
         let chart = PanelChart(device, state, isSum: device == .disk ? true : nil)
         let ages = state.history.ages
         canvas.shifted(visible: NSRect(x: 0, y: -1, width: width, height: height + 2)) {

@@ -308,7 +308,7 @@ extension PanelScene {
         let top = Self.rowTop(3) + 20
         heading("In der Menüleiste", x: Self.margin, y: top)
         let columnWidth = ((layout.pageWidth - 32) / 2).rounded(.down)
-        let fans: [Section] = state.readings.fans.isEmpty ? [] : [.fans]
+        let fans: [Section] = state.availableFans.isEmpty ? [] : [.fans]
         let columns: [[Section]] = [[.network, .disk, .cpu, .cpuTemperature] + fans, [.gpu, .gpuTemperature, .videoMemory, .memory, .power]]
         for (column, sections) in columns.enumerated() {
             for (row, section) in sections.enumerated() {

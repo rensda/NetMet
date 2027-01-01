@@ -167,7 +167,8 @@ struct PanelChart {
         case .cooling:
             // Every fan has a chart and a scale of its own, see `PanelCooling`.
             left = Axis(unit: RPMFormatter.unit, labels: [])
-            series = state.readings.fans.enumerated().map { index, fan in
+            series = (state.availableFans + state.hiddenFans).map { fan in
+                let index = state.readings.fans.firstIndex { $0.id == fan.id } ?? 0
                 let speeds = samples.map { index < $0.fans.count ? $0.fans[index] : nil }
                 let scale = PanelAxis.speed(peak: (index < extremes.fans.count ? extremes.fans[index] : nil)?.upperBound ?? 0)
                 let name = state.settings.fans.name(of: fan)
