@@ -44,7 +44,7 @@ Größer gezogen bekommt jeder Verlauf mehr Platz, hier die Auslastung der einze
 ![Der größer gezogene Leistungsmonitor auf dem Mac mit Beispieldaten, dunkel, mit eigenem Verlauf für jeden der zwölf CPU-Kerne](docs/panel-large.png)
 
 - **Oben** steht je Gerät ein Reiter mit aktuellem Wert und kleinem Verlauf.
-- **In der Mitte** zeigt ein Diagramm den Verlauf des gewählten Geräts. Wie weit er zurückreicht, steht darüber zur Auswahl: 1, 5, 15, 30 oder 60 Minuten. Das gilt auch für die kleinen Verläufe in den Reitern. Die Zeile über dem Diagramm nennt zu jeder Kurve den kleinsten und den größten Messwert in diesem Zeitraum. Steht die Maus im Diagramm, erscheinen die Werte zu diesem Zeitpunkt.
+- **In der Mitte** zeigt ein Diagramm den Verlauf des gewählten Geräts. Wie weit er zurückreicht, steht darüber zur Auswahl: 1, 5, 15, 30 oder 60 Minuten, 24 Stunden oder 7 Tage. Das gilt auch für die kleinen Verläufe in den Reitern. Die Zeile über dem Diagramm nennt zu jeder Kurve den kleinsten und den größten Messwert in diesem Zeitraum. Steht die Maus im Diagramm, erscheinen die Werte zu diesem Zeitpunkt.
 - **Neben dem Titel „CPU“** lässt sich von „Gesamt“ auf „Kerne“ umschalten. Dann zeigt jeder Kern seine eigene Auslastung mit eigenem Verlauf im gewählten Zeitraum. Steht die Maus in einem der Verläufe, zeigen alle Kerne die Werte zu diesem Zeitpunkt. Kleinsten und größten Messwert nennt nur „Gesamt“.
 - **Beim Reiter „Kühlung“** stehen oben die Temperaturen, darunter hat jeder Lüfter und die Pumpe einer Wasserkühlung eine eigene Zeile: Name, Verlauf, Drehzahl und rechts der Schalter für die Leiste. Ein Klick auf den Namen ändert ihn: Enter speichert, Tab speichert und springt zum nächsten Lüfter, Esc bricht ab, ein leerer Name stellt den ursprünglichen wieder her. Das Auge am Ende der Zeile blendet einen Lüfter überall aus; über „ausgeblendete anzeigen“ oben in der Liste kommt er zurück. Der Reiter erscheint nur, wenn das Gerät Drehzahlen meldet.
 - **Darunter** stehen die genauen Werte und die Einstellungen des Geräts, zum Beispiel welche Netzwerkadapter und welche Laufwerke zählen. Neue Adapter und Laufwerke zählen automatisch mit.
@@ -76,7 +76,15 @@ Neuere Werte sind anfangs aus, damit die Anzeige nach einem Update nicht plötzl
 
 Unter „Einheiten“ lassen sich alle Temperaturen zwischen Celsius und Fahrenheit umschalten und die Anzeige des Grafikspeichers zwischen GB und Prozent. Dort und über dem Diagramm lässt sich auch einstellen, wie oft gemessen wird, von zweimal pro Sekunde bis alle 10 Sekunden.
 
-NetMet behält immer die Messungen der letzten 60 Minuten im Arbeitsspeicher, ein längerer Zeitraum ist nach dem Umschalten also sofort zu sehen. Nach einem Neustart von NetMet beginnt der Verlauf neu. Ab 5 Minuten fasst das Diagramm Messungen zu Mittelwerten zusammen, bei 5 Minuten über 1 Sekunde, bei 60 Minuten über 12 Sekunden. Kurze Spitzen fallen in der Kurve dort niedriger aus als bei 1 Minute. „Min“ und „Max“ über dem Diagramm kommen dagegen immer aus den einzelnen Messungen und können deshalb über oder unter der Kurve liegen.
+Ein anderer Zeitraum ist nach dem Umschalten sofort zu sehen. Ab 5 Minuten fasst das Diagramm Messungen zu Mittelwerten zusammen, bei 5 Minuten über 1 Sekunde, bei 60 Minuten über 12 Sekunden, bei 24 Stunden über knapp 5 Minuten und bei 7 Tagen über gut eine halbe Stunde. Kurze Spitzen fallen in der Kurve dort niedriger aus als bei 1 Minute. „Min“ und „Max“ über dem Diagramm kommen dagegen immer aus den einzelnen Messungen und können deshalb über oder unter der Kurve liegen.
+
+### Verlauf der letzten 7 Tage
+
+NetMet speichert den Verlauf der letzten 7 Tage auf dem Gerät, er bleibt also auch nach einem Neustart erhalten. Für jede Minute sind das der Mittelwert und, außer bei einzelnen Kernen, der kleinste und der größte Messwert. Die einzelnen Messungen der letzten 60 Minuten liegen nur im Arbeitsspeicher, nach einem Neustart hat der ältere Teil der Kurven deshalb nur einen Punkt pro Minute. Solange NetMet nicht läuft oder das Gerät schläft, misst es nichts, längere Pausen sind als Lücke in der Kurve zu sehen.
+
+**Als CSV speichern:** Unter „System“ schreibt „Als CSV speichern …“ alle gespeicherten Minuten in eine Datei für Excel, Numbers oder andere Programme, mit einer Zeile pro Minute. Steht im Gerät das Komma als Dezimalzeichen, trennt das Semikolon die Spalten, sonst das Komma. Temperaturen stehen dort immer in Celsius, Bandbreiten in Mbit/s.
+
+Die Daten liegen als Textdateien, eine pro Tag, auf dem Mac unter `~/Library/Application Support/NetMet/History`, unter Windows unter `%LOCALAPPDATA%\NetMet\History`. NetMet überträgt sie nirgendwohin und löscht Dateien, die älter als 8 Tage sind. Wer einen Netzwerkadapter oder ein Laufwerk ab- oder anhakt, ändert damit nur die Werte ab diesem Moment; bei 24 Stunden und 7 Tagen bleiben die älteren mit der früheren Auswahl stehen.
 
 Reicht auf dem Mac der Platz in der Menüleiste nicht, blendet macOS die Anzeige aus. Dann NetMet im Programme-Ordner noch einmal öffnen: Der Leistungsmonitor erscheint, und einzelne Werte lassen sich ausschalten.
 

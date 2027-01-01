@@ -77,7 +77,9 @@ final class LongHistoryTests: XCTestCase {
         var long = LongHistory()
         _ = long.append(PanelSample(time: 0, cpu: 0.5), offset: Self.noon + 1000)
         long.insert(older: loaded)
-        XCTAssertEqual(long.shown(in: .day).samples.count, 3)
+        XCTAssertEqual(long.minutes.samples, loaded)
+        // Both minutes share a point of the curve.
+        XCTAssertEqual(long.shown(in: .day).samples.map(\.time), [-940, 0])
         XCTAssertEqual(long.shown(in: .day).reported, [.cpuTemperature, .gpu, .gpuTemperature, .videoMemory, .power])
         var hour = PanelHistory(range: .sixty)
         hour.append(PanelSample(time: 0, cpu: 0.5))
