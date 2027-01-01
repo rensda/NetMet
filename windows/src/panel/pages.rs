@@ -989,13 +989,18 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
 
     let at = lines.bottom + 18.0;
     let times = chart::times(history.range);
-    b.text(&times[0], SMALL, false, (curves.left, at), colors.dim);
-    b.text_to(&times[times.len() - 1], SMALL, false, (curves.right, at), colors.dim);
     let middle = marked.map_or("jeweils ab 0".into(), |sample| {
         let when = chart::age_text(history.now() - sample.time, history.range, facts.formatter);
         if when == times[times.len() - 1] { String::new() } else { format!("Werte {when}") }
     });
-    b.text(&middle, SMALL, false, (curves.middle().0 - b.width(&middle, SMALL, false) / 2.0, at), colors.dim);
+    let width = b.width(&middle, SMALL, false);
+    b.text(&middle, SMALL, false, (curves.middle().0 - width / 2.0, at), colors.dim);
+    // Next to long names and for a long time, there is only room for what the mouse points at.
+    let side = (curves.width() - width) / 2.0 - 8.0;
+    if b.width(&times[0], SMALL, false) <= side {
+        b.text(&times[0], SMALL, false, (curves.left, at), colors.dim);
+        b.text_to(&times[times.len() - 1], SMALL, false, (curves.right, at), colors.dim);
+    }
 }
 
 /// An eye that hides a fan everywhere, or brings it back.
