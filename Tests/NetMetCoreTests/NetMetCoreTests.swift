@@ -283,6 +283,44 @@ final class PowerReadingTests: XCTestCase {
     }
 }
 
+final class BatteryReadingTests: XCTestCase {
+    private func wear(_ report: String) -> BatteryWear { BatteryWear(report: Data(report.utf8)) }
+
+    func testFindsCapacityAndCyclesInTheSystemReport() {
+        let report = """
+        {"SPPowerDataType": [
+          {"_name": "spbattery_information", "sppower_battery_charge_info": {"sppower_battery_state_of_charge": 80},
+           "sppower_battery_health_info": {"sppower_battery_cycle_count": 212, "sppower_battery_health": "Good", "sppower_battery_health_maximum_capacity": "92%"}},
+          {"_name": "sppower_information", "AC Power": {"System Sleep Timer": 1}}
+        ]}
+        """
+        XCTAssertEqual(wear(report), BatteryWear(capacity: 0.92, cycles: 212))
+        XCTAssertEqual(wear(report.replacingOccurrences(of: "92%", with: "92 %")).capacity, 0.92)
+    }
+
+    func testAReportWithoutABatterySaysNothing() {
+        for report in ["", "[]", #"{"SPPowerDataType": [{"_name": "sppower_information"}]}"#, #"{"sppower_battery_health_maximum_capacity": "?"}"#] {
+            XCTAssertEqual(wear(report), BatteryWear(), report)
+        }
+    }
+
+    func testTheTimeDependsOnTheCable() {
+        var source = PowerSource(hasBattery: true, minutesLeft: 222)
+        XCTAssertEqual(source.time, .left(222))
+        source = PowerSource(hasBattery: true, isConnected: true, isCharging: true, minutesUntilFull: 65)
+        XCTAssertEqual(source.time, .untilFull(65))
+        source.isCharging = false
+        XCTAssertNil(source.time)
+    }
+
+    /// A virtual machine has no battery, but the report itself has to work there, too.
+    func testTheSystemReportCanBeRead() throws {
+        let report = try XCTUnwrap(BatteryWearReader.report())
+        print("battery of this Mac: \(BatteryWear(report: report)) from \(String(decoding: report, as: UTF8.self))")
+        XCTAssertNotNil(try JSONSerialization.jsonObject(with: report) as? [String: Any])
+    }
+}
+
 final class TemperatureFormatterTests: XCTestCase {
     func testRoundsToWholeDegreesInBothUnits() {
         let cases: [(Double, String, String)] = [
