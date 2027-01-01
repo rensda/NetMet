@@ -2,7 +2,7 @@
 
 Zeigt Netzwerkbandbreite, Festplatte, CPU, RAM, GPU, Temperaturen, Lüfter und Stromverbrauch live in der macOS-Menüleiste und in der Taskleiste von Windows 11.
 
-![Die neun Designs von NetMet mit Icons, jeweils mit Werten für Netzwerk, Festplatte, CPU, GPU, RAM und Strom](docs/display.png)
+![Die neun Designs von NetMet mit Icons, jeweils mit Werten für Netzwerk, Festplatte, CPU, GPU, RAM, Lüftern und Strom](docs/display.png)
 
 Auf dem Mac nur für Apple Silicon, ab macOS 13.
 

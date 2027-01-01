@@ -1435,7 +1435,7 @@ fn column_widths(device: Device) -> [f32; 3] {
     match device {
         Device::Network => [116.0, 208.0, 210.0],
         Device::Disk => [96.0, 264.0, 174.0],
-        Device::Cpu => [126.0, 192.0, 216.0],
+        Device::Cpu => [140.0, 214.0, 180.0],
         _ => [184.0, 176.0, 174.0],
     }
 }
