@@ -138,12 +138,14 @@ enum PanelChoice: Equatable {
 /// Everything that a click in the panel can do.
 enum PanelAction: Equatable {
     // The panel does these itself. The others only have to know that something else is visible now.
-    case show(PanelDevice), toggle(PanelPage), open(PanelList), editFanName(String)
+    case show(PanelDevice), toggle(PanelPage), open(PanelList), editFanName(String), toggleHiddenFans
 
     case choose(PanelChoice)
     case toggleSection(Section), toggleAdapter(String), toggleDisk(String), toggleFan(String)
     /// The ID of the fan and its new name, which can be empty.
     case renameFan(String, String)
+    /// Hides a fan or brings it back.
+    case hideFan(String)
     case toggleOverlay, setTransparency(Double), chooseShortcut, endRecording
     /// `isFinal` is false while the mouse still holds the tab.
     case setOrder(SegmentOrder, isFinal: Bool), resetOrder
@@ -199,6 +201,8 @@ struct PanelSource: Equatable {
     /// Adapters without a connection are not in the title of the chart.
     var isConnected = true
     var canToggle = true
+    /// Only for fans. Hidden ones have no switch.
+    var isHidden = false
 
     /// Some names from macOS already contain the ID, such as "Ethernet Adapter (en3)".
     static func adapter(_ id: String, name: String?, isOn: Bool, isConnected: Bool) -> PanelSource {
@@ -318,6 +322,8 @@ struct PanelState {
         var isOld = true
     }
     var renaming: Renaming?
+    /// Whether the page of the fans also shows the hidden ones.
+    var showsHiddenFans = false
     /// Where the tabs are that slide to their new place.
     var tabPositions: [PanelDevice: CGFloat] = [:]
     /// How far the part between tabs and tools has scrolled, and the list of adapters or disks in it.
@@ -332,6 +338,7 @@ extension PanelState {
     var devices: [PanelDevice] {
         let devices = PanelDevice.allCases.filter { device in
             switch device {
+            // With all of them hidden, this is the way to bring them back.
             case .cooling: !readings.fans.isEmpty
             case .power: history.reported.contains(.power)
             default: true
@@ -428,7 +435,7 @@ extension PanelState {
             return [percent(readings.memory?.share)]
         case .cooling:
             let temperatures = history.reported.contains(.cpuTemperature) ? [degrees(readings.temperatures.cpu)] : []
-            var speed = speed(readings.fans.first?.rpm)
+            var speed = speed(availableFans.first?.rpm)
             // Next to the temperature there is no space for it.
             if !temperatures.isEmpty { speed.unit = "" }
             return temperatures + [speed]
@@ -523,11 +530,17 @@ extension PanelState {
     /// The last value of the display stays on, or there would be nothing left to click.
     func canToggle(_ section: Section) -> Bool { settings.sections != [section] }
 
-    /// The switches for the display.
+    var availableFans: [Fan] { settings.fans.available(readings.fans) }
+    var hiddenFans: [Fan] { readings.fans.filter { settings.fans.hidden.contains($0.id) } }
+    /// The rows of their page.
+    var listedFans: [Fan] { availableFans + (showsHiddenFans ? hiddenFans : []) }
+
+    /// The rows with their switches for the display.
     var fanSources: [PanelSource] {
         let shown = settings.sections.contains(.fans) ? settings.fans.visible(readings.fans).map(\.id) : []
-        return readings.fans.map { fan in
-            PanelSource(id: fan.id, name: settings.fans.name(of: fan), isOn: shown.contains(fan.id), canToggle: shown != [fan.id] || canToggle(.fans))
+        return listedFans.map { fan in
+            PanelSource(id: fan.id, name: settings.fans.name(of: fan), isOn: shown.contains(fan.id), canToggle: shown != [fan.id] || canToggle(.fans),
+                        isHidden: settings.fans.hidden.contains(fan.id))
         }
     }
 

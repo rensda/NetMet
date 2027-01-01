@@ -59,6 +59,46 @@ final class FanSettingsTests: XCTestCase {
         XCTAssertEqual(state.fanSources.map(\.isOn), [false, false, false])
     }
 
+    func testAHiddenFanIsGoneAndComesBackSwitchedOff() {
+        func sections() -> Set<Section> { Section.visible(in: defaults) }
+        FanSettings.toggle("F0", of: fans, in: defaults)
+        FanSettings.toggle("F1", of: fans, in: defaults)
+        FanSettings.toggleHidden("F0", of: fans, in: defaults)
+        XCTAssertEqual(defaults.stringArray(forKey: "hiddenFans"), ["F0"])
+        XCTAssertEqual(shown, ["F1"])
+        FanSettings.toggleHidden("F0", of: fans, in: defaults)
+        XCTAssertEqual(defaults.stringArray(forKey: "hiddenFans"), [])
+        XCTAssertEqual(shown, ["F1"])
+        // The last one takes its section along.
+        FanSettings.toggleHidden("F1", of: fans, in: defaults)
+        XCTAssertFalse(sections().contains(.fans))
+        FanSettings.toggleHidden("F1", of: fans, in: defaults)
+        XCTAssertFalse(sections().contains(.fans))
+        for fan in fans { FanSettings.toggleHidden(fan.id, of: fans, in: defaults) }
+        XCTAssertEqual(shown, [])
+        XCTAssertEqual(FanSettings(defaults: defaults).available(fans), [])
+    }
+
+    func testAFanThatComesBackIsNotOneOfTheFirstTwo() {
+        Section.toggle(.fans, in: defaults)
+        FanSettings.toggleHidden("F2", of: fans, in: defaults)
+        XCTAssertEqual(shown, ["F0", "F1"])
+        defaults.removeObject(forKey: "shownFans")
+        defaults.set(["F0"], forKey: "hiddenFans")
+        XCTAssertEqual(shown, ["F1", "F2"])
+        FanSettings.toggleHidden("F0", of: fans, in: defaults)
+        XCTAssertEqual(shown, ["F1", "F2"])
+    }
+
+    func testTheLastValueOfTheDisplayCannotBeHidden() {
+        FanSettings.toggle("F0", of: fans, in: defaults)
+        for section in [Section.network, .cpu, .memory, .power] { Section.toggle(section, in: defaults) }
+        XCTAssertEqual(Section.visible(in: defaults), [.fans])
+        FanSettings.toggleHidden("F0", of: fans, in: defaults)
+        XCTAssertEqual(FanSettings(defaults: defaults).hidden, [])
+        XCTAssertEqual(shown, ["F0"])
+    }
+
     func testNamesAreRemembered() {
         var settings = FanSettings(defaults: defaults)
         settings.rename(fans[0], to: "  Hinten ")
@@ -96,6 +136,23 @@ final class CoolingTests: XCTestCase {
         XCTAssertEqual(state.summary(of: .cooling).map(\.text), ["62°", "steht"])
         state.readings.fans[0].rpm = nil
         XCTAssertEqual(state.summary(of: .cooling).map(\.text), ["62°", "kein Messwert"])
+    }
+
+    func testAHiddenFanKeepsItsHistory() {
+        var state = PanelState(locale: Locale(identifier: "de_DE"))
+        state.settings.sections = [.network]
+        state.readings.fans = [Fan(id: "F0", name: "Lüfter 1", rpm: 1000), Fan(id: "F1", name: "Lüfter 2", rpm: 2000)]
+        state.history.append(PanelSample(time: 1, fans: [1000, 2000]))
+        state.settings.fans = FanSettings(hidden: ["F0"])
+        XCTAssertEqual(state.summary(of: .cooling).map(\.text), ["2.000 U/min"])
+        XCTAssertEqual(state.fanSources.map(\.id), ["F1"])
+        XCTAssertEqual(PanelChart(.cooling, state).series.map(\.name), ["Lüfter 2", "Lüfter 1"])
+        XCTAssertEqual(PanelChart(.cooling, state).series.map { $0.value(0).number }, ["2.000", "1.000"])
+        state.showsHiddenFans = true
+        XCTAssertEqual(state.fanSources.map(\.isHidden), [false, true])
+        state.settings.fans.hidden = ["F0", "F1"]
+        XCTAssertTrue(state.devices.contains(.cooling))
+        XCTAssertEqual(state.summary(of: .cooling).map(\.number), ["–"])
     }
 
     func testTheScaleEndsAtTheNextFiveHundred() {

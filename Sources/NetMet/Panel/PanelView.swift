@@ -59,7 +59,8 @@ final class PanelView: NSView {
         change(&state)
         // The selected tab can disappear, and lists can get shorter.
         if !state.devices.contains(state.device) { state.device = state.devices.first ?? .network }
-        if let id = state.renaming?.id, state.page != nil || state.device != .cooling || !state.readings.fans.contains(where: { $0.id == id }) { state.renaming = nil }
+        if state.page != nil || state.device != .cooling { state.showsHiddenFans = false }
+        if let id = state.renaming?.id, state.page != nil || state.device != .cooling || !state.listedFans.contains(where: { $0.id == id }) { state.renaming = nil }
         let layout = state.layout
         state.sourceScroll = max(0, min(state.sourceScroll, state.sourceScrollLimit))
         state.scroll = max(0, min(state.scroll, layout.scrollLimit))
@@ -103,6 +104,7 @@ final class PanelView: NSView {
             state.mouse = nil
             state.scroll = 0
             state.sourceScroll = 0
+            state.showsHiddenFans = false
         }
     }
 
@@ -179,19 +181,36 @@ final class PanelView: NSView {
                 state.focused = PanelScene.id(nameOf: id)
                 state.renaming = PanelState.Renaming(id: id, text: state.settings.fans.name(of: fan))
             }
+        case .toggleHiddenFans:
+            update { $0.showsHiddenFans.toggle() }
         case .toggleMaximized:
             resizing = nil
         default:
             break
         }
         updateToolTips()
+        let rows = state.listedFans.map(\.id)
         onAction(action)
+        if case .hideFan(let id) = action { moveFocus(from: id, in: rows) }
         if case .editFanName = action {
             if let field = item(PanelScene.nameField).map(element) { NSAccessibility.post(element: field, notification: .focusedUIElementChanged) }
             return
         }
         if let id = state.focused, let element = elements[id] {
             NSAccessibility.post(element: element, notification: .valueChanged)
+        }
+    }
+
+    /// The row of a fan has gone or moved. The focus goes to the one that took its place.
+    private func moveFocus(from fan: String, in rows: [String]) {
+        updateToolTips()
+        guard state.focused == PanelScene.id(eyeOf: fan), let index = rows.firstIndex(of: fan), state.listedFans.map(\.id) != rows else { return }
+        let left = rows.filter { $0 != fan }
+        let next = left.isEmpty ? PanelScene.hiddenFans : PanelScene.id(eyeOf: left[min(index, left.count - 1)])
+        update { $0.focused = next }
+        if let item = item(next) {
+            scrollIntoView(item)
+            NSAccessibility.post(element: element(item), notification: .focusedUIElementChanged)
         }
     }
 
@@ -432,7 +451,7 @@ final class PanelView: NSView {
             if !event.isARepeat { endRenaming() }
             return true
         case kVK_Tab:
-            let fans = state.readings.fans.map(\.id)
+            let fans = state.listedFans.map(\.id)
             let next = (fans.firstIndex(of: renaming.id) ?? 0) + (event.modifierFlags.contains(.shift) ? -1 : 1)
             finishRenaming()
             guard fans.indices.contains(next) else { return true }
@@ -597,7 +616,8 @@ final class PanelView: NSView {
         }
         // Tabs and tools never scroll.
         guard item.clip != .infinite else { return }
-        if item.id.hasPrefix("adapter.") || item.id.hasPrefix("disk.") || item.id.hasPrefix("fan.") || item.id.hasPrefix("name.") || item.id == PanelScene.nameField, let list = PanelScene.sourceList(state) {
+        let isInList = item.id == PanelScene.nameField || ["adapter.", "disk.", "fan.", "name.", "hide."].contains { item.id.hasPrefix($0) }
+        if isInList, let list = PanelScene.sourceList(state) {
             update { $0.sourceScroll += distance(item.frame, in: list) }
         }
         guard let moved = self.item(item.id) else { return }

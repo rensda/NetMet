@@ -115,6 +115,8 @@ enum Action {
     Fan(String),
     /// With its new name.
     RenameFan(String, String),
+    /// Hides a fan everywhere or brings it back.
+    HideFan(String),
     ResetOrder,
     Design(Design),
     IconSet(IconSet),
@@ -217,6 +219,7 @@ fn main() -> Result<()> {
                 has_gpu_temperature: false,
                 sensors: None,
                 power: None,
+                hidden_fans: Vec::new(),
                 fans: Vec::new(),
                 loads: Loads::default(),
             },
@@ -433,8 +436,18 @@ impl App {
         self.draw_panel();
     }
 
+    /// Takes a fan to the taskbar or away from it.
+    fn toggle_fan(&mut self, id: &str) {
+        let ids = |fans: Vec<&fans::Fan>| fans.into_iter().map(|fan| fan.id.clone()).collect::<Vec<_>>();
+        let shown = if self.look.shows(Section::Fans) { ids(self.readings.shown_fans(&self.look)) } else { Vec::new() };
+        let all = ids(self.readings.fans.iter().collect());
+        let present = self.present_sections();
+        self.look.toggle_fan(id, &shown, &all, &present);
+    }
+
     fn find_fans(&mut self) {
-        self.readings.fans = self.fans.read(self.readings.sensors.as_ref(), &self.readings.gpus);
+        let fans = self.fans.read(self.readings.sensors.as_ref(), &self.readings.gpus);
+        (self.readings.hidden_fans, self.readings.fans) = fans.into_iter().partition(|fan| self.fans.hides(&fan.id));
     }
 
     /// The graphics driver has to be asked for these, which can take a while and wakes up a card that sleeps. So while
@@ -448,7 +461,7 @@ impl App {
 
     /// Adds the newest values to the last hour that the panel shows.
     fn remember(&mut self, time: f64, cores: Vec<f32>) {
-        let Readings { history, disk, cpu, memory, gpus, sensors, power, fans, .. } = &self.readings;
+        let Readings { history, disk, cpu, memory, gpus, sensors, power, fans, hidden_fans, .. } = &self.readings;
         let gpus = gpus.iter().map(|gpu| GpuSample {
             id: gpu.id,
             load: gpu.load,
@@ -467,7 +480,12 @@ impl App {
             cores,
             cpu_temperature: sensors.as_ref().and_then(|sensors| sensors.cpu),
             board_temperature: sensors.as_ref().and_then(|sensors| sensors.board),
-            fans: self.fans.speeds(fans).into_iter().map(|speed| speed.map_or(f32::NAN, |speed| speed as f32)).collect(),
+            fans: self
+                .fans
+                .speeds(fans.iter().chain(hidden_fans))
+                .into_iter()
+                .map(|speed| speed.map_or(f32::NAN, |speed| speed as f32))
+                .collect(),
             memory: memory.map(|memory| memory.share()),
             modules: sensors.iter().flat_map(|sensors| &sensors.memory).map(|celsius| celsius.map(|celsius| celsius as f32)).collect(),
             gpus: gpus.collect(),
@@ -604,12 +622,18 @@ impl App {
                     self.read_gpu_sensors();
                 }
             }
-            Action::Fan(id) => {
-                let ids = |fans: Vec<&fans::Fan>| fans.into_iter().map(|fan| fan.id.clone()).collect::<Vec<_>>();
-                let shown = if self.look.shows(Section::Fans) { ids(self.readings.shown_fans(&self.look)) } else { Vec::new() };
-                let all = ids(self.readings.fans.iter().collect());
-                let present = self.present_sections();
-                self.look.toggle_fan(&id, &shown, &all, &present);
+            Action::Fan(id) => self.toggle_fan(&id),
+            Action::HideFan(id) => {
+                let is_in_taskbar =
+                    |app: &Self| app.look.shows(Section::Fans) && app.readings.shown_fans(&app.look).iter().any(|fan| fan.id == id);
+                if is_in_taskbar(self) {
+                    self.toggle_fan(&id);
+                }
+                // The last part of the display stays.
+                if !is_in_taskbar(self) {
+                    self.fans.toggle_hidden(&id);
+                    self.find_fans();
+                }
             }
             Action::RenameFan(id, name) => {
                 self.fans.rename(&id, &name);

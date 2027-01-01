@@ -125,8 +125,11 @@ extension PanelScene {
     /// The times at both ends, and in the middle what the mouse is on.
     func footer(below frame: NSRect, _ hint: String, isHovered: Bool) {
         let baseline = frame.maxY + 20
-        canvas.text(state.history.range.marks.first ?? "", x: frame.minX, baseline: baseline, PanelFont.small, PanelColor.dim)
-        canvas.text(hint, x: frame.midX, baseline: baseline, PanelFont.small, isHovered ? PanelColor.text : PanelColor.dim, align: .center, limit: frame.width - 160)
-        canvas.text(state.history.range.marks.last ?? "", x: frame.maxX, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right)
+        let left = frame.minX + canvas.text(state.history.range.marks.first ?? "", x: frame.minX, baseline: baseline, PanelFont.small, PanelColor.dim) + 8
+        let right = frame.maxX - canvas.text(state.history.range.marks.last ?? "", x: frame.maxX, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right) - 8
+        // Below narrow charts, a long text moves away from the one on the left.
+        let half = min(PanelCanvas.width(hint, PanelFont.small), right - left) / 2
+        canvas.text(hint, x: min(max(frame.midX, left + half), right - half), baseline: baseline, PanelFont.small, isHovered ? PanelColor.text : PanelColor.dim, align: .center,
+                    limit: right - left)
     }
 }

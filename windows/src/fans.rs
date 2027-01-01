@@ -8,6 +8,7 @@ use crate::sensors::Sensors;
 use windows_registry::LOCAL_MACHINE;
 
 const NAMES: &str = "fanNames";
+const HIDDEN: &str = "hiddenFans";
 const GPU_FANS: &str = "gpuFans";
 pub const LONGEST_NAME: usize = 24;
 
@@ -166,6 +167,8 @@ pub struct Fans {
     known: Vec<String>,
     /// Identifier and name, separated by a tab.
     names: List,
+    /// Identifiers of those that the user does not want to see anywhere.
+    hidden: List,
     /// Graphics cards whose fan has turned at some time. One without a fan reports 0, like a fan that stands still.
     gpus: List,
     /// What the connectors of the mainboard are called, if the service only numbers them.
@@ -174,9 +177,25 @@ pub struct Fans {
 
 impl Fans {
     pub fn load() -> Self {
-        Self { known: Vec::new(), names: List::load(NAMES), gpus: List::load(GPU_FANS), connectors: connectors(&board()) }
+        Self {
+            known: Vec::new(),
+            names: List::load(NAMES),
+            hidden: List::load(HIDDEN),
+            gpus: List::load(GPU_FANS),
+            connectors: connectors(&board()),
+        }
     }
 
+    pub fn hides(&self, id: &str) -> bool {
+        self.hidden.contains(id)
+    }
+
+    /// Hides a fan or brings it back.
+    pub fn toggle_hidden(&mut self, id: &str) {
+        self.hidden.toggle(id, HIDDEN);
+    }
+
+    /// All of them, also those that are hidden.
     pub fn read(&mut self, sensors: Option<&Sensors>, gpus: &[Gpu]) -> Vec<Fan> {
         let mut fans: Vec<Fan> = Vec::new();
         let mut reported: Vec<_> = sensors.map_or(&[][..], |sensors| &sensors.fans).iter().collect();
@@ -233,9 +252,9 @@ impl Fans {
     }
 
     /// The speeds in the order of their places.
-    pub fn speeds(&self, fans: &[Fan]) -> Vec<Option<f64>> {
+    pub fn speeds<'a>(&self, fans: impl IntoIterator<Item = &'a Fan>) -> Vec<Option<f64>> {
         let mut speeds = vec![None; self.known.len()];
-        fans.iter().for_each(|fan| speeds[fan.place] = fan.speed);
+        fans.into_iter().for_each(|fan| speeds[fan.place] = fan.speed);
         speeds
     }
 }
