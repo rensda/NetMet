@@ -59,6 +59,8 @@ pub struct State {
     pub records: bool,
     /// The keyboard writes the name of a fan.
     pub rename: Option<Rename>,
+    /// A click elsewhere does not close the panel.
+    pub is_pinned: bool,
     grab: Option<Grab>,
     moves: Vec<Move>,
 }
@@ -112,7 +114,10 @@ pub enum Effect {
     /// The drag was interrupted.
     Restore(Order),
     Transparency(u32),
+    Pin,
     Maximize,
+    /// The mouse holds an empty spot of a pinned panel and takes the window along.
+    Move,
     Close,
 }
 
@@ -151,6 +156,7 @@ impl State {
             weights: Vec::new(),
             records: false,
             rename: None,
+            is_pinned: false,
             grab: None,
             moves: Vec::new(),
         }
@@ -248,12 +254,13 @@ impl State {
             self.list = None;
             return Effect::Draw;
         }
-        let Some(element) = scene.at(point).filter(|element| element.enabled) else { return Effect::Draw };
+        let empty = if self.is_pinned { Effect::Move } else { Effect::Draw };
+        let Some(element) = scene.at(point).filter(|element| element.enabled) else { return empty };
         if element.can_focus() {
             self.focus = Some(element.key.clone());
         }
         match &element.act {
-            Act::None => return Effect::Draw,
+            Act::None => return empty,
             Act::Slide => {
                 self.grab = Some(Grab::Slider(element.area));
                 self.pressed = Some(element.key.clone());
@@ -282,6 +289,14 @@ impl State {
         }
         let element = pressed.and_then(|key| scene.at(point).filter(|element| element.key == key && element.enabled));
         element.map_or(Effect::Draw, |element| self.act(&element.act.clone()))
+    }
+
+    /// Another window has the keyboard, but the panel stays open. Returns what stores the new name of a fan.
+    pub fn rest(&mut self) -> Effect {
+        self.records = false;
+        self.list = None;
+        self.shows_focus = false;
+        self.end_rename()
     }
 
     /// Something else took the mouse away.
@@ -488,6 +503,7 @@ impl State {
                 self.focus = Some(format!("rename:{id}"));
             }
             Act::Record => self.records = true,
+            Act::Pin => return Effect::Pin,
             Act::Maximize => return Effect::Maximize,
             Act::None | Act::Slide | Act::Scroll(..) => {}
         }

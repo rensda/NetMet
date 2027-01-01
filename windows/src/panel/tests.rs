@@ -393,6 +393,40 @@ fn the_panel_can_be_maximized() {
 }
 
 #[test]
+fn the_panel_can_be_pinned() {
+    let fixture = Fixture::new();
+    let mut state = on(Page::Device(Device::Network));
+    assert!(matches!(click(&fixture, &mut state, "pin"), Effect::Pin));
+    let pin = |state: &State| fixture.scene(state).find("pin").unwrap().clone();
+    assert!(!pin(&state).on && pin(&state).name == "Immer geöffnet lassen");
+    assert!(pin(&state).area.left > fixture.scene(&state).find("page:system").unwrap().area.right);
+
+    // Only a pinned one moves with the mouse, and only from where nothing else is.
+    let scene = fixture.scene(&state);
+    let empty = (WIDTH / 2.0, scene.find("quit").unwrap().area.top - 20.0);
+    assert!(matches!(state.press(empty, &scene, &Order::default()), Effect::Draw));
+    state.is_pinned = true;
+    assert!(pin(&state).on);
+    assert!(matches!(state.press(empty, &scene, &Order::default()), Effect::Move));
+    assert!(matches!(state.press(middle(&scene, "tab:network"), &scene, &Order::default()), Effect::Draw));
+    state.interrupt();
+    state.list = Some(List::Range);
+    let scene = fixture.scene(&state);
+    assert!(matches!(state.press(empty, &scene, &Order::default()), Effect::Draw), "only closes the list");
+    assert!(matches!(state.key(Key::Escape, &scene), Effect::Close));
+}
+
+#[test]
+fn a_pinned_panel_rests_without_the_keyboard() {
+    let name = |is_old| Some(Rename { id: "/fan/5".into(), name: "Hinten".into(), is_old });
+    let mut state = State { records: true, list: Some(List::Range), shows_focus: true, rename: name(false), ..on(COOLING) };
+    assert!(matches!(state.rest(), Effect::Perform(Action::RenameFan(id, name)) if id == "/fan/5" && name == "Hinten"));
+    assert!(!state.records && state.list.is_none() && !state.shows_focus && state.rename.is_none());
+    state.rename = name(true);
+    assert!(matches!(state.rest(), Effect::Draw));
+}
+
+#[test]
 fn a_tab_can_be_dragged_across_a_wide_panel() {
     let fixture = Fixture::new();
     let mut state = on(Page::Device(Device::Network));
@@ -414,7 +448,7 @@ fn every_setting_can_be_reached() {
             found.extend(keys(&fixture.scene(&state)).into_iter().map(String::from));
         }
     }
-    let mut wanted = vec!["startup", "update", "reset-order", "overlay", "transparency", "shortcut", "sensors", "maximize", "quit"];
+    let mut wanted = vec!["startup", "update", "reset-order", "overlay", "transparency", "shortcut", "sensors", "pin", "maximize", "quit"];
     wanted.extend(["adapter:tailscale", "disk:1", "fan:/fan/5", "rename:/fan/5"]);
     wanted.iter().for_each(|key| assert!(found.iter().any(|other| other == key), "{key}"));
     fn all<C: Choice>(prefix: &str) -> Vec<String> {

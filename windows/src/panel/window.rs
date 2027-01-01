@@ -21,7 +21,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, Result, w};
@@ -143,13 +143,17 @@ fn text_scale() -> f32 {
     percent.clamp(100, 225) as f32 / 100.0
 }
 
-/// The size that the user has chosen, and whether the panel was maximized.
-fn load() -> ((f32, f32), bool) {
+/// The size that the user has chosen, whether the panel was maximized, and whether it was pinned.
+fn load() -> ((f32, f32), bool, bool) {
     const LARGEST: u32 = 20_000;
     let key = CURRENT_USER.open(SETTINGS);
     let number = |name| key.as_ref().ok().and_then(|key| key.get_u32(name).ok());
     let size = |name, standard: f32, least: f32| number(name).map_or(standard, |size| (size.min(LARGEST) as f32).max(least));
-    ((size("panelWidth", WIDTH, WIDTH), size("panelHeight", HEIGHT, LOWEST)), number("panelMaximized") == Some(1))
+    (
+        (size("panelWidth", WIDTH, WIDTH), size("panelHeight", HEIGHT, LOWEST)),
+        number("panelMaximized") == Some(1),
+        number("panelPinned") == Some(1),
+    )
 }
 
 fn save(name: &str, value: u32) {
@@ -223,7 +227,7 @@ impl Panel {
             let (mut dpi, mut vertical) = (96, 96);
             let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical);
             let space = free_space(monitor);
-            let (chosen, is_maximized) = load();
+            let (chosen, is_maximized, is_pinned) = load();
             let wanted = dpi as f32 / 96.0 * text_scale();
             let (scale, (width, height)) = fit(wanted, (space.right - space.left, space.bottom - space.top), chosen);
 
@@ -249,7 +253,7 @@ impl Panel {
             decorate(window, dark, false);
             let mut panel = Self {
                 window,
-                state: State::new(DEVICE.get()),
+                state: State { is_pinned, ..State::new(DEVICE.get()) },
                 scene: Scene::default(),
                 scale,
                 frame,
@@ -300,6 +304,39 @@ impl Panel {
         // Something else is below the mouse now.
         self.state.leave();
         self.state.list = None;
+    }
+
+    /// After a pinned panel came to another screen, or the screen has changed. `corner` is where Windows wants it,
+    /// otherwise it moves only as far as it has to. The app is borrowed, so it ignores the messages about that.
+    fn settle(&mut self, corner: Option<(i32, i32)>) {
+        let is_maximized = self.is_maximized();
+        // SAFETY: Plain calls. The window belongs to this thread.
+        unsafe {
+            let mut old = self.restored.0;
+            if !is_maximized {
+                let _ = GetWindowRect(self.window, &mut old);
+            }
+            let space = free_space(MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST));
+            let (width, height) = (space.right - space.left, space.bottom - space.top);
+            let wanted = GetDpiForWindow(self.window).max(96) as f32 / 96.0 * text_scale();
+            let (scale, size) = fit(wanted, (width, height), self.chosen);
+            self.scale = scale;
+            let grip = if is_maximized { self.restored.1.grip } else { self.frame.grip };
+            let frame = Frame { width: size.0, height: size.1, grip };
+            let size = pixels(size, scale);
+            let (x, y) = corner.filter(|_| !is_maximized).unwrap_or_else(|| overlay::clamp((old.left, old.top), size, space));
+            let place = RECT { left: x, top: y, right: x + size.0, bottom: y + size.1 };
+            self.restored = (place, frame);
+            let (place, frame) = if is_maximized {
+                (space, Frame { width: width as f32 / scale, height: height as f32 / scale, grip: None })
+            } else {
+                (place, frame)
+            };
+            self.frame = frame;
+            let (width, height) = (place.right - place.left, place.bottom - place.top);
+            let _ = SetWindowPos(self.window, None, place.left, place.top, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+        }
+        self.state.leave();
     }
 
     /// The user drags an edge.
@@ -386,7 +423,40 @@ fn decorate(window: HWND, dark: bool, is_maximized: bool) {
     }
 }
 
+/// Lets Windows move the window with the mouse until the button goes up, as if the panel had a title bar. Runs outside of the app.
+fn drag(_: HWND) {
+    let Some(Some(window)) = with_app(|app| app.panel.as_ref().map(|panel| panel.window)) else { return };
+    // SAFETY: Plain calls. The window belongs to this thread.
+    unsafe {
+        let mut mouse = POINT::default();
+        let _ = GetCursorPos(&mut mouse);
+        let _ = ReleaseCapture();
+        let place = (mouse.y as i16 as u16 as isize) << 16 | mouse.x as i16 as u16 as isize;
+        SendMessageW(window, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(place)));
+    }
+}
+
 impl App {
+    /// The panel has lost the keyboard. Returns whether it stays open.
+    fn keep_panel(&mut self) -> bool {
+        let Some(panel) = self.panel.as_mut().filter(|panel| panel.state.is_pinned) else { return false };
+        let effect = panel.state.rest();
+        self.follow_recording();
+        self.follow(effect);
+        true
+    }
+
+    fn is_pinned(&self) -> bool {
+        self.panel.as_ref().is_some_and(|panel| panel.state.is_pinned)
+    }
+
+    fn settle_panel(&mut self, corner: Option<(i32, i32)>) {
+        if let Some(panel) = &mut self.panel {
+            panel.settle(corner);
+            self.draw_panel();
+        }
+    }
+
     /// A mouse button goes down on the display. That decides whether the click opens or closes the panel.
     pub fn note_click(&mut self) {
         // SAFETY: Plain call. When the button went down, not when its message arrived.
@@ -552,6 +622,16 @@ impl App {
                 self.overlay.set_transparency(transparency);
                 self.draw_overlay();
             }
+            Effect::Pin => {
+                let panel = self.panel.as_mut()?;
+                panel.state.is_pinned = !panel.state.is_pinned;
+                save("panelPinned", panel.state.is_pinned.into());
+            }
+            Effect::Move => {
+                let is_maximized = self.panel.as_ref()?.is_maximized();
+                self.draw_panel();
+                return (!is_maximized).then_some(drag as fn(HWND));
+            }
             Effect::Maximize => {
                 let panel = self.panel.as_mut()?;
                 panel.toggle_size();
@@ -633,6 +713,7 @@ impl App {
             USE => panel.state.use_element(wparam.0 as i32, scene),
             FOCUS => panel.state.focus_element(wparam.0 as i32, scene),
             SLIDE => Effect::Transparency(wparam.0 as u32),
+            CLOSE if panel.state.is_pinned => Effect::None,
             CLOSE => Effect::Close,
             _ => Effect::None,
         };
@@ -684,6 +765,8 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
         }
         // Everything is in the image.
         WM_ERASEBKGND => return LRESULT(1),
+        // A pinned one stays, and only what needs the keyboard ends.
+        WM_ACTIVATE if wparam.0 as u32 & 0xFFFF == WA_INACTIVE && with_app(App::keep_panel) == Some(true) => {}
         WM_ACTIVATE if wparam.0 as u32 & 0xFFFF == WA_INACTIVE => {
             // While the app closes the panel itself, it is busy.
             if with_app(|app| app.panel.is_some()) == Some(true) {
@@ -700,7 +783,22 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
         }
         // The size and place no longer fit.
         WM_DISPLAYCHANGE => {
-            with_app(App::close_panel);
+            with_app(|app| if app.is_pinned() { app.settle_panel(None) } else { app.close_panel() });
+            return LRESULT(0);
+        }
+        // The taskbar has changed.
+        WM_SETTINGCHANGE if wparam.0 as u32 == SPI_SETWORKAREA.0 => {
+            with_app(|app| {
+                if app.is_pinned() {
+                    app.settle_panel(None);
+                }
+            });
+        }
+        // On another screen, or Windows shows everything larger or smaller now.
+        WM_DPICHANGED => {
+            // SAFETY: Windows passes a pointer to the place that it suggests.
+            let place = unsafe { *(lparam.0 as *const RECT) };
+            with_app(|app| app.settle_panel(Some((place.left, place.top))));
             return LRESULT(0);
         }
         WM_DESTROY => automation::end(window),

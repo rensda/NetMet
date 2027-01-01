@@ -7,7 +7,7 @@ private final class KeyPanel: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
-/// Opens the panel and closes it as soon as the user turns to something else.
+/// Opens the panel and closes it as soon as the user turns to something else, unless it is pinned.
 @MainActor
 final class PanelWindow: NSObject, NSWindowDelegate {
     /// Between the menu bar and the panel.
@@ -18,6 +18,7 @@ final class PanelWindow: NSObject, NSWindowDelegate {
     static let widthKey = "panelWidth"
     static let heightKey = "panelHeight"
     static let maximizedKey = "panelMaximized"
+    static let pinnedKey = "panelPinned"
 
     let view = PanelView()
     var onOpen: () -> Void = {}
@@ -35,8 +36,6 @@ final class PanelWindow: NSObject, NSWindowDelegate {
         window = KeyPanel(contentRect: NSRect(origin: .zero, size: PanelScene.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         super.init()
         window.title = "NetMet"
-        // Like a menu, in front of the overlay and of full-screen apps.
-        window.level = .popUpMenu
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         window.hidesOnDeactivate = false
         window.isReleasedWhenClosed = false
@@ -49,6 +48,8 @@ final class PanelWindow: NSObject, NSWindowDelegate {
         view.onClose = { [weak self] in self?.close() }
         view.onResize = { [weak self] in self?.place($0, isMaximized: false) }
         view.onResized = { [weak self] in self?.saveSize(before: $0) }
+        view.onMove = { [weak self] in self?.window.performDrag(with: $0) }
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
     var isOpen: Bool { window.isVisible }
@@ -67,12 +68,14 @@ final class PanelWindow: NSObject, NSWindowDelegate {
         view.update { state in
             state.size = frame.size
             state.isMaximized = isMaximized
+            state.isPinned = defaults.bool(forKey: Self.pinnedKey)
             state.grip = Self.grip(anchor: anchor, frame: restoredFrame, visible: visible)
         }
         isOpening = true
         onOpen()
         isOpening = false
         place(frame, isMaximized: isMaximized)
+        updateLevel()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
         // The shape of the shadow follows what has been drawn.
@@ -80,7 +83,7 @@ final class PanelWindow: NSObject, NSWindowDelegate {
         // Other programs get their clicks as usual. Clicks on NetMet's own windows do not arrive here.
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             // Such events arrive in the main event loop.
-            MainActor.assumeIsolated { self?.close() }
+            MainActor.assumeIsolated { self?.turnAway() }
         }
     }
 
@@ -92,6 +95,39 @@ final class PanelWindow: NSObject, NSWindowDelegate {
         window.orderOut(nil)
         view.reset()
         onClose()
+    }
+
+    /// The user does something else.
+    func turnAway() {
+        if isPinned { view.settle() } else { close() }
+    }
+
+    // MARK: Pin
+
+    var isPinned: Bool { view.state.isPinned }
+
+    func togglePinned() {
+        guard isOpen else { return }
+        view.update { $0.isPinned.toggle() }
+        defaults.set(isPinned, forKey: Self.pinnedKey)
+        updateLevel()
+    }
+
+    /// Like a menu, in front of the overlay and of full-screen apps. But a panel that stays must not cover the menus and messages of other programs.
+    private func updateLevel() { window.level = isPinned ? .floating : .popUpMenu }
+
+    /// A pinned panel can be on a screen that is gone or smaller now.
+    @objc private func screensChanged() {
+        guard isOpen, isPinned, let screen = window.screen ?? NSScreen.main else { return }
+        let isMaximized = view.state.isMaximized
+        place(isMaximized ? screen.visibleFrame : Self.frame(window.frame, inside: screen.visibleFrame), isMaximized: isMaximized)
+    }
+
+    /// Moves `frame` no further than necessary, and only makes it smaller if it has no room.
+    static func frame(_ frame: NSRect, inside visible: NSRect) -> NSRect {
+        let size = NSSize(width: max(PanelScene.size.width, min(frame.width, visible.width.rounded(.down))), height: min(frame.height, visible.height.rounded(.down)))
+        return NSRect(x: max(visible.minX, min(frame.minX, visible.maxX - size.width)), y: max(visible.minY, min(frame.minY, visible.maxY - size.height)),
+                      width: size.width, height: size.height)
     }
 
     private func place(_ frame: NSRect, isMaximized: Bool) {
@@ -109,7 +145,9 @@ final class PanelWindow: NSObject, NSWindowDelegate {
         let isMaximized = !view.state.isMaximized
         defaults.set(isMaximized, forKey: Self.maximizedKey)
         if isMaximized { restoredFrame = window.frame }
-        place(isMaximized ? screen.visibleFrame : restoredFrame, isMaximized: isMaximized)
+        // The screen can have changed in the meantime. Otherwise the panel may cover the Dock, as before.
+        let restored = screen.frame.contains(restoredFrame) ? restoredFrame : Self.frame(restoredFrame, inside: screen.visibleFrame)
+        place(isMaximized ? screen.visibleFrame : restored, isMaximized: isMaximized)
     }
 
     private var storedSize: NSSize {
@@ -133,7 +171,7 @@ final class PanelWindow: NSObject, NSWindowDelegate {
         // While NetMet is being activated, the panel can lose the keyboard for a moment.
         DispatchQueue.main.async { [weak self] in
             guard let self, isOpen, !window.isKeyWindow else { return }
-            close()
+            turnAway()
         }
     }
 

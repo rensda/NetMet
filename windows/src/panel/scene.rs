@@ -305,6 +305,8 @@ pub enum Act {
     Rename(String, String),
     /// Waits for new keys for the overlay.
     Record,
+    /// Keeps the panel open, or lets it close again with a click elsewhere.
+    Pin,
     /// Fills the screen, or goes back to the size before.
     Maximize,
     Slide,
