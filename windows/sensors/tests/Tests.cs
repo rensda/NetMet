@@ -32,8 +32,42 @@ static class Tests {
         ExpectFans("/fan/1 1180", turned, Fan("/fan/0", 0), Fan("/fan/1", 1180.4), Fan("/fan/2", null));
         ExpectFans("/fan/0 640, /fan/1 0", turned, Fan("/fan/0", 640), Fan("/fan/1", 0), Fan("/fan/2", 0));
         ExpectFans("/fan/0 -, /fan/1 -", turned, Fan("/fan/0", null), Fan("/fan/1", 65535));
+        Frames();
         Errors();
         Console.WriteLine("All checks passed.");
+    }
+
+    static void Frames() {
+        var counter = new FrameCounter();
+        // `count` frames in one second, the last one at `end`.
+        void Draw(int process, FrameSource source, ulong window, int count, long end = 0) {
+            for (var index = count; index >= 0; index--) counter.Add(process, source, window, end - index * FrameCounter.Second / count);
+        }
+        void Expect(string expected, long now = 0) {
+            var actual = string.Join(", ", counter.Rates(now)).Replace('\t', ' ');
+            if (expected != actual) throw new Exception($"Expected {expected}, got {actual}");
+        }
+        Expect("");
+        Draw(1, FrameSource.Direct3D, 7, 144);
+        // The kernel reports the same frames again, and perhaps more.
+        Draw(1, FrameSource.Kernel, 0, 200);
+        // A second window does not add up.
+        Draw(1, FrameSource.Direct3D, 8, 30);
+        // Vulkan: only the kernel knows.
+        Draw(2, FrameSource.Kernel, 0, 60);
+        // Two frames right after each other are not a rate.
+        counter.Add(3, FrameSource.Direct3D, 7, -FrameCounter.Second / 100);
+        counter.Add(3, FrameSource.Direct3D, 7, 0);
+        Expect("1 1440, 2 600");
+        // The rate is that of the last second, and one that no longer draws goes away.
+        Draw(2, FrameSource.Kernel, 0, 90, 2 * FrameCounter.Second);
+        Expect("1 1440, 2 900", 2 * FrameCounter.Second);
+        Expect("2 900", 3 * FrameCounter.Second);
+        Expect("", 5 * FrameCounter.Second);
+        // No program can fill the memory with windows or frames.
+        for (var window = 0; window < 100_000; window++) Draw(4, FrameSource.Direct3D, (ulong)window, 1);
+        for (var index = 0; index < 1_000_000; index++) counter.Add(4, FrameSource.Direct3D, 0, 0);
+        Expect("4 10");
     }
 
     static void Expect(Reading? expected, Reading? actual) {

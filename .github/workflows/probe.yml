@@ -1,0 +1,18 @@
+name: Probe
+on:
+  push:
+    branches: [claude/project-thread-wba88w]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - shell: pwsh
+        run: windows/probe.ps1

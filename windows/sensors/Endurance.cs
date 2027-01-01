@@ -8,7 +8,7 @@ interface ISource : IDisposable {
 }
 
 /// Keeps measuring in spite of errors, because a sensor may fail for a moment, for example when the PC wakes up.
-sealed class Endurance(Func<ISource> open, Func<TimeSpan, bool> isStopped, Func<TimeSpan> clock, Action<Exception> log) {
+sealed class Endurance(Func<ISource> open, Func<TimeSpan, bool> isStopped, Func<TimeSpan> clock, Action<Exception> log, TimeSpan? interval = null) {
     public const int Attempts = 3;
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(2);
     /// Opening the hardware is hard work, so not every two seconds.
@@ -46,7 +46,7 @@ sealed class Endurance(Func<ISource> open, Func<TimeSpan, bool> isStopped, Func<
                     Log(error);
                     if (++failures == Attempts) return;
                 }
-            } while (!isStopped(Interval));
+            } while (!isStopped(interval ?? Interval));
         } finally {
             try {
                 source?.Dispose();
