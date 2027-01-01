@@ -6,6 +6,7 @@ mod builder;
 mod chart;
 mod pages;
 mod paint;
+mod quality;
 mod scene;
 mod window;
 

@@ -7,8 +7,10 @@ use crate::fans::Fan;
 use crate::gpu::Gpu;
 use crate::health::{Drives, Health};
 use crate::history::{Excerpt, GpuSample, History, Sample};
+use crate::links::{Frames, LinkSample, Packets, Wifi};
 use crate::look::{
-    self, Choice, Colors, CpuHeat, CpuView, Design, DiskView, Graph, Layout, Look, Refresh, Section, TimeRange, VideoMemoryUnit,
+    self, Choice, Colors, CpuHeat, CpuView, Design, DiskView, Graph, Layout, Look, NetworkView, Refresh, Section, TimeRange,
+    VideoMemoryUnit,
 };
 use crate::measure::{BandwidthUnit, Battery, ByteCounters, Formatter, Memory, Power, Rate, TemperatureUnit};
 use crate::sensors::{Sensors, Service};
@@ -23,6 +25,7 @@ struct Fixture {
     refresh: Refresh,
     cpu_view: CpuView,
     cpu_heat: CpuHeat,
+    network_view: NetworkView,
     disk_view: DiskView,
     has_threads: bool,
     adapters: Vec<Adapter>,
@@ -73,6 +76,7 @@ impl Fixture {
             history.push(Sample {
                 time: x,
                 network: Some(network),
+                links: Vec::new(),
                 disk: Some(disk),
                 cpu: Some(0.06 + 0.04 * noise + 0.4 * peak(23.0, 3.0)),
                 cores: Vec::new(),
@@ -111,7 +115,7 @@ impl Fixture {
             name: name.into(),
             description: description.into(),
             is_connected,
-            counters: ByteCounters::default(),
+            ..Default::default()
         };
         let disk = |number: u32, name: &str| Disk { id: number.to_string(), name: name.into(), number, counters: ByteCounters::default() };
         Self {
@@ -121,6 +125,7 @@ impl Fixture {
             refresh: Refresh::One,
             cpu_view: CpuView::Total,
             cpu_heat: CpuHeat::Cpu,
+            network_view: NetworkView::Bandwidth,
             disk_view: DiskView::Traffic,
             has_threads: false,
             adapters: vec![
@@ -155,6 +160,7 @@ impl Fixture {
             history.push(Sample {
                 time: x,
                 network: Some(rate),
+                links: Vec::new(),
                 disk: Some(rate),
                 cpu: Some(0.06 + 0.06 * noise + 0.5 * busy),
                 cores: Vec::new(),
@@ -192,6 +198,37 @@ impl Fixture {
         self
     }
 
+    /// Shows how well Ethernet and Wi-Fi work, with a bad phase of the latter.
+    fn with_quality(mut self) -> Self {
+        let span = self.history.range.seconds();
+        for sample in &mut self.history.samples {
+            let x = sample.time / span * 60.0;
+            let noise = 0.5 + 0.5 * (x * 1.9).sin() * (x * 0.7).cos();
+            let bad = (-((x % 60.0 - 38.0) / 5.0).powi(2)).exp();
+            let ethernet = LinkSample { id: "ethernet".into(), packets: 900, lost: u32::from(sample.time == 20.0), ..Default::default() };
+            let wifi = LinkSample {
+                id: "wlan".into(),
+                packets: 1000,
+                lost: (30.0 * bad) as u32,
+                errors: (4.0 * bad).round() as u32,
+                frames: 500,
+                repeated: Some((25.0 + 20.0 * noise + 150.0 * bad) as u32),
+                signal: Some((-56.0 - 3.0 * noise - 18.0 * bad) as f32),
+            };
+            sample.links = vec![ethernet, wifi];
+        }
+        for (adapter, speeds) in self.adapters.iter_mut().zip([(2_500_000_000, 2_500_000_000), (1_201_000_000, 864_800_000)]) {
+            (adapter.receive_speed, adapter.send_speed) = (Some(speeds.0), Some(speeds.1));
+        }
+        self.adapters[0].packets = Packets { received_lost: 12, sent_lost: 3, ..Default::default() };
+        self.adapters[1].packets =
+            Packets { received_lost: 1_284, sent_lost: 31, received_errors: 187, sent_errors: 4, ..Default::default() };
+        let frames = Some(Frames { sent: 2_418_007, repeated: 184_221 });
+        self.adapters[1].wifi = Some(Wifi { signal: Some(-57.0), frames, ..Default::default() });
+        self.network_view = NetworkView::Quality;
+        self
+    }
+
     /// Memory modules with these temperatures, which were a little lower before.
     fn set_modules(&mut self, modules: &[Option<f64>]) {
         for sample in &mut self.history.samples {
@@ -214,6 +251,7 @@ impl Fixture {
             refresh: self.refresh,
             cpu_view: self.cpu_view,
             cpu_heat: self.cpu_heat,
+            network_view: self.network_view,
             disk_view: self.disk_view,
             drives: &self.drives,
             has_threads: self.has_threads,
@@ -368,7 +406,7 @@ fn a_higher_panel_shows_more_of_a_long_list() {
     for index in 0..4 {
         let name = format!("Ethernet {index}");
         let (id, description) = (name.clone(), "USB".into());
-        fixture.adapters.push(Adapter { id, name, description, is_connected: false, counters: Default::default() });
+        fixture.adapters.push(Adapter { id, name, description, is_connected: false, ..Default::default() });
     }
     let state = on(Page::Device(Device::Network));
     for (height, overflow) in [(HEIGHT, 120.0), (HEIGHT + 100.0, 70.0), (HEIGHT + 256.0, 0.0), (1000.0, 0.0)] {
@@ -491,6 +529,7 @@ fn every_setting_can_be_reached() {
             all::<TimeRange>("range"),
             all::<CpuView>("view"),
             all::<CpuHeat>("heat"),
+            all::<NetworkView>("view"),
             all::<DiskView>("disk-view"),
         ]
         .concat(),
@@ -918,13 +957,7 @@ fn many_adapters_scroll() {
     let mut fixture = Fixture::new();
     for index in 0..4 {
         let name = format!("Ethernet {index} mit einem sehr langen Namen");
-        fixture.adapters.push(Adapter {
-            id: name.clone(),
-            name,
-            description: "USB".into(),
-            is_connected: false,
-            counters: Default::default(),
-        });
+        fixture.adapters.push(Adapter { id: name.clone(), name, description: "USB".into(), is_connected: false, ..Default::default() });
     }
     let mut state = on(Page::Device(Device::Network));
     let scene = fixture.scene(&state);
@@ -966,13 +999,7 @@ fn the_list_of_adapters_can_be_used_on_a_low_panel() {
     let mut fixture = Fixture::new();
     for index in 0..4 {
         let name = format!("Ethernet {index}");
-        fixture.adapters.push(Adapter {
-            id: name.clone(),
-            name,
-            description: "USB".into(),
-            is_connected: false,
-            counters: Default::default(),
-        });
+        fixture.adapters.push(Adapter { id: name.clone(), name, description: "USB".into(), is_connected: false, ..Default::default() });
     }
     for height in [400.0, 492.0, 545.0] {
         let layout = |state: &State| scene(&fixture.facts(), state, low(height), &|text, size, _| text.chars().count() as f32 * size * 0.5);
@@ -1414,6 +1441,65 @@ fn the_chart_shows_the_chosen_temperature() {
 }
 
 #[test]
+fn the_network_can_show_how_well_it_works() {
+    let mut fixture = Fixture::new().with_quality();
+    fixture.network_view = NetworkView::Bandwidth;
+    let mut state = on(Page::Device(Device::Network));
+    assert!(!has(&fixture.scene(&state), "link:wlan:signal"));
+    let effect = click(&fixture, &mut state, "view:quality");
+    assert!(matches!(effect, Effect::Perform(Action::NetworkView(NetworkView::Quality))), "{effect:?}");
+    fixture.network_view = NetworkView::Quality;
+    let scene = fixture.scene(&state);
+    let name = |scene: &Scene, key: &str| scene.find(key).unwrap_or_else(|| panic!("no {key}")).name.clone();
+    assert_eq!(name(&scene, "link:ethernet"), "Ethernet: Link 2,5 Gbit/s");
+    assert_eq!(name(&scene, "link:wlan"), "WLAN: Link ↓ 1,2 Gbit/s  ↑ 864,8 Mbit/s");
+    assert_eq!(name(&scene, "link:ethernet:loss"), "Paketverlust: < 0,01 %, ↓ 12  ↑ 3");
+    assert_eq!(name(&scene, "link:wlan:signal"), "Signal: −57 dBm, −76 bis −56");
+    assert!(name(&scene, "link:wlan:repeated").ends_with(", ↑ 184.221"));
+    assert!(!has(&scene, "link:ethernet:signal"), "a cable has no signal");
+    assert!(!has(&scene, "link:tailscale"), "not connected");
+    assert!(has(&scene, "adapter:wlan") && has(&scene, "value:Upload"), "the settings stay");
+
+    // The mouse reads all values of the same moment.
+    let plot = scene.find("link:wlan:signal").unwrap().area;
+    state.mouse = Some((plot.left + plot.width() * 38.0 / 60.0, plot.middle().1));
+    let marked = fixture.scene(&state);
+    assert!(name(&marked, "link:wlan:signal").starts_with("Signal: −76 dBm"), "{}", name(&marked, "link:wlan:signal"));
+    assert!(name(&marked, "link:wlan:errors").starts_with("Fehler: 4,"));
+    assert!(texts(&marked).contains(&"Werte vor 22 s"), "{:?}", texts(&marked));
+}
+
+#[test]
+fn a_driver_without_these_values_gets_a_dash() {
+    let mut fixture = Fixture::new().with_quality();
+    fixture.adapters[1].wifi = Some(Wifi::default());
+    for link in fixture.history.samples.iter_mut().flat_map(|sample| &mut sample.links) {
+        (link.repeated, link.signal) = (None, None);
+    }
+    let scene = fixture.scene(&on(Page::Device(Device::Network)));
+    assert_eq!(scene.find("link:wlan:repeated").unwrap().name, "Wiederholt: –, nicht gemeldet");
+    assert_eq!(scene.find("link:wlan:signal").unwrap().name, "Signal: –");
+}
+
+#[test]
+fn the_quality_says_when_there_is_no_adapter_or_no_room() {
+    let mut fixture = Fixture::new().with_quality();
+    for index in 2..9 {
+        let name = format!("Ethernet {index}");
+        fixture.adapters.push(Adapter { id: name.clone(), name, is_connected: true, ..Default::default() });
+    }
+    let state = on(Page::Device(Device::Network));
+    let blocks = |scene: &Scene| scene.elements.iter().filter(|element| element.key.ends_with(":loss")).count();
+    let scene = fixture.scene(&state);
+    assert_eq!(blocks(&scene), 3);
+    assert!(texts(&scene).contains(&"6 weitere bei größerem Fenster"));
+    assert_eq!(blocks(&fixture.scene_in(sized(1000.0, 1300.0), &state)), 9);
+    fixture.adapters.iter_mut().for_each(|adapter| adapter.is_connected = false);
+    let scene = fixture.scene(&state);
+    assert!(has(&scene, "no-link") && blocks(&scene) == 0);
+}
+
+#[test]
 fn every_core_has_a_chart() {
     let state = on(Page::Device(Device::Cpu));
     let mut fixture = Fixture::new().with_cores(8);
@@ -1662,13 +1748,7 @@ fn every_page_can_be_drawn() {
         fixture.look.layout = Layout::Combined;
         for index in 2..6 {
             let name = format!("Ethernet {index}");
-            fixture.adapters.push(Adapter {
-                id: name.clone(),
-                name,
-                description: "USB".into(),
-                is_connected: true,
-                counters: Default::default(),
-            });
+            fixture.adapters.push(Adapter { id: name.clone(), name, description: "USB".into(), is_connected: true, ..Default::default() });
         }
     };
     scenes.push((Box::new(crowded), on(Page::Device(Device::Network))));
@@ -1710,6 +1790,15 @@ fn every_page_can_be_drawn() {
     scenes.push((Box::new(hot), on(Page::Device(Device::Cpu))));
     let single = |fixture: &mut Fixture| fixture.readings.sensors = Some(Sensors { cpu: Some(59.0), ..Default::default() });
     scenes.push((Box::new(single), on(Page::Device(Device::Cpu))));
+    let quality = |fixture: &mut Fixture| *fixture = Fixture { dark: fixture.dark, ..Fixture::new().with_quality() };
+    scenes.push((Box::new(quality), on(Page::Device(Device::Network))));
+    scenes.push((Box::new(quality), State { mouse: Some((400.0, 375.0)), ..on(Page::Device(Device::Network)) }));
+    let only_wifi = move |fixture: &mut Fixture| {
+        quality(fixture);
+        fixture.adapters[0].is_connected = false;
+    };
+    scenes.push((Box::new(only_wifi), on(Page::Device(Device::Network))));
+
     let at_fan = State { mouse: Some((420.0, 390.0)), ..on(COOLING) };
     scenes.push((Box::new(|_| {}), at_fan));
     scenes.push((Box::new(|_| {}), State { hover: Some("rename:/fan/3".into()), ..on(COOLING) }));
@@ -1863,6 +1952,9 @@ fn long_values_do_not_run_into_anything() {
             }
         }
     }
+    let quality = Fixture::new().with_quality();
+    check(&quality, &on(Page::Device(Device::Network)));
+    check(&quality, &State { mouse: Some((400.0, 375.0)), ..on(Page::Device(Device::Network)) });
     let mut fixture = Fixture::new();
     for power in [Power::PluggedIn(Some(136.2)), Power::PluggedIn(Some(0.0)), Power::PluggedIn(Some(-36.2)), Power::OnBattery(Some(112.4))]
     {

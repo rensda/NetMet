@@ -14,18 +14,23 @@ public struct ByteCounters: Equatable {
 public enum NetworkCounters {
     /// Current counters of every physical interface, keyed by name.
     public static func read() -> [String: ByteCounters] {
+        physical { index in
+            var received: UInt64 = 0
+            var sent: UInt64 = 0
+            return netmet_read_counters(index, &received, &sent) ? ByteCounters(received: received, sent: sent) : nil
+        }
+    }
+
+    /// Calls `value` with the index of every physical interface and keys the results by name.
+    static func physical<Value>(_ value: (UInt32) -> Value?) -> [String: Value] {
         guard let list = if_nameindex() else { return [:] }
         defer { if_freenameindex(list) }
 
-        var result: [String: ByteCounters] = [:]
+        var result: [String: Value] = [:]
         var entry = list
         while entry.pointee.if_index != 0, let namePointer = entry.pointee.if_name {
             let name = String(cString: namePointer)
-            var received: UInt64 = 0
-            var sent: UInt64 = 0
-            if isPhysical(name), netmet_read_counters(entry.pointee.if_index, &received, &sent) {
-                result[name] = ByteCounters(received: received, sent: sent)
-            }
+            if isPhysical(name), let value = value(entry.pointee.if_index) { result[name] = value }
             entry += 1
         }
         return result
