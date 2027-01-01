@@ -311,11 +311,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         )
     }
 
+    /// The same with the values of the overlay.
+    private var overlayLook: StatusImage {
+        var look = look
+        look.sections = overlay.sections(hasFans: hasFans)
+        return look
+    }
+
     private func updateImage() {
         let image = look
         let dragged = segmentDrag.dragged.flatMap { segment in image.slots.first { $0.segments.contains(segment) } }
         statusItem.button?.image = dragged.map { image.make().highlighting($0) } ?? image.make()
-        overlay.update(image.make)
+        overlay.update { overlayLook.make() }
         updatePanel()
         statusItem.button?.setAccessibilityLabel(image.columns.flatMap(\.lines).map { "\($0.name) \($0.text)" }.joined(separator: ", "))
     }
@@ -370,13 +377,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             state.chip = chip
             state.isOverlayOn = overlay.isEnabled
             state.transparency = overlay.transparency
+            state.overlaySections = overlay.sections(hasFans: hasFans)
+            state.hasOwnOverlaySections = overlay.hasOwnSections
             state.shortcut = overlayShortcut.keys
             state.startsAtLogin = loginItem == .enabled
             state.needsApproval = loginItem == .requiresApproval
             state.version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"
             state.canUpdate = updater != nil
             state.pendingUpdate = pendingUpdate
-            state.display = state.page == .overlay ? Self.overlayImage(look) : nil
+            state.display = state.page == .overlay ? Self.overlayImage(overlayLook) : nil
         }
     }
 
@@ -430,6 +439,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             updateImage()
         case .toggleOverlay:
             toggleOverlay()
+        case .toggleOverlaySection(let section):
+            overlay.toggle(section, hasFans: hasFans)
+            updateImage()
+        case .resetOverlaySections:
+            overlay.followMenuBar()
+            updateImage()
         case .setTransparency(let transparency):
             overlay.transparency = transparency
         case .chooseShortcut:

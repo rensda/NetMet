@@ -398,7 +398,7 @@ impl Panel {
         let mut overlay = None;
         match self.state.page {
             Page::Looks => self.draw_miniatures(artist, facts)?,
-            Page::Overlay => overlay = Some(overlay::image(artist, facts.readings, facts.look, facts.formatter, self.scale)?),
+            Page::Overlay => overlay = Some(overlay::image(artist, facts.readings, facts.overlay_look, facts.formatter, self.scale)?),
             _ => {}
         }
         let measure = |text: &str, size: f32, bold: bool| self.ruler.width(artist, text, size, bold);
@@ -530,6 +530,8 @@ impl App {
             hidden_disks: &self.hidden_disks,
             letters: &panel.letters.clone(),
             overlay_is_on: self.overlay.is_on,
+            overlay_look: &self.overlay.look(&self.look, &self.readings),
+            overlay_has_choice: self.overlay.has_choice(),
             transparency: self.overlay.transparency,
             shortcut: self.shortcut_texts(&panel),
             service: panel.service,

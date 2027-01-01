@@ -115,8 +115,9 @@ Auf dem Mac startet NetMet künftig bei der Anmeldung automatisch mit, sobald es
 
 ### Overlay
 
-Unter „Overlay“ blendet „Immer im Vordergrund anzeigen“ die Anzeige ein zweites Mal ein: auf einer dunklen Fläche vor allen Fenstern, auch vor Videos und Programmen im Vollbild. Sie zeigt dieselben Werte im selben Design wie die Menü- oder Taskleiste. Anfangs ist das Overlay aus.
+Unter „Overlay“ blendet „Immer im Vordergrund anzeigen“ die Anzeige ein zweites Mal ein: auf einer dunklen Fläche vor allen Fenstern, auch vor Videos und Programmen im Vollbild. Design, Farben und Schrift sind dieselben wie in der Menü- oder Taskleiste. Anfangs ist das Overlay aus.
 
+- **Werte:** Unter „Werte im Overlay“ hat jeder Wert einen eigenen Schalter, unabhängig von der Menü- oder Taskleiste. Bis zur ersten Änderung dort zeigt das Overlay dieselben Werte wie sie, und „Wie in der Menüleiste“ oder „Wie in der Taskleiste“ rechts daneben stellt das wieder her. Welche Lüfter erscheinen und die Reihenfolge gelten für beide gemeinsam.
 - **Transparenz:** Ein Schieberegler stellt sie von 0 bis 90 % ein, voreingestellt sind 30 %. Sie gilt für Fläche und Werte gemeinsam.
 - **Position:** Anfangs oben in der Mitte des Hauptbildschirms. Mit der linken Maustaste lässt es sich verschieben, auch auf einen anderen Bildschirm; NetMet merkt sich die Stelle.
 - **Leistungsmonitor:** Ein Rechtsklick auf das Overlay öffnet ihn, auch im Vollbild.
