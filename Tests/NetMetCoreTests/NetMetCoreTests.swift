@@ -283,6 +283,44 @@ final class PowerReadingTests: XCTestCase {
     }
 }
 
+final class BatteryReadingTests: XCTestCase {
+    private func wear(_ report: String) -> BatteryWear { BatteryWear(report: Data(report.utf8)) }
+
+    func testFindsCapacityAndCyclesInTheSystemReport() {
+        let report = """
+        {"SPPowerDataType": [
+          {"_name": "spbattery_information", "sppower_battery_charge_info": {"sppower_battery_state_of_charge": 80},
+           "sppower_battery_health_info": {"sppower_battery_cycle_count": 212, "sppower_battery_health": "Good", "sppower_battery_health_maximum_capacity": "92%"}},
+          {"_name": "sppower_information", "AC Power": {"System Sleep Timer": 1}}
+        ]}
+        """
+        XCTAssertEqual(wear(report), BatteryWear(capacity: 0.92, cycles: 212))
+        XCTAssertEqual(wear(report.replacingOccurrences(of: "92%", with: "92 %")).capacity, 0.92)
+    }
+
+    func testAReportWithoutABatterySaysNothing() {
+        for report in ["", "[]", #"{"SPPowerDataType": [{"_name": "sppower_information"}]}"#, #"{"sppower_battery_health_maximum_capacity": "?"}"#] {
+            XCTAssertEqual(wear(report), BatteryWear(), report)
+        }
+    }
+
+    func testTheTimeDependsOnTheCable() {
+        var source = PowerSource(hasBattery: true, minutesLeft: 222)
+        XCTAssertEqual(source.time, .left(222))
+        source = PowerSource(hasBattery: true, isConnected: true, isCharging: true, minutesUntilFull: 65)
+        XCTAssertEqual(source.time, .untilFull(65))
+        source.isCharging = false
+        XCTAssertNil(source.time)
+    }
+
+    /// A virtual machine has no battery, but the report itself has to work there, too.
+    func testTheSystemReportCanBeRead() throws {
+        let report = try XCTUnwrap(BatteryWearReader.report())
+        print("battery of this Mac: \(BatteryWear(report: report)) from \(String(decoding: report, as: UTF8.self))")
+        XCTAssertNotNil(try JSONSerialization.jsonObject(with: report) as? [String: Any])
+    }
+}
+
 final class TemperatureFormatterTests: XCTestCase {
     func testRoundsToWholeDegreesInBothUnits() {
         let cases: [(Double, String, String)] = [
@@ -401,6 +439,55 @@ final class DiskSelectionTests: XCTestCase {
         selection.toggle(a, among: [a, b, "d"])
         selection.toggle("d", among: [a, b, "d"])
         XCTAssertEqual(selection.hidden(among: [a, b, "d", "e"]), [])
+    }
+}
+
+final class DriveHealthTests: XCTestCase {
+    /// The beginning of what a Kingston KC3000 answers.
+    private var kingston: [UInt8] {
+        var page = [UInt8](repeating: 0, count: 512)
+        page.replaceSubrange(0..<6, with: [0x00, 0x43, 0x01, 0x64, 0x0A, 0x04])
+        page.replaceSubrange(48..<52, with: [0x88, 0x32, 0x96, 0x06])
+        return page
+    }
+
+    func testReadsTheHealthLog() {
+        XCTAssertEqual(DriveHealth(id: "a", page: kingston), DriveHealth(id: "a", temperature: 50, wear: 0.04, written: 110_506_632 * 512_000))
+        func warning(_ bits: UInt8) -> String? {
+            var page = kingston
+            page[0] = bits
+            return DriveHealth(id: "a", page: page).warning
+        }
+        XCTAssertEqual([0b10, 0b1, 0b1101].map(warning), [nil, "Reserve fast verbraucht", "nur noch lesbar"])
+        var unknown = kingston
+        unknown.replaceSubrange(1..<3, with: [0, 0])
+        XCTAssertNil(DriveHealth(id: "a", page: unknown).temperature)
+        XCTAssertFalse(DriveHealth(id: "a", page: [UInt8](repeating: 0, count: 512)).hasValues)
+        XCTAssertFalse(DriveHealth(id: "a", page: []).hasValues)
+    }
+
+    func testDrivesKeepTheirPlace() {
+        let reader = DriveHealthReader()
+        XCTAssertEqual(reader.list(["b": kingston, "c": []]).map(\.id), ["b", "c"])
+        let later = reader.list(["a": kingston, "c": []])
+        XCTAssertEqual(later.map(\.id), ["b", "c", "a"])
+        XCTAssertEqual(later.map(\.hasValues), [false, false, true])
+    }
+
+    func testWhatADriveHasWritten() {
+        let sizes: [(gigabytes: Double, text: String)] = [(0, "0 GB"), (812.4, "812 GB"), (999.6, "1.0 TB"), (56_579.4, "56.6 TB"), (99_949, "99.9 TB"), (1_250_000, "1250 TB")]
+        for (gigabytes, text) in sizes {
+            XCTAssertEqual(TerabyteFormatter.string(UInt64(gigabytes * 1e9), locale: Locale(identifier: "en_US")), text)
+        }
+    }
+
+    /// Only prints the result: the disk of a virtual machine reports nothing.
+    func testEveryDriveCanBeAsked() {
+        let start = Date()
+        let drives = DriveHealthReader().read()
+        // Without the IDs, which contain serial numbers.
+        print("drives: \(drives.map { "\($0.temperature ?? .nan) °C, \($0.wear ?? .nan), \($0.written ?? 0), \($0.warning ?? "-")" }), read in \(Date().timeIntervalSince(start)) s")
+        XCTAssertEqual(Set(drives.map(\.id)), Set(DiskCounters.read().keys))
     }
 }
 

@@ -5,9 +5,12 @@ use super::*;
 use crate::draw::{Artist, Image, Readings, tests::look};
 use crate::fans::Fan;
 use crate::gpu::Gpu;
+use crate::health::{Drives, Health};
 use crate::history::{Excerpt, GpuSample, History, Sample};
-use crate::look::{self, Choice, Colors, CpuHeat, CpuView, Design, Graph, Layout, Look, Refresh, Section, TimeRange, VideoMemoryUnit};
-use crate::measure::{BandwidthUnit, ByteCounters, Formatter, Memory, Power, Rate, TemperatureUnit};
+use crate::look::{
+    self, Choice, Colors, CpuHeat, CpuView, Design, DiskView, Graph, Layout, Look, Refresh, Section, TimeRange, VideoMemoryUnit,
+};
+use crate::measure::{BandwidthUnit, Battery, ByteCounters, Formatter, Memory, Power, Rate, TemperatureUnit};
 use crate::sensors::{Sensors, Service};
 use crate::sources::{Adapter, Disk};
 use std::cell::RefCell;
@@ -20,11 +23,13 @@ struct Fixture {
     refresh: Refresh,
     cpu_view: CpuView,
     cpu_heat: CpuHeat,
+    disk_view: DiskView,
     has_threads: bool,
     adapters: Vec<Adapter>,
     hidden_adapters: look::List,
     disks: Vec<Disk>,
     hidden_disks: look::List,
+    drives: Drives,
     letters: Vec<(u32, char)>,
     overlay_is_on: bool,
     shortcut: (String, String),
@@ -43,6 +48,8 @@ fn low(height: f32) -> Frame {
 fn sized(width: f32, height: f32) -> Frame {
     Frame { width, height, ..STANDARD }
 }
+
+const BATTERY: Battery = Battery { health: Some(0.92), cycles: Some(212), minutes_left: Some(222) };
 
 impl Fixture {
     fn new() -> Self {
@@ -74,6 +81,7 @@ impl Fixture {
                 fans: [2850.0, 1180.0, 0.0, 820.0, 790.0, 640.0]
                     .map(|speed| (speed * (1.0 + 0.01 * noise + if speed > 2000.0 { 0.0 } else { 0.35 * peak(28.0, 9.0) })) as f32)
                     .to_vec(),
+                drives: vec![(46.0 + 6.0 * x / 60.0 + 3.0 * peak(56.0, 5.0)) as f32, 41.0],
                 memory: Some(0.43 + 0.01 * (x / 9.0).sin()),
                 modules: vec![Some((40.0 + 1.3 * x / 60.0) as f32), Some((41.4 + 1.2 * x / 60.0) as f32)],
                 gpus: vec![GpuSample {
@@ -113,6 +121,7 @@ impl Fixture {
             refresh: Refresh::One,
             cpu_view: CpuView::Total,
             cpu_heat: CpuHeat::Cpu,
+            disk_view: DiskView::Traffic,
             has_threads: false,
             adapters: vec![
                 adapter("Ethernet", "Intel(R) Ethernet Controller I226-V", true),
@@ -122,6 +131,10 @@ impl Fixture {
             hidden_adapters: look::List(vec!["tailscale".into()]),
             disks: vec![disk(0, "Samsung SSD 990 PRO 2TB"), disk(1, "WD Blue SN580")],
             hidden_disks: look::List::default(),
+            drives: Drives::with(&[
+                ("0", Health { temperature: Some(52.0), wear: Some(0.04), written: Some(56_579_400_000_000), warning: None }),
+                ("1", Health { temperature: Some(41.0), wear: Some(0.0), written: Some(812_000_000_000), warning: None }),
+            ]),
             letters: vec![(0, 'C'), (1, 'D')],
             overlay_is_on: true,
             shortcut: ("Tastenkombination festlegen …".into(), "Schaltet das Overlay in allen Programmen ein und aus".into()),
@@ -145,6 +158,7 @@ impl Fixture {
                 disk: Some(rate),
                 cpu: Some(0.06 + 0.06 * noise + 0.5 * busy),
                 cores: Vec::new(),
+                drives: vec![(44.0 + 9.0 * busy) as f32, 41.0],
                 cpu_temperature: Some(60.0 + 3.0 * (x / 300.0).sin() + 15.0 * busy),
                 package_temperature: Some(68.0 + 4.0 * (x / 300.0).sin() + 18.0 * busy),
                 fans: vec![2850.0, (900.0 + 500.0 * busy) as f32],
@@ -200,6 +214,8 @@ impl Fixture {
             refresh: self.refresh,
             cpu_view: self.cpu_view,
             cpu_heat: self.cpu_heat,
+            disk_view: self.disk_view,
+            drives: &self.drives,
             has_threads: self.has_threads,
             adapters: &self.adapters,
             hidden_adapters: &self.hidden_adapters,
@@ -288,6 +304,7 @@ fn everything_stays_inside_and_nothing_to_click_overlaps() {
         (None, Frame { grip: None, ..sized(1920.0, 1032.0) }),
     ] {
         fixture.readings.power = power;
+        fixture.readings.battery = power.map(|_| BATTERY);
         for page in PAGES {
             let scene = fixture.scene_in(frame, &on(page));
             let whole = Area::new(0.0, 0.0, frame.width, frame.height);
@@ -474,6 +491,7 @@ fn every_setting_can_be_reached() {
             all::<TimeRange>("range"),
             all::<CpuView>("view"),
             all::<CpuHeat>("heat"),
+            all::<DiskView>("disk-view"),
         ]
         .concat(),
     );
@@ -561,8 +579,20 @@ fn charts(scene: &Scene) -> Vec<&str> {
 fn every_fan_has_a_line_of_its_own() {
     let mut fixture = Fixture::new();
     let scene = fixture.scene(&on(COOLING));
-    let names =
-        ["CPU", "CPU Package", "GPU", "RAM 1", "RAM 2", "AIO-Pumpe", "CPU-Lüfter", "Grafikkarte", "Gehäuse 1", "Gehäuse 2", "Gehäuse 3"];
+    let names = [
+        "CPU",
+        "CPU Package",
+        "GPU",
+        "SSD",
+        "RAM 1",
+        "RAM 2",
+        "AIO-Pumpe",
+        "CPU-Lüfter",
+        "Grafikkarte",
+        "Gehäuse 1",
+        "Gehäuse 2",
+        "Gehäuse 3",
+    ];
     let found: Vec<_> = charts(&scene).into_iter().map(|name| name.split(": ").next().unwrap().to_string()).collect();
     assert_eq!(found, names);
     assert!(charts(&scene).contains(&"Grafikkarte: steht"));
@@ -578,6 +608,7 @@ fn every_fan_has_a_line_of_its_own() {
     }
 
     // Without a single thermometer.
+    fixture.drives = Drives::default();
     fixture.readings.sensors = None;
     fixture.readings.has_gpu_temperature = false;
     fixture.readings.fans.retain(|fan| fan.id == "/fan/3");
@@ -840,6 +871,28 @@ fn power_says_what_it_means() {
         let scene = fixture.scene(&on(Page::Device(Device::Power)));
         assert!(scene.elements.iter().any(|element| element.name == text), "{text}");
     }
+}
+
+#[test]
+fn the_battery_has_a_column_of_its_own() {
+    let mut fixture = Fixture::new();
+    let values = |fixture: &Fixture| {
+        let scene = fixture.scene(&on(Page::Device(Device::Power)));
+        assert!(has(&scene, "section:power"));
+        let values = scene.elements.iter().filter(|element| element.key.starts_with("value:")).skip(1);
+        values.map(|element| element.name.clone()).collect::<Vec<_>>()
+    };
+    fixture.readings.power = Some(Power::OnBattery(Some(12.4)));
+    assert!(values(&fixture).is_empty());
+    fixture.readings.battery = Some(BATTERY);
+    assert_eq!(values(&fixture), ["Restlaufzeit: 3:42 Std.", "Zustand: 92 %", "Ladezyklen: 212"]);
+    fixture.readings.battery = Some(Battery::default());
+    let missing = ["Restlaufzeit", "Zustand", "Ladezyklen"].map(|name| format!("{name}: gerade kein Messwert"));
+    assert_eq!(values(&fixture), missing);
+    // There is no time left to tell while it charges.
+    fixture.readings.power = Some(Power::PluggedIn(Some(36.2)));
+    fixture.readings.battery = Some(Battery { minutes_left: None, ..BATTERY });
+    assert_eq!(values(&fixture), ["Zustand: 92 %", "Ladezyklen: 212"]);
 }
 
 #[test]
@@ -1288,6 +1341,85 @@ fn the_cpu_can_show_its_cores() {
     assert!(!has(&fixture.scene(&on(Page::Device(Device::Gpu))), "view:cores"), "only the CPU has this choice");
 }
 
+const DISK: Page = Page::Device(Device::Disk);
+
+#[test]
+fn the_drives_can_show_their_condition() {
+    let mut fixture = Fixture::new();
+    let mut state = on(DISK);
+    let traffic = fixture.scene(&state);
+    let last = traffic.find("disk-view:health").unwrap();
+    assert!(!last.on && last.area.right < traffic.find("detail").unwrap().area.left);
+    let effect = click(&fixture, &mut state, "disk-view:health");
+    assert!(matches!(effect, Effect::Perform(Action::DiskView(DiskView::Health))), "{effect:?}");
+
+    fixture.disk_view = DiskView::Health;
+    let scene = fixture.scene(&state);
+    assert!(scene.find("disk-view:health").unwrap().on && has(&scene, "disk:1") && !has(&scene, "detail"));
+    let name = |scene: &Scene, id: &str| scene.find(&format!("drive:{id}")).unwrap().name.clone();
+    assert_eq!(name(&scene, "0"), "Samsung SSD 990 PRO 2TB (C:): 52 °C, Verschleiß 4 %, geschrieben 56,6 TB");
+    assert_eq!(name(&scene, "1"), "WD Blue SN580 (D:): 41 °C, Verschleiß 0 %, geschrieben 812 GB");
+    for text in ["Temperatur", "Verschleiß", "Geschrieben", "vor 60 s", "jetzt"] {
+        assert!(texts(&scene).contains(&text), "{text}");
+    }
+
+    // The mouse shows an earlier temperature.
+    let plot = scene.plot.unwrap();
+    let marked = fixture.scene(&State { mouse: Some((plot.left + 1.0, plot.top + 20.0)), ..on(DISK) });
+    assert!(name(&marked, "0").contains(": 46 °C, Verschleiß 4 %"), "{}", name(&marked, "0"));
+    assert!(texts(&marked).contains(&"vor 60 s"));
+}
+
+#[test]
+fn what_a_drive_does_not_report_is_a_dash() {
+    let mut fixture = Fixture::new();
+    fixture.disk_view = DiskView::Health;
+    let failing = Health { temperature: Some(60.0), wear: Some(1.07), written: None, warning: Some("nur noch lesbar") };
+    fixture.drives = Drives::with(&[("0", Health::default()), ("1", failing)]);
+    let scene = fixture.scene(&on(DISK));
+    let name = |id: &str| scene.find(&format!("drive:{id}")).unwrap().name.clone();
+    assert!(name("0").ends_with(": –, Verschleiß –, geschrieben –"), "{}", name("0"));
+    assert!(name("1").ends_with(": 60 °C, Verschleiß 107 %, geschrieben –, Warnung: nur noch lesbar"), "{}", name("1"));
+    assert!(texts(&scene).contains(&"nur noch lesbar"));
+
+    fixture.drives = Drives::with(&[("0", Health::default())]);
+    let scene = fixture.scene(&on(DISK));
+    assert!(!has(&scene, "disk-view:health") && !has(&scene, "drive:0") && has(&scene, "extremes"), "no drive reports anything");
+}
+
+#[test]
+fn many_drives_fit() {
+    let mut fixture = Fixture::new();
+    fixture.disk_view = DiskView::Health;
+    for count in [1, 2, 5, 11, 30] {
+        fixture.disks =
+            (0..count).map(|number| Disk { id: number.to_string(), name: "Disk".into(), number, counters: Default::default() }).collect();
+        let scene = fixture.scene(&on(DISK));
+        let rows: Vec<_> = scene.elements.iter().filter(|element| element.key.contains("drive")).collect();
+        assert!(rows.iter().all(|row| row.area.height() >= 24.0 && row.area.bottom <= 420.0), "{count}");
+        assert!(rows.windows(2).all(|rows| rows[0].area.bottom <= rows[1].area.top + 0.01), "{count}");
+        let rest = scene.find("more-drives").map_or(0, |rest| rest.name.split(' ').next().unwrap().parse::<u32>().unwrap());
+        let shown = rows.iter().filter(|row| row.key.starts_with("drive:")).count() as u32;
+        assert_eq!(shown + rest, count);
+    }
+}
+
+#[test]
+fn the_cooling_page_shows_the_warmest_drive() {
+    let mut fixture = Fixture::new();
+    let scene = fixture.scene(&on(COOLING));
+    let tile = scene.find("chart:SSD").unwrap();
+    assert!(tile.name.starts_with("SSD: 5"), "{}", tile.name);
+    let hint = "Die wärmste von 2 SSDs. Samsung SSD 990 PRO 2TB: 52 °C, WD Blue SN580: 41 °C";
+    assert_eq!(tile.hint.as_deref(), Some(hint));
+    fixture.disks.remove(0);
+    let scene = fixture.scene(&on(COOLING));
+    let tile = scene.find("chart:SSD").unwrap();
+    assert_eq!((tile.name.as_str(), &tile.hint), ("SSD: 41 °C", &None));
+    fixture.drives = Drives::default();
+    assert!(!has(&fixture.scene(&on(COOLING)), "chart:SSD"));
+}
+
 #[test]
 fn the_chart_shows_the_chosen_temperature() {
     let mut fixture = Fixture::new();
@@ -1520,7 +1652,10 @@ fn every_page_can_be_drawn() {
         .into_iter()
         .map(|page| {
             let has_power = page == Page::Device(Device::Power);
-            let change = move |fixture: &mut Fixture| fixture.readings.power = has_power.then_some(Power::OnBattery(Some(12.4)));
+            let change = move |fixture: &mut Fixture| {
+                fixture.readings.power = has_power.then_some(Power::OnBattery(Some(12.4)));
+                fixture.readings.battery = has_power.then_some(BATTERY);
+            };
             (Box::new(change) as Box<dyn Fn(&mut Fixture)>, on(page))
         })
         .collect();
@@ -1658,6 +1793,17 @@ fn every_page_can_be_drawn() {
     scenes.push((Box::new(four), State { mouse: Some((420.0, 390.0)), ..on(COOLING) }));
     let eight = |fixture: &mut Fixture| fixture.set_modules(&(0..8).map(|index| Some(40.0 + 3.0 * f64::from(index))).collect::<Vec<_>>());
     scenes.push((Box::new(eight), on(COOLING)));
+    let health = |fixture: &mut Fixture| fixture.disk_view = DiskView::Health;
+    scenes.push((Box::new(health), on(DISK)));
+    let failing = |fixture: &mut Fixture| {
+        fixture.disk_view = DiskView::Health;
+        let warning = Some("nicht mehr zuverlässig");
+        let first = Health { temperature: Some(74.0), wear: Some(1.07), written: Some(1_250_000_000_000_000), warning };
+        let hard_disk = Health { written: Some(62_000_000_000_000), ..Default::default() };
+        fixture.drives = Drives::with(&[("0", first), ("1", Health::default()), ("2", hard_disk)]);
+        fixture.disks.push(Disk { id: "2".into(), name: "Seagate ST2000DX002-2DV164".into(), number: 2, counters: Default::default() });
+    };
+    scenes.push((Box::new(failing), State { mouse: Some((300.0, 190.0)), ..on(DISK) }));
 
     let scale = std::env::var("NETMET_PANEL_SCALE").map_or(1.0, |scale| scale.parse().unwrap());
     let (width, height) = ((WIDTH * scale) as usize, (HEIGHT * scale) as usize);
@@ -1767,7 +1913,10 @@ fn long_values_do_not_run_into_anything() {
     for power in [Power::PluggedIn(Some(136.2)), Power::PluggedIn(Some(0.0)), Power::PluggedIn(Some(-36.2)), Power::OnBattery(Some(112.4))]
     {
         fixture.readings.power = Some(power);
-        check(&fixture, &on(Page::Device(Device::Power)));
+        for battery in [BATTERY, Battery { health: Some(1.0), cycles: Some(1888), minutes_left: Some(1_439) }] {
+            fixture.readings.battery = Some(battery);
+            check(&fixture, &on(Page::Device(Device::Power)));
+        }
     }
     fixture.look.temperature = TemperatureUnit::Fahrenheit;
     fixture.readings.fans[3].name = "W".repeat(24);

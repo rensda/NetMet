@@ -24,6 +24,19 @@ enum IORegistry {
         return nil
     }
 
+    /// Calls `body` with the closest device that `entry` is connected through and that says yes to `key`.
+    static func withAncestor<Value>(of entry: io_registry_entry_t, having key: String, _ body: (io_registry_entry_t) -> Value?) -> Value? {
+        var iterator: io_iterator_t = 0
+        let options = IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
+        guard IORegistryEntryCreateIterator(entry, kIOServicePlane, options, &iterator) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(iterator) }
+        while case let ancestor = IOIteratorNext(iterator), ancestor != 0 {
+            defer { IOObjectRelease(ancestor) }
+            if property(key, of: ancestor) as? Bool == true { return body(ancestor) }
+        }
+        return nil
+    }
+
     /// Calls `body` with everything that is connected through `entry`.
     static func forEachDescendant(of entry: io_registry_entry_t, _ body: (io_registry_entry_t) -> Void) {
         var iterator: io_iterator_t = 0
