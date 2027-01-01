@@ -1,5 +1,6 @@
 //! Turns raw counters into the numbers on display. Same rules as NetMetCore in the macOS app.
 
+use crate::language::tr;
 use std::collections::{HashMap, VecDeque};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -277,9 +278,9 @@ impl Formatter {
         let value = revolutions.round() as u32;
         let separator = if self.decimal == "," { "." } else { "," };
         match (value / 1000, value % 1000) {
-            (0, 0) => "steht".into(),
-            (0, rest) => format!("{rest} U/min"),
-            (thousands, rest) => format!("{thousands}{separator}{rest:03} U/min"),
+            (0, 0) => tr("steht").into(),
+            (0, rest) => format!("{rest} {}", tr("U/min")),
+            (thousands, rest) => format!("{thousands}{separator}{rest:03} {}", tr("U/min")),
         }
     }
 

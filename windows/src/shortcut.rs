@@ -1,5 +1,6 @@
 //! The keys that switch the overlay on and off in every program, and how new ones are chosen.
 
+use crate::language::{fill, tr};
 use crate::look::SETTINGS;
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -30,19 +31,19 @@ impl Shortcut {
         (VK_F1.0..=VK_F24.0).contains(&key.0) || modifiers.contains(MOD_CONTROL) || modifiers.contains(MOD_ALT)
     }
 
-    /// Explains in German why other keys are not possible.
+    /// Explains why other keys are not possible.
     fn new(modifiers: HOT_KEY_MODIFIERS, key: VIRTUAL_KEY, layout: HKL) -> std::result::Result<Self, String> {
         if key == VK_F12 {
-            return Err("F12 ist in Windows für die Fehlersuche reserviert.".into());
+            return Err(tr("F12 ist in Windows für die Fehlersuche reserviert.").into());
         }
         if !Self::is_usable(modifiers, key) {
-            return Err("Bitte Strg oder Alt dazunehmen oder eine Funktionstaste wählen.".into());
+            return Err(tr("Bitte Strg oder Alt dazunehmen oder eine Funktionstaste wählen.").into());
         }
         // AltGr is Ctrl and Alt for Windows.
         if modifiers.contains(MOD_CONTROL | MOD_ALT)
             && let Some(character) = character(modifiers, key, layout)
         {
-            return Err(format!("Damit wird {character} getippt (AltGr). Bitte andere Tasten wählen."));
+            return Err(fill("Damit wird {} getippt (AltGr). Bitte andere Tasten wählen.", &[&character]));
         }
         Ok(Self { modifiers, key })
     }
@@ -60,7 +61,7 @@ impl Shortcut {
 
     fn title(self) -> String {
         let names = [(MOD_CONTROL, "Strg+"), (MOD_ALT, "Alt+"), (MOD_SHIFT, "Umschalt+")];
-        let modifiers = names.iter().filter(|(modifier, _)| self.modifiers.contains(*modifier)).map(|(_, name)| *name);
+        let modifiers = names.iter().filter(|(modifier, _)| self.modifiers.contains(*modifier)).map(|(_, name)| tr(name));
         modifiers.chain([key_name(self.key).as_str()]).collect()
     }
 }
@@ -74,7 +75,7 @@ fn key_name(key: VIRTUAL_KEY) -> String {
         let is_extended = code >> 8 != 0 || (VK_PRIOR.0..=VK_DOWN.0).contains(&key.0) || [VK_INSERT, VK_DELETE].contains(&key);
         let mut name = [0; 64];
         let length = GetKeyNameTextW(((code & 0xFF) << 16 | u32::from(is_extended) << 24) as i32, &mut name);
-        if length > 0 { String::from_utf16_lossy(&name[..length as usize]) } else { format!("Taste {}", key.0) }
+        if length > 0 { String::from_utf16_lossy(&name[..length as usize]) } else { fill("Taste {}", &[&key.0]) }
     }
 }
 
@@ -150,7 +151,7 @@ impl Hotkey {
     /// The chosen keys, such as "Strg+Umschalt+F9".
     pub fn keys(&self) -> Option<String> {
         let title = self.shortcut?.title();
-        Some(if self.works { title } else { format!("{title} (nicht verfügbar)") })
+        Some(if self.works { title } else { fill("{} (nicht verfügbar)", &[&title]) })
     }
 }
 
@@ -182,7 +183,7 @@ pub enum Reaction {
 impl Recorder {
     pub fn new(hotkey: &Hotkey) -> Self {
         hotkey.pause();
-        Self { keys: hotkey.keys(), hint: HINT.into(), pressed: None }
+        Self { keys: hotkey.keys(), hint: tr(HINT).into(), pressed: None }
     }
 
     /// Leaves everything as it was, or as it was chosen last. Does no harm if the recorder is done.
@@ -235,7 +236,7 @@ impl Recorder {
                 // They only count once released. Otherwise holding them would switch the overlay right away.
                 Ok(shortcut) => {
                     self.pressed = Some(shortcut);
-                    (self.keys, self.hint) = (Some(shortcut.title()), HINT.into());
+                    (self.keys, self.hint) = (Some(shortcut.title()), tr(HINT).into());
                 }
                 Err(reason) => {
                     self.pressed = None;
@@ -250,11 +251,11 @@ impl Recorder {
         self.pressed = None;
         let is_chosen = hotkey.choose(shortcut);
         self.keys = hotkey.keys();
-        self.hint = match shortcut {
+        self.hint = tr(match shortcut {
             _ if !is_chosen => "Diese Tasten nutzt schon ein anderes Programm.",
             Some(_) => "Gespeichert. Gilt in allen Programmen.",
             None => "Entfernt.",
-        }
+        })
         .into();
         if !is_chosen {
             hotkey.pause();

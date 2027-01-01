@@ -3,6 +3,7 @@
 use crate::draw::{MINIMUM_SCALE, Readings};
 use crate::fans::{Fan, Kind};
 use crate::icons::Icon;
+use crate::language::{is_english, tr};
 use crate::look::{Colors, Design, Graph, Layout, Look, Section, VideoMemoryUnit};
 use crate::measure::{BandwidthUnit, Formatter, LoadHistory, Power, Rate, RateHistory, TemperatureUnit, percent};
 use crate::segments::Segment;
@@ -147,9 +148,15 @@ const FAHRENHEIT: Samples = Samples { numbers: &["200", "211", "222", "233", "24
 const WATTS: Samples =
     Samples { numbers: &["-11,1", "-22,2", "-33,3", "-44,4", "-55,5", "-66,6", "-77,7", "-88,8", "-99,9"], units: &["W"] };
 
-/// As wide as any speed below 10,000.
-const SPEED: Samples =
-    Samples { numbers: &["1.111", "2.222", "3.333", "4.444", "5.555", "6.666", "7.777", "8.888", "9.999", "steht"], units: &["U/min"] };
+/// As wide as any speed below 10,000 in the chosen language.
+fn speed_samples() -> Samples {
+    let (numbers, units): (&[&str], &[&str]) = if is_english() {
+        (&["1.111", "2.222", "3.333", "4.444", "5.555", "6.666", "7.777", "8.888", "9.999", "stopped"], &["rpm"])
+    } else {
+        (&["1.111", "2.222", "3.333", "4.444", "5.555", "6.666", "7.777", "8.888", "9.999", "steht"], &["U/min"])
+    };
+    Samples { numbers, units }
+}
 
 #[derive(Clone, Debug)]
 pub struct Value {
@@ -345,8 +352,9 @@ impl Values {
             board: degrees(Section::BoardTemperature, sensors.and_then(|sensors| sensors.board)),
             fans: if shows(Section::Fans) {
                 let value = |fan: &Fan| {
-                    let value = Value::new(fan.speed.map_or("– U/min".into(), |speed| formatter.speed(speed)), SPEED);
-                    let short = Value { unit: String::new(), samples: Samples { units: &[], ..SPEED }, ..value.clone() };
+                    let value =
+                        Value::new(fan.speed.map_or_else(|| format!("– {}", tr("U/min")), |speed| formatter.speed(speed)), speed_samples());
+                    let short = Value { unit: String::new(), samples: Samples { units: &[], ..speed_samples() }, ..value.clone() };
                     Value { arrow: Some(fan.icon()), ..if units == Units::Shortest { short } else { value } }
                 };
                 readings.shown_fans(look).into_iter().map(value).collect()

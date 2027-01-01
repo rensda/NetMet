@@ -8,6 +8,7 @@ mod fans;
 mod gpu;
 mod history;
 mod icons;
+mod language;
 mod look;
 mod measure;
 mod overlay;
@@ -26,6 +27,7 @@ use fans::{Fans, Kind};
 use gpu::GpuReader;
 use history::{GpuSample, History, Sample};
 use icons::IconSet;
+use language::Language;
 use look::{Choice, Colors, CpuView, Design, Font, Graph, Layout, List, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
 use measure::{BandwidthUnit, CoreMeter, CpuMeter, Formatter, Power, RateHistory, RateMeter, TemperatureUnit};
 use overlay::Overlay;
@@ -80,6 +82,7 @@ struct App {
     hidden_adapters: List,
     hidden_disks: List,
     dark: bool,
+    language: Language,
     can_update: bool,
     next_update_check: f64,
     start: Instant,
@@ -135,6 +138,7 @@ enum Action {
     VideoMemoryUnit(VideoMemoryUnit),
     /// Asks the user something, so the app must not be borrowed meanwhile. The panel closes before.
     Ask(fn(HWND)),
+    Language(Language),
     Startup,
     Update,
     Quit,
@@ -183,6 +187,9 @@ fn main() -> Result<()> {
         startup::register_if_wanted();
 
         let refresh = Refresh::load();
+        let language = Language::load();
+        // Before anything with a text.
+        language.apply();
         let mut app = App {
             window,
             artist: Artist::new()?,
@@ -198,6 +205,7 @@ fn main() -> Result<()> {
             hidden_adapters: List::load(HIDDEN_ADAPTERS),
             hidden_disks: List::load(HIDDEN_DISKS),
             dark: taskbar_is_dark(),
+            language,
             can_update: update::start(),
             next_update_check: 0.0,
             start: Instant::now(),
@@ -665,6 +673,12 @@ impl App {
             Action::Overlay => self.overlay.toggle(),
             Action::TemperatureUnit(choice) => choose(&mut self.look.temperature, choice),
             Action::VideoMemoryUnit(choice) => choose(&mut self.look.video_memory, choice),
+            Action::Language(choice) => {
+                choose(&mut self.language, choice);
+                choice.apply();
+                // Their names are in the old language.
+                self.find_fans();
+            }
             Action::Ask(_) => return,
             Action::Startup => match startup::status() {
                 startup::Status::Blocked => {

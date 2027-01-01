@@ -2,6 +2,7 @@
 //! windows/sensors, which the user sets up from the menu. The service writes to the registry, where NetMet reads.
 
 use crate::fans::Reported;
+use crate::language::tr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::HWND;
@@ -120,14 +121,17 @@ fn setup() -> PathBuf {
 
 /// Asks first, then hands over to NetMetSensors.exe, for which Windows asks for admin rights.
 pub fn set_up(window: HWND) {
-    let text = w!(
-        "Die Temperatur von CPU, Mainboard und RAM und die Drehzahl der Lüfter gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein:\n\n\
-         • den Treiber PawnIO (Open Source)\n\
-         • den Dienst „NetMet Sensoren“, der mit Systemrechten läuft\n\n\
-         Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit wieder."
-    );
+    let text = [
+        "Die Temperatur von CPU, Mainboard und RAM und die Drehzahl der Lüfter gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein:",
+        "",
+        "• den Treiber PawnIO (Open Source)",
+        "• den Dienst „NetMet Sensoren“, der mit Systemrechten läuft",
+        "",
+        "Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit wieder.",
+    ];
+    let text = HSTRING::from(text.map(tr).join("\n"));
     // SAFETY: Plain call with valid texts.
-    if unsafe { MessageBoxW(Some(window), text, w!("NetMet"), MB_OKCANCEL | MB_ICONINFORMATION | MB_SETFOREGROUND) } == IDOK {
+    if unsafe { MessageBoxW(Some(window), &text, w!("NetMet"), MB_OKCANCEL | MB_ICONINFORMATION | MB_SETFOREGROUND) } == IDOK {
         run(window, &setup(), w!("install"));
     }
 }

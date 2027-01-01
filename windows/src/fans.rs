@@ -3,6 +3,7 @@
 
 use crate::gpu::Gpu;
 use crate::icons::Icon;
+use crate::language::{fill, is_english, tr};
 use crate::look::List;
 use crate::sensors::Sensors;
 use windows_registry::LOCAL_MACHINE;
@@ -116,23 +117,23 @@ fn kind(name: &str) -> Option<Kind> {
 fn describe(name: &str) -> (Kind, String) {
     if let Some((first, _)) = name.split_once(" / ") {
         let (kind, first) = describe(first);
-        return (kind, format!("{first} / Pumpe"));
+        return (kind, fill("{} / Pumpe", &[&first]));
     }
     let text = name.to_lowercase();
     let number: String = text.chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect();
-    let numbered = |title: &str| if number.is_empty() { title.to_string() } else { format!("{title} {number}") };
+    let numbered = |title: &str| if number.is_empty() { tr(title).to_string() } else { format!("{} {number}", tr(title)) };
     let is_one_of = |words: &[&str]| words.iter().any(|word| text.contains(word));
     if text.contains("pump") {
         let title = if text.contains("aio") { "AIO-Pumpe" } else { "Pumpe" };
-        (Kind::Pump, if number == "1" { title.into() } else { numbered(title) })
+        (Kind::Pump, if number == "1" { tr(title).into() } else { numbered(title) })
     } else if text.contains("cpu") {
         let is_second = text.contains("opt");
         (
             Kind::Cpu,
             if is_second {
-                "CPU-Lüfter 2".into()
+                format!("{} 2", tr("CPU-Lüfter"))
             } else if number == "1" {
-                "CPU-Lüfter".into()
+                tr("CPU-Lüfter").into()
             } else {
                 numbered("CPU-Lüfter")
             },
@@ -140,14 +141,19 @@ fn describe(name: &str) -> (Kind, String) {
     } else if is_one_of(&["chassis", "system", "case"]) {
         (Kind::Case, numbered("Gehäuse"))
     } else if is_one_of(&["chipset", "pch"]) {
-        (Kind::Case, "Chipsatz".into())
+        (Kind::Case, tr("Chipsatz").into())
     } else if is_one_of(&["vrm", "mos"]) {
         (Kind::Case, numbered("VRM-Lüfter"))
     } else if text.starts_with("fan") {
-        (Kind::Case, numbered("Lüfter"))
+        (Kind::Case, if number.is_empty() { one_fan().into() } else { fill("Lüfter {}", &[&number]) })
     } else {
         (Kind::Case, name.into())
     }
+}
+
+/// The German word is the same for all of them, so the table has only that one.
+pub fn one_fan() -> &'static str {
+    if is_english() { "Fan" } else { "Lüfter" }
 }
 
 /// This name, or with another number if it is taken.
@@ -215,7 +221,7 @@ impl Fans {
                 self.gpus.toggle(&id, GPU_FANS);
             }
             if self.gpus.contains(&id) {
-                self.add(&mut fans, &id, Kind::Gpu, "Grafikkarte".into(), gpu.fan);
+                self.add(&mut fans, &id, Kind::Gpu, tr("Grafikkarte").into(), gpu.fan);
             }
         }
         fans.sort_by_key(|fan| fan.kind);

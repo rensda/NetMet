@@ -7,6 +7,7 @@ use super::{Effect, Key, Page, State, automation};
 use crate::designs::Device;
 use crate::draw::{Artist, Image};
 use crate::history::{Excerpt, History};
+use crate::language::tr;
 use crate::look::{Choice, Design, Look, SETTINGS, TimeRange, Weight};
 use crate::overlay;
 use crate::sensors::{self, Service};
@@ -527,6 +528,7 @@ impl App {
             overlay_is_on: self.overlay.is_on,
             transparency: self.overlay.transparency,
             shortcut: self.shortcut_texts(&panel),
+            language: self.language,
             service: panel.service,
             starts_at_login: panel.starts_at_login,
             can_update: self.can_update,
@@ -551,10 +553,10 @@ impl App {
     fn shortcut_texts(&self, panel: &Panel) -> (String, String) {
         const PURPOSE: &str = "Schaltet das Overlay in allen Programmen ein und aus";
         if let Some(recorder) = &panel.recorder {
-            return (recorder.keys.clone().unwrap_or_else(|| "Tasten drücken …".into()), recorder.hint.clone());
+            return (recorder.keys.clone().unwrap_or_else(|| tr("Tasten drücken …").into()), recorder.hint.clone());
         }
         let detail = panel.shortcut_note.as_deref().unwrap_or(PURPOSE);
-        (self.hotkey.keys().unwrap_or_else(|| "Tastenkombination festlegen …".into()), detail.into())
+        (self.hotkey.keys().unwrap_or_else(|| tr("Tastenkombination festlegen …").into()), detail.into())
     }
 
     /// While the panel waits for new keys, it gets every key first. Returns whether the message is done.

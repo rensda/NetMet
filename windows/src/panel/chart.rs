@@ -5,6 +5,7 @@ use crate::canvas::Dash;
 use crate::designs::MINIMUM_DISK_SCALE;
 use crate::draw::MINIMUM_SCALE;
 use crate::history::{Excerpt, Sample};
+use crate::language::{fill, tr};
 use crate::look::TimeRange;
 use crate::measure::{BandwidthUnit, Formatter};
 
@@ -177,27 +178,27 @@ pub fn labels(shown: f64, is_mirrored: bool, formatter: &Formatter) -> [String; 
 
 /// The texts below the chart, at equal distances from left to right.
 pub fn times(range: TimeRange) -> Vec<String> {
-    let (count, step, unit) = match range {
-        TimeRange::One => (6, 10, "s"),
-        TimeRange::Five => (5, 1, "min"),
-        TimeRange::Fifteen => (5, 3, "min"),
-        TimeRange::Thirty => (6, 5, "min"),
-        TimeRange::Sixty => (6, 10, "min"),
+    let (count, step, text) = match range {
+        TimeRange::One => (6, 10, "vor {} s"),
+        TimeRange::Five => (5, 1, "vor {} min"),
+        TimeRange::Fifteen => (5, 3, "vor {} min"),
+        TimeRange::Thirty => (6, 5, "vor {} min"),
+        TimeRange::Sixty => (6, 10, "vor {} min"),
     };
-    (0..=count).rev().map(|index| if index == 0 { "jetzt".into() } else { format!("vor {} {unit}", index * step) }).collect()
+    (0..=count).rev().map(|index| if index == 0 { tr("jetzt").into() } else { fill(text, &[&(index * step)]) }).collect()
 }
 
 /// How long ago a point of the curves was.
 pub fn age_text(age: f64, range: TimeRange, formatter: &Formatter) -> String {
     if range == TimeRange::One {
-        return if age < 0.25 { "jetzt".into() } else { format!("vor {} s", number((age * 2.0).round() / 2.0, formatter)) };
+        return if age < 0.25 { tr("jetzt").into() } else { fill("vor {} s", &[&number((age * 2.0).round() / 2.0, formatter)]) };
     }
     let seconds = age.round() as u32;
     match (seconds / 60, seconds % 60) {
-        (0, 0) => "jetzt".into(),
-        (0, seconds) => format!("vor {seconds} s"),
-        (minutes, 0) => format!("vor {minutes} min"),
-        (minutes, seconds) => format!("vor {minutes} min {seconds} s"),
+        (0, 0) => tr("jetzt").into(),
+        (0, seconds) => fill("vor {} s", &[&seconds]),
+        (minutes, 0) => fill("vor {} min", &[&minutes]),
+        (minutes, seconds) => fill("vor {} min {} s", &[&minutes, &seconds]),
     }
 }
 

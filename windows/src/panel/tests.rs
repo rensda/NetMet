@@ -6,6 +6,7 @@ use crate::draw::{Artist, Image, Readings, tests::look};
 use crate::fans::Fan;
 use crate::gpu::Gpu;
 use crate::history::{Excerpt, GpuSample, History, Sample};
+use crate::language::{Language, tr};
 use crate::look::{self, Choice, Colors, CpuView, Design, Graph, Layout, Look, Refresh, Section, TimeRange, VideoMemoryUnit};
 use crate::measure::{BandwidthUnit, ByteCounters, Formatter, Memory, Power, Rate, TemperatureUnit};
 use crate::sensors::{Sensors, Service};
@@ -199,11 +200,12 @@ impl Fixture {
             letters: &self.letters,
             overlay_is_on: self.overlay_is_on,
             transparency: 30,
-            shortcut: self.shortcut.clone(),
+            shortcut: (tr(&self.shortcut.0).into(), tr(&self.shortcut.1).into()),
             service: self.service,
             starts_at_login: true,
             can_update: self.can_update,
             version: "1.2.0",
+            language: Language::Automatic,
             dark: self.dark,
         }
     }
@@ -269,6 +271,13 @@ fn has(scene: &Scene, key: &str) -> bool {
 
 #[test]
 fn everything_stays_inside_and_nothing_to_click_overlaps() {
+    for language in [Language::German, Language::English] {
+        language.apply();
+        check_places();
+    }
+}
+
+fn check_places() {
     let mut fixture = Fixture::new();
     for (power, frame) in [
         (None, STANDARD),
@@ -464,6 +473,7 @@ fn every_setting_can_be_reached() {
             all::<Refresh>("refresh"),
             all::<TimeRange>("range"),
             all::<CpuView>("view"),
+            all::<Language>("language"),
         ]
         .concat(),
     );
@@ -1399,6 +1409,99 @@ fn long_names_come_as_a_hint() {
     assert!(!is_shown(&scene) && is_shown(&fixture.scene(&state)));
 }
 
+// MARK: Languages
+
+/// Everything that can be read or heard, also as a hint.
+fn words(scene: &Scene) -> Vec<String> {
+    let marks = scene.marks.iter().filter_map(|mark| if let Mark::Text { text, .. } = mark { Some(text.clone()) } else { None });
+    let elements = scene.elements.iter().flat_map(|element| [Some(element.name.clone()), element.hint.clone()]).flatten();
+    marks.chain(elements).collect()
+}
+
+/// A text that is the same in both languages has probably been forgotten. Either it is missing in the table, or nobody asked it.
+#[test]
+fn everything_is_translated() {
+    const SAME: &str = "Design Icons Icon Graph Standard Orange Pink Indigo Overlay System Version Updates Upload Download Ethernet WLAN Tailscale \
+                        Intel Wi-Fi Controller Samsung SSD PRO Blue NVIDIA GeForce RTX CPU GPU RAM VRAM Mainboard Thread Minimum Maximum Min Max \
+                        Celsius Fahrenheit Serif Bahnschrift DIN Calibri Verdana Trebuchet MS Lucide Deutsch English Alt \
+                        kbit Mbit Gbit kB MB GB TB NetMet PawnIO";
+    let fixture = |change: fn(&mut Fixture)| {
+        let mut fixture = Fixture::new();
+        for (index, fan) in fixture.readings.fans.iter_mut().enumerate() {
+            // Otherwise it would be the name that the user has chosen.
+            fan.name = index.to_string();
+        }
+        change(&mut fixture);
+        fixture
+    };
+    let mut fixtures = vec![
+        fixture(|_| {}),
+        fixture(|fixture| {
+            fixture.service = Service::Outdated;
+            fixture.look.layout = Layout::Combined;
+            fixture.hidden_adapters = look::List(fixture.adapters.iter().map(|adapter| adapter.id.clone()).collect());
+            fixture.hidden_disks = look::List(fixture.disks.iter().map(|disk| disk.id.clone()).collect());
+            fixture.readings.hidden_fans = std::mem::take(&mut fixture.readings.fans);
+        }),
+        fixture(|fixture| {
+            fixture.service = Service::Missing;
+            fixture.readings.sensors = None;
+            fixture.cpu_view = CpuView::Cores;
+            fixture.readings.hidden_fans = fixture.readings.fans.split_off(3);
+            fixture.adapters.iter_mut().for_each(|adapter| adapter.is_connected = false);
+            fixture.disks.iter_mut().for_each(|disk| disk.name.clear());
+            fixture.letters.clear();
+        }),
+        fixture(|fixture| fixture.set_modules(&[Some(41.0), None, Some(42.0)])),
+        fixture(|fixture| {
+            fixture.set_modules(&[Some(41.0)]);
+            fixture.readings.sensors.as_mut().unwrap().board_sensor = Some("#1".into());
+            *fixture = Fixture {
+                look: fixture.look.clone(),
+                readings: std::mem::replace(&mut fixture.readings, Fixture::new().readings),
+                ..Fixture::new().with_cores(8)
+            };
+        }),
+        fixture(|fixture| fixture.readings.memory = None),
+    ];
+    for watts in [Some(1.0), Some(0.0), Some(-1.0), None] {
+        let mut fixture = fixture(|_| {});
+        fixture.readings.power = Some(Power::PluggedIn(watts));
+        fixtures.push(fixture);
+    }
+    let mut states: Vec<_> = PAGES.map(on).into();
+    states.extend([List::Unit, List::Range, List::Refresh].map(|list| State { list: Some(list), ..on(Page::Device(Device::Network)) }));
+    states.extend(PAGES.map(|page| State { mouse: Some((300.0, 300.0)), shows_hidden_fans: true, ..on(page) }));
+    for color in Colors::ALL {
+        states.push(State { hover: Some(format!("color:{}", color.1)), ..on(Page::Looks) });
+    }
+    states.push(State { rename: Some(Rename { id: "/fan/1".into(), name: "1".into(), is_old: true }), ..on(COOLING) });
+    let mut forgotten = std::collections::BTreeSet::new();
+    for fixture in &fixtures {
+        for state in &states {
+            let [german, english] = [Language::German, Language::English].map(|language| {
+                language.apply();
+                // Wide enough for all texts.
+                words(&fixture.scene_in(sized(1600.0, 1000.0), state))
+            });
+            assert_eq!(german.len(), english.len());
+            let is_known = |word: &str| {
+                word.chars().filter(|sign| sign.is_alphabetic()).count() < 2 || SAME.split_whitespace().any(|same| same == word)
+            };
+            let same = german.iter().zip(&english).filter(|(german, english)| german == english).map(|(text, _)| text);
+            // Words with digits are names of products.
+            forgotten.extend(
+                same.filter(|text| {
+                    let mut words = text.split(|sign: char| !sign.is_alphanumeric() && sign != '-');
+                    !words.all(|word| is_known(word) || word.contains(|sign: char| sign.is_ascii_digit()))
+                })
+                .cloned(),
+            );
+        }
+    }
+    assert!(forgotten.is_empty(), "{forgotten:#?}");
+}
+
 // MARK: Drawing
 
 struct Studio {
@@ -1443,9 +1546,12 @@ fn save(file: &str, (width, height): (usize, usize), pixels: &[u32]) {
 }
 
 /// Draws every page and the states that are hard to reach, dark on the left and light on the right. With NETMET_PANEL_FILE
-/// set, saves them as a BMP.
+/// set, saves them as a BMP, in English with NETMET_PANEL_LANGUAGE=english.
 #[test]
 fn every_page_can_be_drawn() {
+    if std::env::var("NETMET_PANEL_LANGUAGE").is_ok_and(|language| language == "english") {
+        Language::English.apply();
+    }
     let studio = Studio { artist: Artist::new().unwrap(), ruler: Ruler::default() };
     let mut scenes: Vec<(Box<dyn Fn(&mut Fixture)>, State)> = PAGES
         .into_iter()
@@ -1642,6 +1748,13 @@ fn a_line_break_in_a_name_does_not_stop_the_drawing() {
 
 #[test]
 fn long_values_do_not_run_into_anything() {
+    for language in [Language::German, Language::English] {
+        language.apply();
+        check_long_values();
+    }
+}
+
+fn check_long_values() {
     let studio = Studio { artist: Artist::new().unwrap(), ruler: Ruler::default() };
     let measure = |text: &str, size: f32, bold: bool| studio.ruler.width(&studio.artist, text, size, bold);
     let check = |fixture: &Fixture, state: &State| {
@@ -1659,6 +1772,9 @@ fn long_values_do_not_run_into_anything() {
             }
         }
     };
+    for page in PAGES {
+        check(&Fixture::new(), &on(page));
+    }
     for unit in BandwidthUnit::ALL.iter().map(|unit| unit.0) {
         for factor in [1.0, 100.0, 2500.0] {
             let mut fixture = Fixture::new();

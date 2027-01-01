@@ -5,6 +5,7 @@ use super::scene::*;
 use crate::Action;
 use crate::canvas::Dash;
 use crate::icons::{Icon, IconSet};
+use crate::language::tr;
 
 const DISABLED: f32 = 0.42;
 
@@ -126,9 +127,10 @@ impl<'a> Builder<'a> {
     }
 
     /// The title of a column or group, 20 high.
-    pub fn title(&mut self, text: &str, left: f32, top: f32) {
+    pub fn title(&mut self, german: &str, left: f32, top: f32) {
+        let text = tr(german);
         self.text(text, NORMAL, true, (left, baseline(top, 20.0, NORMAL)), self.colors.text);
-        self.info(&format!("title:{text}"), text, Area::new(left, top, self.width(text, NORMAL, true), 20.0));
+        self.info(&format!("title:{german}"), text, Area::new(left, top, self.width(text, NORMAL, true), 20.0));
     }
 
     // MARK: Elements
@@ -245,7 +247,7 @@ impl<'a> Builder<'a> {
 
     /// A name on the left and a small group on the right, in a line 32 high.
     pub fn group_row(&mut self, row: Area, name: &str, group: &'static str, fields: Vec<Field>) {
-        self.text(name, NORMAL, false, (row.left, baseline(row.top, 32.0, NORMAL)), self.colors.text);
+        self.text(tr(name), NORMAL, false, (row.left, baseline(row.top, 32.0, NORMAL)), self.colors.text);
         let widths = self.group_widths(&fields);
         let width = widths.iter().sum();
         self.group(Area::new(row.right - width, row.top + 3.0, width, 26.0), group, fields, &widths, true);
