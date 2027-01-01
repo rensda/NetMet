@@ -1915,9 +1915,10 @@ fn tools(b: &mut Builder, page: Page, is_pinned: bool, frame: &Frame) {
     let width = tool_width(b, QUIT);
     let area = Area::new(frame.width - BORDER - 12.0 - width, top + 9.0, width, 32.0);
     let (title, icon) = if frame.grip.is_some() { ("Maximieren", Icon::Maximize) } else { ("Wiederherstellen", Icon::Restore) };
-    let beside = Area { left: area.left - 8.0 - 32.0, right: area.left - 8.0, ..area };
+    // Close together, because there is little room at the smallest width.
+    let beside = Area { left: area.left - 4.0 - 32.0, right: area.left - 4.0, ..area };
     small_tool(b, "maximize", title, icon, beside, Act::Maximize, false);
-    let beside = Area { left: beside.left - 8.0 - 32.0, right: beside.left - 8.0, ..beside };
+    let beside = Area { left: beside.left - 2.0 - 32.0, right: beside.left - 2.0, ..beside };
     small_tool(b, "pin", "Immer geöffnet lassen", Icon::Pin, beside, Act::Pin, is_pinned).role = Role::Switch;
     tool(b, "quit", QUIT, Icon::Power, area, Act::Perform(Action::Quit), false);
 }
