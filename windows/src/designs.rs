@@ -830,7 +830,7 @@ mod tests {
 
     #[test]
     fn the_frame_rate_has_a_place_of_its_own() {
-        let mut readings = readings(None);
+        let mut readings = readings(Some(Power::OnBattery(Some(8.4))));
         for (rate, expected) in [(Some(143.7), "144FPS"), (None, "–FPS")] {
             readings.frame_rate = rate;
             for (design, _, title) in Design::ALL.iter().filter(|design| design.0 != Design::Text) {
