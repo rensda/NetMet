@@ -8,6 +8,7 @@ use windows_registry::CURRENT_USER;
 pub const SETTINGS: &str = r"Software\NetMet";
 const HIDDEN_SECTIONS: &str = "hiddenSections";
 const SHOWN_SECTIONS: &str = "shownSections";
+const SHOWN_FANS: &str = "shownFans";
 
 /// One of a fixed set of choices. The first one is the default.
 pub trait Choice: Copy + PartialEq + 'static {
@@ -382,11 +383,12 @@ pub enum Section {
     GpuTemperature,
     MemoryTemperature,
     BoardTemperature,
+    Fans,
     Power,
 }
 
 impl Section {
-    pub const ALL: [(Self, &'static str, &'static str); 11] = [
+    pub const ALL: [(Self, &'static str, &'static str); 12] = [
         (Self::Network, "network", "Bandbreite"),
         (Self::Disk, "disk", "Festplatte"),
         (Self::Cpu, "cpu", "CPU"),
@@ -397,6 +399,7 @@ impl Section {
         (Self::GpuTemperature, "gpuTemperature", "GPU-Temperatur"),
         (Self::MemoryTemperature, "memoryTemperature", "RAM-Temperatur"),
         (Self::BoardTemperature, "boardTemperature", "Mainboard-Temperatur"),
+        (Self::Fans, "fans", "Lüfter"),
         (Self::Power, "power", "Strom in Watt"),
     ];
 
@@ -421,6 +424,8 @@ pub struct Look {
     pub temperature: TemperatureUnit,
     pub video_memory: VideoMemoryUnit,
     pub sections: Vec<Section>,
+    /// The chosen fans, see `Readings::shown_fans`.
+    pub fans: List,
     pub order: Order,
 }
 
@@ -446,6 +451,7 @@ impl Look {
             temperature: TemperatureUnit::load(),
             video_memory: VideoMemoryUnit::load(),
             sections,
+            fans: List::load(SHOWN_FANS),
             order: Order::load(),
         }
     }
@@ -471,8 +477,36 @@ impl Look {
     }
 }
 
+impl Look {
+    /// Hides or shows a fan. `shown` are those that the taskbar shows now, `all` those of this device. With the last one, the
+    /// section goes as well.
+    pub fn toggle_fan(&mut self, id: &str, shown: &[String], all: &[String], present: &[Section]) {
+        let fans = self.fans_with(id, shown, all);
+        if let Some(fans) = &fans {
+            self.fans = fans.clone();
+            self.fans.save(SHOWN_FANS);
+        }
+        if self.shows(Section::Fans) != fans.is_some() {
+            self.toggle(Section::Fans, present);
+        }
+    }
+
+    /// The chosen fans after this one was switched, None if none of this device is left.
+    fn fans_with(&self, id: &str, shown: &[String], all: &[String]) -> Option<List> {
+        let mut chosen = shown.to_vec();
+        if chosen.iter().any(|other| other == id) {
+            chosen.retain(|other| other != id);
+        } else {
+            chosen.push(id.into());
+        }
+        // Those that are not there at the moment come back as they were.
+        let absent = self.fans.0.iter().filter(|other| !all.contains(other)).cloned();
+        (!chosen.is_empty()).then(|| List(chosen.into_iter().chain(absent).collect()))
+    }
+}
+
 /// A stored list. For adapters and disks it holds what the user unchecked, so that a newly connected one counts by default.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct List(pub Vec<String>);
 
 impl List {
@@ -510,6 +544,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fans_are_chosen_one_by_one() {
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let all = ids(&["pump", "cpu", "case"]);
+        let mut look = crate::draw::tests::look(vec![Section::Fans]);
+        look.fans = List(ids(&["case", "gone"]));
+        // This must not store anything, or NetMet on this device would change.
+        let after = |id: &str, shown: &[&str]| look.fans_with(id, &ids(shown), &all).map(|fans| fans.0);
+        assert_eq!(after("case", &[]), Some(ids(&["case", "gone"])));
+        assert_eq!(after("cpu", &["case"]), Some(ids(&["case", "cpu", "gone"])));
+        assert_eq!(after("case", &["case", "cpu"]), Some(ids(&["cpu", "gone"])));
+        assert_eq!(after("case", &["case"]), None, "the last one takes the section with it");
+    }
+
+    #[test]
     fn the_last_visible_section_stays_on() {
         let mut look = Look {
             design: Design::Tiles,
@@ -524,6 +572,7 @@ mod tests {
             temperature: TemperatureUnit::Celsius,
             video_memory: VideoMemoryUnit::Gigabytes,
             sections: vec![Section::Network, Section::Power],
+            fans: List::default(),
             order: Order::default(),
         };
         // Without a battery, power is on but not shown.

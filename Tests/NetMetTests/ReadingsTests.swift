@@ -16,7 +16,7 @@ final class ReadingsTests: XCTestCase {
     }
 
     private func texts(_ state: PanelState) -> [String] {
-        PanelDevice.allCases.filter { $0 != .network }.map { device in
+        PanelDevice.allCases.filter { $0 != .network && $0 != .cooling }.map { device in
             let lines = state.lines(of: device).map { [$0.name, $0.value?.text, $0.addition].compactMap { $0 }.joined(separator: " ") }
             return "\(device.title): " + lines.joined(separator: ", ")
         }

@@ -732,7 +732,7 @@ try {
         OpenPanel tab:cpu
         WaitFor 'The panel shows that the service is set up' 5 { (Item sensors) -and (IsOn (Item sensors)) }
         ClosePanel
-        # A virtual machine has no memory modules, so this takes the place of the service.
+        # A virtual machine has no memory modules and no fans, so this takes the place of the service.
         Stop-Service NetMetSensors
         [void](New-Item $values -Force)
         Set-ItemProperty $values Memory ([string[]]('413', '-', '380', '425')) -Type MultiString
@@ -744,7 +744,26 @@ try {
         Assert ((Item 'value:Riegel 2').Current.Name -match 'kein Messwert') 'A memory module without a sensor has none'
         Measured
         PanelScreenshot panel-memory-modules
+        $fans = "/lpc/test/fan/0`tAIO Pump`t2850", "/lpc/test/fan/1`tCPU Fan`t1180", "/lpc/test/fan/2`tSystem Fan #1`t-"
+        Set-ItemProperty $values Fans ([string[]]$fans) -Type MultiString
+        Measured
+        WaitFor 'The fans get a tab' 10 { Measured; Item tab:cooling }
+        ClickItem tab:cooling
+        WaitFor 'The panel shows the speed of every fan' 10 { Measured; (Item 'chart:/lpc/test/fan/0').Current.Name -match '2[.,]?850 U/min' }
+        Assert ((Item 'chart:/lpc/test/fan/2').Current.Name -match '–$') 'A fan without a value has a dash'
+        ClickItem 'fan:/lpc/test/fan/1'
+        WaitFor 'A fan can be shown in the taskbar' 5 { Measured; @(Value $settings shownFans) -contains '/lpc/test/fan/1' }
+        Measured
+        ClickItem rename
+        ClickItem 'rename:/lpc/test/fan/1'
+        WaitFor 'The name of a fan can be changed' 5 { Item new-name }
+        [Windows.Forms.SendKeys]::SendWait('Vorn{ENTER}')
+        WaitFor 'The fan has its new name' 5 { Measured; (Item 'chart:/lpc/test/fan/1').Current.Name -match '^Vorn: ' }
+        Assert ((Value $settings fanNames) -eq "/lpc/test/fan/1`tVorn") 'The new name is stored'
+        Measured
+        PanelScreenshot panel-fans
         ClosePanel
+        TaskbarScreenshot taskbar-fans
         Remove-Item $values -Recurse
         Start-Service NetMetSensors
         $version = Value $sensorEntry DisplayVersion

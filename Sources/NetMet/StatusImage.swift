@@ -1,7 +1,7 @@
 import AppKit
 import NetMetCore
 
-/// The menu bar image. `DesignImage` draws most designs. The text design is an optional graph, then up to six columns of one or two lines.
+/// The menu bar image. `DesignImage` draws most designs. The text design is an optional graph, then columns of one or two lines.
 struct StatusImage {
     var readings: Readings
     var sections = Set(Section.allCases)
@@ -19,11 +19,17 @@ struct StatusImage {
     var bandwidthUnit = BandwidthUnit.standard
     var temperatureUnit = TemperatureUnit.standard
     var videoMemoryUnit = VideoMemoryUnit.standard
+    var fans = FanSettings()
 
     static let height: CGFloat = 22
     private static let graphWidth: CGFloat = 36
     private static let gap: CGFloat = 5
     private static let columnGap: CGFloat = 9
+
+    /// What the display says about a fan that does not turn.
+    static let standstill = "steht"
+
+    var shownFans: [Fan] { fans.visible(readings.fans) }
 
     private var showsGraph: Bool { graph != .off && sections.contains(.network) }
 
@@ -41,7 +47,15 @@ struct StatusImage {
 
     /// The groups that `make` draws, from left to right.
     var slots: [SegmentSlot] {
-        design == .text ? placedColumns.map(\.slot) : DesignImage(look: self).slots
+        guard design == .text else { return DesignImage(look: self).slots }
+        // More than two fans have several columns, which move together.
+        return placedColumns.map(\.slot).reduce(into: []) { slots, slot in
+            if let last = slots.last, last.segments == slot.segments {
+                slots[slots.count - 1].width = slot.x + slot.width - last.x
+            } else {
+                slots.append(slot)
+            }
+        }
     }
 
     /// `x` and `width` are those of the text. The network column starts with the graph.
@@ -132,6 +146,16 @@ struct StatusImage {
         ]
         columns += pairs.compactMap { $0 }
 
+        if sections.contains(.fans) {
+            let fans = shownFans
+            for first in stride(from: 0, to: fans.count, by: 2) {
+                let pair = fans[first..<min(first + 2, fans.count)]
+                let lines = pair.enumerated().map { index, fan in
+                    Line(label: .text(Section.fans.title), text: speed(fan.rpm), name: self.fans.name(of: fan), color: index == 0 ? colors.secondary : colors.primary)
+                }
+                columns.append(Column(lines: lines, samples: speedSamples, isLarge: fans.count == 1, segments: [.fans]))
+            }
+        }
         if sections.contains(.power) {
             var lines = [Line(label: .symbol("bolt.fill"), text: watts(readings.power?.system), name: "Verbrauch", color: colors.secondary)]
             if let power = readings.power, power.isConnected {
@@ -160,6 +184,10 @@ struct StatusImage {
     private var temperatureSamples: [String] {
         let first = temperatureUnit == .celsius ? "1" : "2"
         return (0...9).map { "\(first)\($0)\($0) \(temperatureUnit.symbol)" }
+    }
+
+    private var speedSamples: [String] {
+        (1...9).map { RPMFormatter.string(Double($0 * 1111)) } + [Self.standstill, "– \(RPMFormatter.unit)"]
     }
 
     private var networkSamples: [String] {
@@ -203,6 +231,10 @@ struct StatusImage {
 
     func degrees(_ celsius: Double?) -> String {
         celsius.map { TemperatureFormatter.string($0, unit: temperatureUnit) } ?? "– \(temperatureUnit.symbol)"
+    }
+
+    func speed(_ rpm: Double?) -> String {
+        rpm.map { $0 < Fan.slowest ? Self.standstill : RPMFormatter.string($0) } ?? "– \(RPMFormatter.unit)"
     }
 
     func watts(_ value: Double?) -> String {

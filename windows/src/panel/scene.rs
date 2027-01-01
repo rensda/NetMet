@@ -283,6 +283,8 @@ pub enum List {
     Range,
     Refresh,
     Gpu,
+    /// The fans, to give one another name.
+    Fans,
 }
 
 /// Parts whose content can be higher than they are.
@@ -301,6 +303,8 @@ pub enum Act {
     Show(Page),
     Open(List),
     Gpu(Id),
+    /// Starts to change the name of a fan, which has this one.
+    Rename(String, String),
     /// Waits for new keys for the overlay.
     Record,
     /// Fills the screen, or goes back to the size before.

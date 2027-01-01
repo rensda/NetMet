@@ -59,6 +59,7 @@ final class PanelView: NSView {
         change(&state)
         // The selected tab can disappear, and lists can get shorter.
         if !state.devices.contains(state.device) { state.device = state.devices.first ?? .network }
+        if let id = state.renaming?.id, state.page != nil || state.device != .cooling || !state.readings.fans.contains(where: { $0.id == id }) { state.renaming = nil }
         let layout = state.layout
         state.sourceScroll = max(0, min(state.sourceScroll, layout.sourceScrollLimit))
         state.scroll = max(0, min(state.scroll, layout.scrollLimit))
@@ -90,6 +91,7 @@ final class PanelView: NSView {
         endDrag(isCancelled: true)
         resizing = nil
         recording = nil
+        finishRenaming()
         update { state in
             state.page = nil
             state.shortcutHint = nil
@@ -138,6 +140,7 @@ final class PanelView: NSView {
 
     private func perform(_ action: PanelAction) {
         recording = nil
+        finishRenaming()
         if state.shortcutHint != nil { update { $0.shortcutHint = nil } }
         switch action {
         case .show(let device):
@@ -159,7 +162,7 @@ final class PanelView: NSView {
             update { state in
                 state.list = state.list == list ? nil : list
                 state.mouse = nil
-                let selected = list.choices.firstIndex(where: state.settings.contains) ?? 0
+                let selected = state.entries(of: list).firstIndex(where: \.isOn) ?? 0
                 // With the mouse, the row below it gets marked.
                 state.hovered = state.showsFocus ? PanelScene.id(entry: selected) : nil
             }
@@ -168,6 +171,14 @@ final class PanelView: NSView {
                 if state.list != nil { state.hovered = nil }
                 state.list = nil
             }
+        case .editFanName(let id):
+            guard let fan = state.readings.fans.first(where: { $0.id == id }) else { break }
+            update { state in
+                state.list = nil
+                state.hovered = nil
+                state.mouse = nil
+                state.renaming = PanelState.Renaming(id: id, text: state.settings.fans.name(of: fan))
+            }
         case .toggleMaximized:
             resizing = nil
         default:
@@ -175,6 +186,10 @@ final class PanelView: NSView {
         }
         updateToolTips()
         onAction(action)
+        if case .editFanName = action {
+            if let field = item(PanelScene.nameField).map(element) { NSAccessibility.post(element: field, notification: .focusedUIElementChanged) }
+            return
+        }
         if let id = state.focused, let element = elements[id] {
             NSAccessibility.post(element: element, notification: .valueChanged)
         }
@@ -206,6 +221,9 @@ final class PanelView: NSView {
     override func mouseDown(with event: NSEvent) {
         let point = point(event)
         recording = nil
+        // A click into the field changes nothing.
+        if let field = item(PanelScene.nameField), self.edges(at: point).isEmpty, field.frame.contains(point), field.clip.contains(point) { return }
+        finishRenaming()
         let edges = edges(at: point)
         if !edges.isEmpty, let window { return startResizing(edges, of: window) }
         let hit = item(at: point)
@@ -402,6 +420,48 @@ final class PanelView: NSView {
         return true
     }
 
+    // MARK: Renaming
+
+    /// The key goes into the name of a fan. Returns whether one is being edited.
+    private func rename(_ event: NSEvent) -> Bool {
+        guard let renaming = state.renaming else { return false }
+        // What is typed replaces the selected old name.
+        var text = renaming.isOld ? "" : renaming.text
+        switch Int(event.keyCode) {
+        case kVK_Escape:
+            if !event.isARepeat { endRenaming() }
+            return true
+        case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab:
+            // The key that has chosen the fan can still be held.
+            if !event.isARepeat { finishRenaming() }
+            return true
+        case kVK_Delete:
+            if event.modifierFlags.contains(.command) { text = "" } else if !text.isEmpty { text.removeLast() }
+        default:
+            guard event.modifierFlags.isDisjoint(with: [.command, .control]) else { return true }
+            // Arrows and function keys have characters for private use.
+            let typed = (event.characters ?? "").unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) }
+            // A space at the start would vanish anyway.
+            guard !typed.isEmpty, !text.isEmpty || typed.first != " " else { return true }
+            text = String((text + String(String.UnicodeScalarView(typed))).prefix(FanSettings.maximumLength))
+        }
+        update { $0.renaming = PanelState.Renaming(id: renaming.id, text: text, isOld: false) }
+        if let field = item(PanelScene.nameField).map(element) { NSAccessibility.post(element: field, notification: .valueChanged) }
+        return true
+    }
+
+    /// Keeps what was typed.
+    private func finishRenaming() {
+        guard let renaming = state.renaming else { return }
+        endRenaming()
+        if !renaming.isOld { onAction(.renameFan(renaming.id, renaming.text)) }
+    }
+
+    private func endRenaming() {
+        update { $0.renaming = nil }
+        NSAccessibility.post(element: self, notification: .focusedUIElementChanged)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
         if record(event) { return true }
@@ -422,7 +482,7 @@ final class PanelView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if record(event) { return }
+        if record(event) || rename(event) { return }
         let code = Int(event.keyCode)
         // Held down, it would end one thing after the other, and then close the panel.
         if code == kVK_Escape {
@@ -471,7 +531,8 @@ final class PanelView: NSView {
 
     private func pressInList(_ code: Int) {
         guard let list = state.list else { return }
-        let count = list.choices.count
+        let entries = state.entries(of: list)
+        let count = entries.count
         let current = (0..<count).first { PanelScene.id(entry: $0) == state.hovered }
         switch code {
         case kVK_DownArrow: update { $0.hovered = PanelScene.id(entry: min((current ?? -1) + 1, count - 1)) }
@@ -479,7 +540,7 @@ final class PanelView: NSView {
         case kVK_Home: update { $0.hovered = PanelScene.id(entry: 0) }
         case kVK_End: update { $0.hovered = PanelScene.id(entry: count - 1) }
         case kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter:
-            if let current { perform(.choose(list.choices[current])) }
+            if let current { perform(entries[current].action) }
         case kVK_Tab: cancel()
         default: return
         }
@@ -529,7 +590,7 @@ final class PanelView: NSView {
         }
         // Tabs and tools never scroll.
         guard item.clip != .infinite else { return }
-        if item.id.hasPrefix("adapter.") || item.id.hasPrefix("disk."), let list = PanelScene.sourceList(state) {
+        if item.id.hasPrefix("adapter.") || item.id.hasPrefix("disk.") || item.id.hasPrefix("fan."), let list = PanelScene.sourceList(state) {
             update { $0.sourceScroll += distance(item.frame, in: list) }
         }
         guard let moved = self.item(item.id) else { return }
@@ -601,7 +662,12 @@ final class PanelView: NSView {
     }
 
     override var accessibilityFocusedUIElement: Any? {
-        item(state.list == nil ? state.focused : state.hovered).map(element) ?? self
+        item(focusedID).map(element) ?? self
+    }
+
+    /// What VoiceOver should read.
+    fileprivate var focusedID: String? {
+        state.renaming != nil ? PanelScene.nameField : state.list == nil ? state.focused : state.hovered
     }
 
     override func accessibilityHitTest(_ point: NSPoint) -> Any? {
@@ -654,6 +720,7 @@ private final class PanelElement: NSAccessibilityElement {
         case .slider: .slider
         case .menuItem: .menuItem
         case .text: .staticText
+        case .textField: .textField
         case .image: .image
         }
         setAccessibilityRole(role)
@@ -674,7 +741,7 @@ private final class PanelElement: NSAccessibilityElement {
             setAccessibilityLabel(item.label)
             setAccessibilityHelp(item.value)
             setAccessibilitySelected(item.isOn)
-        case .popUp, .slider, .image:
+        case .popUp, .slider, .image, .textField:
             setAccessibilityLabel(item.label)
             setAccessibilityValue(item.value)
         }
@@ -685,7 +752,7 @@ private final class PanelElement: NSAccessibilityElement {
         return window.convertToScreen(view.convert(item.frame.intersection(item.clip), to: nil))
     }
 
-    override func isAccessibilityFocused() -> Bool { item != nil && view?.state.focused == item?.id }
+    override func isAccessibilityFocused() -> Bool { item != nil && view?.focusedID == item?.id }
 
     override func accessibilityPerformPress() -> Bool {
         guard let view, let item else { return false }

@@ -13,6 +13,7 @@ pub use window::{Panel, open, register, toggle};
 
 use crate::Action;
 use crate::designs::Device;
+use crate::fans::LONGEST_NAME;
 use crate::gpu::Id;
 use crate::look::Weight;
 use crate::segments::Order;
@@ -56,8 +57,18 @@ pub struct State {
     pub weights: Vec<Weight>,
     /// The keyboard chooses the keys for the overlay instead of moving the focus. `Recorder` gets them before `key`.
     pub records: bool,
+    /// The keyboard writes the name of a fan.
+    pub rename: Option<Rename>,
     grab: Option<Grab>,
     moves: Vec<Move>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rename {
+    pub id: String,
+    pub name: String,
+    /// Nothing has been written yet. The first letter replaces the old name.
+    pub is_old: bool,
 }
 
 /// What the held mouse button does.
@@ -114,8 +125,9 @@ pub enum Key {
     Arrow(f32, f32),
     PageUp,
     PageDown,
-    /// Space bar or enter.
+    /// The space bar.
     Press,
+    Enter,
     Escape,
 }
 
@@ -138,6 +150,7 @@ impl State {
             shifts: Vec::new(),
             weights: Vec::new(),
             records: false,
+            rename: None,
             grab: None,
             moves: Vec::new(),
         }
@@ -225,6 +238,10 @@ impl State {
         self.shows_focus = false;
         self.shows_hint = false;
         self.records = false;
+        // A click beside the name stores it.
+        if self.rename.is_some() && scene.find(pages::NEW_NAME).is_none_or(|field| !field.area.contains(point)) {
+            return self.end_rename();
+        }
         if scene.list.is_some_and(|list| !list.contains(point)) {
             self.list = None;
             return Effect::Draw;
@@ -317,6 +334,16 @@ impl State {
     // MARK: Keyboard and screen readers
 
     pub fn key(&mut self, key: Key, scene: &Scene) -> Effect {
+        if self.rename.is_some() {
+            return match key {
+                Key::Escape => {
+                    self.rename = None;
+                    Effect::Draw
+                }
+                Key::Enter | Key::Tab { .. } => self.end_rename(),
+                _ => Effect::None,
+            };
+        }
         if key == Key::Escape {
             return if self.lifted.is_some() {
                 self.interrupt()
@@ -358,10 +385,42 @@ impl State {
                     self.focus = Some(next);
                 }
             }
-            Key::Press => return self.act(&element.act.clone()),
+            Key::Press | Key::Enter => return self.act(&element.act.clone()),
             Key::PageUp | Key::PageDown | Key::Escape => return Effect::Draw,
         }
         self.reveal(scene)
+    }
+
+    /// A character while the name of a fan is being changed.
+    pub fn write(&mut self, sign: char) -> Effect {
+        let Some(rename) = &mut self.rename else { return Effect::None };
+        let is_old = std::mem::take(&mut rename.is_old);
+        match sign {
+            '\u{8}' if is_old => rename.name.clear(),
+            '\u{8}' => {
+                rename.name.pop();
+            }
+            // The space bar may just have chosen the fan.
+            ' ' if is_old || rename.name.is_empty() => rename.is_old = is_old,
+            sign if sign.is_control() => rename.is_old = is_old,
+            sign => {
+                if is_old {
+                    rename.name.clear();
+                }
+                if rename.name.chars().count() < LONGEST_NAME {
+                    rename.name.push(sign);
+                }
+            }
+        }
+        Effect::Draw
+    }
+
+    /// Stores the name.
+    pub fn end_rename(&mut self) -> Effect {
+        match self.rename.take() {
+            Some(Rename { id, name, is_old: false }) => Effect::Perform(Action::RenameFan(id, name)),
+            _ => Effect::Draw,
+        }
     }
 
     /// Scrolls until the focused element can be seen.
@@ -406,6 +465,11 @@ impl State {
                 self.list = None;
                 self.focus = None;
             }
+            Act::Rename(id, name) => {
+                self.rename = Some(Rename { id: id.clone(), name: name.clone(), is_old: true });
+                self.list = None;
+                self.focus = None;
+            }
             Act::Record => self.records = true,
             Act::Maximize => return Effect::Maximize,
             Act::None | Act::Slide | Act::Scroll(..) => {}
@@ -420,6 +484,7 @@ impl State {
         }
         self.list = None;
         self.records = false;
+        self.rename = None;
         (self.page_scroll, self.column_scroll) = (0.0, 0.0);
     }
 

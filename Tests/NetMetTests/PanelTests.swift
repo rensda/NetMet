@@ -77,7 +77,8 @@ final class PanelSceneTests: XCTestCase {
         state.settings.refreshRate = .one
         state.settings.timeRange = .one
         state.settings.cpuView = .total
-        state.settings.sections = Set(Section.allCases).subtracting([.power])
+        state.settings.sections = Set(Section.allCases).subtracting([.power, .fans])
+        state.settings.fans = FanSettings()
         state.adapters = [PanelSource(id: "en0", name: "WLAN", detail: "en0"), PanelSource(id: "en5", name: "Thunderbolt Ethernet", detail: "en5")]
         state.disks = [PanelSource(id: "1", name: "APPLE SSD AP0512Z", detail: "Macintosh HD"), PanelSource(id: "2", name: "Samsung PSSD T7", detail: "Backup")]
         state.chip = "Apple M3 Pro"
@@ -88,10 +89,26 @@ final class PanelSceneTests: XCTestCase {
         return state
     }
 
+    /// The same on a Mac with fans. They follow the CPU, each a little faster than the one before.
+    static func withFans(_ count: Int, _ given: PanelState? = nil) -> PanelState {
+        var state = given ?? demo()
+        let samples = state.history.samples
+        state.history = PanelHistory()
+        for var sample in samples {
+            let base = 1180 + 9 * ((sample.cpuTemperature ?? 47) - 47) * 10
+            sample.fans = (0..<count).map { fan in fan == 1 && sample.time < 20 ? 0 : base + 420 * Double(fan) }
+            state.history.append(sample)
+        }
+        state.readings.fans = (0..<count).map { Fan(id: "F\($0)", name: count == 1 ? "Lüfter" : "Lüfter \($0 + 1)", rpm: state.history.samples.last?.fans[$0]) }
+        state.device = .cooling
+        state.settings.sections.insert(.fans)
+        return state
+    }
+
     private static func look(_ state: PanelState) -> StatusImage {
         let settings = state.settings
         return StatusImage(readings: state.readings, sections: settings.sections, order: state.order, design: settings.design, icons: settings.icons, layout: settings.layout,
-                           graph: settings.graph, colors: settings.colors, font: settings.font, size: settings.size, weight: settings.weight)
+                           graph: settings.graph, colors: settings.colors, font: settings.font, size: settings.size, weight: settings.weight, fans: settings.fans)
     }
 
     /// Everything that looks different, by the name of its picture.
@@ -107,7 +124,53 @@ final class PanelSceneTests: XCTestCase {
             }
             states.append((name, state))
         }
-        for device in PanelDevice.allCases { add(device.rawValue) { $0.device = device } }
+        for device in PanelDevice.allCases where device != .cooling { add(device.rawValue) { $0.device = device } }
+        add("cooling") { $0 = withFans(2, $0) }
+        add("cooling-one-fan") { $0 = withFans(1, $0) }
+        add("cooling-readout") {
+            $0 = withFans(2, $0)
+            $0.mouse = NSPoint(x: 300, y: 260)
+        }
+        add("cooling-rename") {
+            $0 = withFans(2, $0)
+            $0.settings.fans.names["F0"] = "Hinten links"
+            $0.renaming = PanelState.Renaming(id: "F0", text: "Hinten rechts unten im Mac", isOld: false)
+        }
+        add("cooling-list") {
+            $0 = withFans(2, $0)
+            $0.settings.fans.names["F0"] = "Hinten links"
+            $0.list = .fanNames
+            $0.hovered = PanelScene.id(entry: 1)
+        }
+        // The longest name, more fans than the list shows, no temperatures, and the last value of the display.
+        add("cooling-crowded") { state in
+            var bare = state
+            bare.history = PanelHistory()
+            for var sample in state.history.samples {
+                sample.cpuTemperature = nil
+                sample.gpuTemperature = nil
+                bare.history.append(sample)
+            }
+            state = withFans(4, bare)
+            state.settings.fans = FanSettings(names: ["F1": "Belkin mit 24 WWWWWWWWWW"], shown: ["F2"])
+            state.settings.sections = [.fans]
+            state.readings.fans[1].rpm = 0
+            state.readings.fans[2].rpm = nil
+            state.sourceScroll = 20
+        }
+        add("cooling-seven-tabs") { state in
+            state = withFans(2, state)
+            state.device = .disk
+            state.settings.temperatureUnit = .fahrenheit
+            state.settings.bandwidthUnit = .kilobits
+            state.readings.cpu = 1
+            state.readings.temperatures.cpu = 104
+            state.history.append(PanelSample(time: 61, network: Rate(download: 312_500_000, upload: 1), disk: Rate(download: 120_000_000, upload: 0), power: 99, fans: [4000, 0]))
+        }
+        add("system-fans") {
+            $0 = withFans(2, $0)
+            $0.page = .system
+        }
         for page in PanelPage.allCases { add(page.rawValue) { $0.page = page } }
         add("gpu-readout") {
             $0.device = .gpu
@@ -256,7 +319,7 @@ final class PanelSceneTests: XCTestCase {
 
     /// Only a few, because every picture goes through the log.
     private static func large() -> [(name: String, isDark: Bool, state: PanelState)] {
-        let wanted: [(String, Bool)] = [("network-crowded", false), ("cpu-cores", true), ("look", false), ("gpu", true)]
+        let wanted: [(String, Bool)] = [("network-crowded", false), ("cpu-cores", true), ("look", false), ("gpu", true), ("cooling", true)]
         return states().flatMap { name, state -> [(name: String, isDark: Bool, state: PanelState)] in
             guard let (_, isDark) = wanted.first(where: { $0.0 == name }) else { return [] }
             var state = state
@@ -310,7 +373,7 @@ final class PanelSceneTests: XCTestCase {
             let whole = NSRect(x: 1, y: 1, width: state.size.width - 2, height: state.size.height - 2)
             for run in canvas.runs {
                 // Only the adapter with the very long name may be shortened.
-                if run.isShortened { XCTAssertTrue(run.text.hasPrefix("Belkin"), "\(name): \(run.text)") }
+                if run.isShortened { XCTAssertTrue(run.text.hasPrefix("Belkin") || run.text.hasPrefix("Hinten"), "\(name): \(run.text)") }
                 // A list that is scrolled out of a low panel.
                 if run.clip.isNull { continue }
                 XCTAssertGreaterThanOrEqual(run.frame.minX, max(whole.minX, run.clip.minX), "\(name): \(run.text)")
@@ -332,8 +395,8 @@ final class PanelSceneTests: XCTestCase {
             let canvas = PanelCanvas(context: nil)
             PanelScene(state: state, canvas: canvas).draw()
             let item = canvas.items.first { $0.id == "extremes" }
-            // The charts of the cores have no such line.
-            if name.hasPrefix("network-empty") || state.showsCores {
+            // The charts of the cores and fans have no such line.
+            if name.hasPrefix("network-empty") || state.showsCores || state.device == .cooling {
                 XCTAssertNil(item, name)
                 continue
             }
@@ -593,7 +656,7 @@ final class PanelViewTests: XCTestCase {
         view.mouseDown(with: try mouse(.leftMouseDown, start))
         view.mouseDragged(with: try mouse(.leftMouseDragged, NSPoint(x: 40, y: start.y)))
         try press(kVK_Escape)
-        XCTAssertEqual(view.state.devices, PanelDevice.allCases)
+        XCTAssertEqual(view.state.devices, PanelDevice.allCases.filter { $0 != .cooling })
         XCTAssertEqual(actions.last, .setOrder(SegmentOrder(), isFinal: true))
         view.mouseUp(with: try mouse(.leftMouseUp, NSPoint(x: 40, y: start.y)))
         XCTAssertEqual(view.state.device, .network)
@@ -779,6 +842,72 @@ final class PanelViewTests: XCTestCase {
         XCTAssertEqual(view.state.recording, PanelState.Recording(keys: "⌃⌘K", hint: ShortcutRecording.hint))
         XCTAssertTrue(registration == nil, "the old shortcut would switch the overlay")
         return (shortcut, { registration != nil })
+    }
+
+    private func type(_ text: String) throws {
+        for character in text { view.keyDown(with: try key(kVK_ANSI_A, characters: String(character))) }
+    }
+
+    private func startRenaming(_ entry: Int = 0) throws {
+        try click("list.fanNames")
+        try click(PanelScene.id(entry: entry))
+        actions = []
+    }
+
+    func testAFanGetsANewName() throws {
+        view.update { $0 = PanelSceneTests.withFans(2) }
+        try startRenaming(1)
+        XCTAssertNil(view.state.list)
+        XCTAssertEqual(view.state.renaming, PanelState.Renaming(id: "F1", text: "Lüfter 2"))
+        // The old name is selected, so typing replaces it. A click into the field does no harm.
+        try type(" Hintten")
+        try click(PanelScene.nameField)
+        XCTAssertEqual(view.state.renaming?.text, "Hintten")
+        try press(kVK_Delete, kVK_Delete, kVK_Delete)
+        try type("en ü")
+        view.keyDown(with: try key(kVK_LeftArrow, characters: "\u{F702}"))
+        view.keyDown(with: try key(kVK_ANSI_A, .command, characters: "a"))
+        XCTAssertEqual(view.state.renaming?.text, "Hinten ü")
+        XCTAssertEqual(view.items.first { $0.id == PanelScene.nameField }?.value, "Hinten ü")
+        XCTAssertEqual(actions, [])
+        try press(kVK_Return)
+        XCTAssertNil(view.state.renaming)
+        XCTAssertEqual(actions, [.renameFan("F1", "Hinten ü")])
+    }
+
+    func testEscapeAndAnUntouchedNameChangeNothing() throws {
+        view.update { $0 = PanelSceneTests.withFans(2) }
+        try startRenaming()
+        try type("x")
+        try press(kVK_Escape)
+        XCTAssertNil(view.state.renaming)
+        view.keyDown(with: try key(kVK_Escape, isARepeat: true))
+        XCTAssertEqual(closed, 0)
+        try startRenaming()
+        try press(kVK_Return)
+        XCTAssertNil(view.state.renaming)
+        XCTAssertEqual(actions, [])
+    }
+
+    func testAClickElsewhereKeepsTheName() throws {
+        view.update { $0 = PanelSceneTests.withFans(2) }
+        try startRenaming()
+        try type(String(repeating: "x", count: 30))
+        try click("tab.cpu")
+        XCTAssertEqual(actions, [.renameFan("F0", String(repeating: "x", count: 24)), .show(.cpu)])
+        // Nothing left means the original name.
+        try click("tab.cooling")
+        try startRenaming()
+        try press(kVK_Delete)
+        XCTAssertEqual(view.state.renaming, PanelState.Renaming(id: "F0", text: "", isOld: false))
+        view.reset()
+        XCTAssertEqual(actions, [.renameFan("F0", "")])
+    }
+
+    func testFansHaveSwitches() throws {
+        view.update { $0 = PanelSceneTests.withFans(3) }
+        try click("fan.F2")
+        XCTAssertEqual(actions, [.toggleFan("F2")])
     }
 
     func testAShortcutBeingRecordedGetsAllKeys() throws {

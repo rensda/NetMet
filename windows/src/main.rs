@@ -4,6 +4,7 @@
 mod canvas;
 mod designs;
 mod draw;
+mod fans;
 mod gpu;
 mod history;
 mod icons;
@@ -21,6 +22,7 @@ mod taskbar;
 mod update;
 
 use draw::{Artist, Loads, Readings};
+use fans::{Fans, Kind};
 use gpu::GpuReader;
 use history::{GpuSample, History, Sample};
 use icons::IconSet;
@@ -59,7 +61,7 @@ const FIRST_TIMER: usize = 2;
 const HIDDEN_ADAPTERS: &str = "hiddenAdapters";
 const HIDDEN_DISKS: &str = "hiddenDisks";
 /// In seconds, while no one looks at the temperature of the graphics cards.
-const GPU_TEMPERATURE_INTERVAL: f64 = 5.0;
+const GPU_INTERVAL: f64 = 5.0;
 
 struct App {
     window: HWND,
@@ -89,14 +91,15 @@ struct App {
     /// Whether the cores in Windows are threads, several for each real core.
     has_threads: bool,
     gpu_reader: GpuReader,
+    fans: Fans,
     readings: Readings,
     /// The last hour of every device, also of those that the taskbar does not show.
     past: History,
     /// As of the last refresh.
     adapters: Vec<sources::Adapter>,
     disks: Vec<sources::Disk>,
-    /// When the temperature of the graphics cards was read.
-    last_gpu_temperature: f64,
+    /// When the temperature and the fan of the graphics cards were read.
+    last_gpu_reading: f64,
     panel: Option<Panel>,
     /// Where the groups in the taskbar are.
     slots: Vec<Slot>,
@@ -109,6 +112,9 @@ enum Action {
     Adapter(String),
     Disk(String),
     Section(Section),
+    Fan(String),
+    /// With its new name.
+    RenameFan(String, String),
     ResetOrder,
     Design(Design),
     IconSet(IconSet),
@@ -200,6 +206,7 @@ fn main() -> Result<()> {
             core_meter: CoreMeter::default(),
             has_threads: sources::has_threads(),
             gpu_reader: GpuReader::default(),
+            fans: Fans::load(),
             readings: Readings {
                 history: RateHistory::new(refresh.seconds()),
                 disk: RateHistory::new(refresh.seconds()),
@@ -210,12 +217,13 @@ fn main() -> Result<()> {
                 has_gpu_temperature: false,
                 sensors: None,
                 power: None,
+                fans: Vec::new(),
                 loads: Loads::default(),
             },
             past: History::default(),
             adapters: Vec::new(),
             disks: Vec::new(),
-            last_gpu_temperature: f64::MIN,
+            last_gpu_reading: f64::MIN,
             panel: None,
             slots: Vec::new(),
             drag: None,
@@ -406,34 +414,41 @@ impl App {
         self.readings.memory = sources::memory();
         self.readings.power = sources::power();
         let before = std::mem::replace(&mut self.readings.gpus, self.gpu_reader.read(time));
-        if self.wants_gpu_temperature(time) {
-            self.last_gpu_temperature = time;
-            self.read_gpu_temperatures();
-        } else if time - self.last_gpu_temperature <= GPU_TEMPERATURE_INTERVAL + self.refresh.seconds() {
+        if self.wants_gpu_sensors(time) {
+            self.last_gpu_reading = time;
+            self.read_gpu_sensors();
+        } else if time - self.last_gpu_reading <= GPU_INTERVAL + self.refresh.seconds() {
             // Not asked again yet.
             for gpu in &mut self.readings.gpus {
-                gpu.temperature = before.iter().find(|other| other.id == gpu.id).and_then(|gpu| gpu.temperature);
+                let before = before.iter().find(|other| other.id == gpu.id);
+                (gpu.temperature, gpu.fan) = before.map_or((None, None), |gpu| (gpu.temperature, gpu.fan));
             }
         }
-        self.readings.remember_loads();
         self.readings.sensors = sensors::read(self.readings.sensors.as_ref());
+        self.find_fans();
+        self.readings.remember_loads();
         self.remember(time, cores);
         self.draw();
         self.look_for_panel();
         self.draw_panel();
     }
 
-    /// The graphics driver has to be asked for this one, which can take a while and wakes up a card that sleeps. So while
-    /// nobody looks at it, the history gets a value only now and then, and none on battery.
-    fn wants_gpu_temperature(&self, time: f64) -> bool {
+    fn find_fans(&mut self) {
+        self.readings.fans = self.fans.read(self.readings.sensors.as_ref(), &self.readings.gpus);
+    }
+
+    /// The graphics driver has to be asked for these, which can take a while and wakes up a card that sleeps. So while
+    /// nobody looks at them, the history gets a value only now and then, and none on battery.
+    fn wants_gpu_sensors(&self, time: f64) -> bool {
         self.look.shows(Section::GpuTemperature)
+            || self.look.shows(Section::Fans) && self.readings.shown_fans(&self.look).iter().any(|fan| fan.kind == Kind::Gpu)
             || self.panel.is_some()
-            || time - self.last_gpu_temperature >= GPU_TEMPERATURE_INTERVAL && !matches!(self.readings.power, Some(Power::OnBattery(_)))
+            || time - self.last_gpu_reading >= GPU_INTERVAL && !matches!(self.readings.power, Some(Power::OnBattery(_)))
     }
 
     /// Adds the newest values to the last hour that the panel shows.
     fn remember(&mut self, time: f64, cores: Vec<f32>) {
-        let Readings { history, disk, cpu, memory, gpus, sensors, power, .. } = &self.readings;
+        let Readings { history, disk, cpu, memory, gpus, sensors, power, fans, .. } = &self.readings;
         let gpus = gpus.iter().map(|gpu| GpuSample {
             id: gpu.id,
             load: gpu.load,
@@ -451,6 +466,8 @@ impl App {
             cpu: *cpu,
             cores,
             cpu_temperature: sensors.as_ref().and_then(|sensors| sensors.cpu),
+            board_temperature: sensors.as_ref().and_then(|sensors| sensors.board),
+            fans: self.fans.speeds(fans).into_iter().map(|speed| speed.map_or(f32::NAN, |speed| speed as f32)).collect(),
             memory: memory.map(|memory| memory.share()),
             modules: sensors.iter().flat_map(|sensors| &sensors.memory).map(|celsius| celsius.map(|celsius| celsius as f32)).collect(),
             gpus: gpus.collect(),
@@ -461,8 +478,8 @@ impl App {
         });
     }
 
-    fn read_gpu_temperatures(&mut self) {
-        self.gpu_reader.read_temperatures(&mut self.readings.gpus);
+    fn read_gpu_sensors(&mut self) {
+        self.gpu_reader.read_sensors(&mut self.readings.gpus);
         self.readings.has_gpu_temperature = self.readings.gpus.first().is_some_and(|gpu| self.gpu_reader.has_thermometer(gpu));
     }
 
@@ -584,8 +601,19 @@ impl App {
                 self.look.toggle(section, &self.present_sections());
                 // Otherwise it would only show up with the next refresh.
                 if self.look.shows(Section::GpuTemperature) {
-                    self.read_gpu_temperatures();
+                    self.read_gpu_sensors();
                 }
+            }
+            Action::Fan(id) => {
+                let ids = |fans: Vec<&fans::Fan>| fans.into_iter().map(|fan| fan.id.clone()).collect::<Vec<_>>();
+                let shown = if self.look.shows(Section::Fans) { ids(self.readings.shown_fans(&self.look)) } else { Vec::new() };
+                let all = ids(self.readings.fans.iter().collect());
+                let present = self.present_sections();
+                self.look.toggle_fan(&id, &shown, &all, &present);
+            }
+            Action::RenameFan(id, name) => {
+                self.fans.rename(&id, &name);
+                self.find_fans();
             }
             Action::ResetOrder => {
                 self.look.order = Order::default();

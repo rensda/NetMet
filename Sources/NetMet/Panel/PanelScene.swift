@@ -19,12 +19,38 @@ struct PanelScene {
     let state: PanelState
     let canvas: PanelCanvas
     let layout: PanelLayout
+    /// How much smaller titles and icons on the tabs are.
+    private let tabScale: CGFloat
 
     init(state: PanelState, canvas: PanelCanvas) {
         self.state = state
         self.canvas = canvas
         layout = state.layout
+        tabScale = Self.tabScale(state)
     }
+
+    /// Up to six tabs always have enough space. With more, all get smaller together until the longest title fits.
+    static func tabScale(_ state: PanelState) -> CGFloat {
+        let devices = state.devices
+        guard devices.count > 6 else { return 1 }
+        // Bold, so that nothing changes with the selection.
+        func isTooWide(_ scale: CGFloat) -> Bool {
+            let font = tabFont(scale, isBold: true)
+            return devices.enumerated().contains { index, device in
+                21 * scale + PanelCanvas.width(device.title, font) > state.layout.tabFrame(index, of: devices.count).width - 2 * tabPadding(devices.count)
+            }
+        }
+        var scale: CGFloat = 1
+        while scale > 0.5, isTooWide(scale) { scale -= 0.02 }
+        return scale
+    }
+
+    private static func tabFont(_ scale: CGFloat, isBold: Bool) -> NSFont {
+        guard scale < 1 else { return isBold ? PanelFont.bold : PanelFont.text }
+        return .monospacedDigitSystemFont(ofSize: 13 * scale, weight: isBold ? .semibold : .regular)
+    }
+
+    private static func tabPadding(_ count: Int) -> CGFloat { count > 6 ? 8 : count > 5 ? 10 : 12 }
 
     func draw() {
         let outside = NSRect(origin: .zero, size: state.size)
@@ -73,7 +99,7 @@ struct PanelScene {
     }
 
     private func focusRing() {
-        guard state.showsFocus, state.list == nil, let item = canvas.items.last(where: { $0.id == state.focused }) else { return }
+        guard state.showsFocus, state.list == nil, state.renaming == nil, let item = canvas.items.last(where: { $0.id == state.focused }) else { return }
         canvas.shifted(visible: item.clip == .infinite ? nil : item.clip) {
             // Tabs and tools fill their place, so the ring goes inside there.
             let frame = item.role == .tab ? (item.focusFrame ?? item.frame).insetBy(dx: 5, dy: 5) : (item.focusFrame ?? item.frame)
@@ -142,15 +168,16 @@ struct PanelScene {
 
     private func tab(_ device: PanelDevice, in frame: NSRect, isSelected: Bool) {
         let color = PanelColor.device(device)
-        let left = frame.minX + (state.devices.count > 5 ? 10 : 12)
+        let left = frame.minX + Self.tabPadding(state.devices.count)
         let width = frame.maxX - (left - frame.minX) - left
         let isHovered = state.hovered == Self.id(device) || state.drag?.device == device
         canvas.icon(.grip, NSRect(x: (frame.midX - 7).rounded(), y: frame.minY + 3, width: 14, height: 14),
                     PanelColor.dim.withAlphaComponent(isHovered ? 1 : 0.75), lineWidth: 2)
-        canvas.icon(device.icon, NSRect(x: left, y: frame.minY + 17, width: 16, height: 16), color)
-        let nameFont = isSelected ? PanelFont.bold : PanelFont.text
-        canvas.text(device.title, x: left + 21, baseline: PanelFont.baseline(nameFont, top: frame.minY + 16, height: 18), nameFont,
-                    isSelected ? PanelColor.text : PanelColor.dim, limit: width - 21)
+        let size = 16 * tabScale
+        canvas.icon(device.icon, NSRect(x: left, y: frame.minY + 25 - size / 2, width: size, height: size), color)
+        let nameFont = Self.tabFont(tabScale, isBold: isSelected)
+        canvas.text(device.title, x: left + 21 * tabScale, baseline: PanelFont.baseline(nameFont, top: frame.minY + 16, height: 18), nameFont,
+                    isSelected ? PanelColor.text : PanelColor.dim, limit: width - 21 * tabScale)
         values(state.summary(of: device), x: left, top: frame.minY + 36, width: width)
         canvas.shifted(x: left, y: frame.minY + 60) { miniature(device, color, width: width) }
     }
@@ -170,6 +197,11 @@ struct PanelScene {
                 .monospacedDigitSystemFont(ofSize: floor(font.pointSize * scale * 10) / 10, weight: weight)
             }
             fonts = (smaller(fonts.number, .semibold), smaller(fonts.unit, .regular))
+            // The space between the values stays, and small fonts are a little wider than their size says.
+            while state.devices.count > 6, fonts.unit.pointSize > 4, total(fonts.number, fonts.unit) > width {
+                fonts = (.monospacedDigitSystemFont(ofSize: fonts.number.pointSize - 0.2, weight: .semibold),
+                         .monospacedDigitSystemFont(ofSize: fonts.unit.pointSize - 0.2, weight: .regular))
+            }
         }
         var x = x
         for value in values {
@@ -242,6 +274,7 @@ struct PanelScene {
         dropDown(.timeRange, range.name, right: rangeRight, y: 13, icon: .history)
         dropDown(.refreshRate, rate.name, right: layout.width - Self.margin, y: 13, icon: .timer)
         if state.showsCores { return cores() }
+        if state.device == .cooling { return cooling() }
         canvas.shifted(y: Self.headHeight) { plot() }
     }
 
@@ -266,12 +299,13 @@ struct PanelScene {
     /// Where the grid of the chart is, in the coordinates of the panel.
     static func grid(_ state: PanelState) -> NSRect? {
         guard state.page == nil else { return nil }
-        if state.showsCores { return PanelCores.frame(in: state.layout).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
+        if state.showsCores || state.device == .cooling { return PanelCores.frame(in: state.layout).offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll) }
         return PanelPlot(hasRightAxis: PanelChart(state.device, state).right != nil, layout: state.layout).frame.offsetBy(dx: 1, dy: 1 + tabHeight - state.scroll + headHeight)
     }
 
     /// Where the names of the curves should be, see `PanelState.labels`.
     static func labels(_ state: PanelState) -> [CGFloat] {
+        guard state.device != .cooling else { return [] }
         let chart = PanelChart(state.device, state)
         let widths = chart.series.map { PanelCanvas.width($0.label, PanelFont.small) }
         return PanelPlot(hasRightAxis: chart.right != nil, range: state.history.range, layout: state.layout)
@@ -478,8 +512,8 @@ struct PanelScene {
 
     private func list() {
         guard let list = state.list, let anchor = canvas.items.first(where: { $0.id == "list.\(list.rawValue)" })?.frame.offsetBy(dx: -1, dy: -1) else { return }
-        let choices = list.choices
-        let size = NSSize(width: list.width, height: 10 + 24 * CGFloat(choices.count))
+        let entries = state.entries(of: list)
+        let size = NSSize(width: list.width, height: 10 + 24 * CGFloat(entries.count))
         let panelHeight = state.size.height - 2
         // Below the text if there is enough space, otherwise above it.
         let below = anchor.maxY + 4
@@ -490,18 +524,23 @@ struct PanelScene {
             canvas.fill(frame, PanelColor.list, radius: 8)
             canvas.border(frame, PanelColor.listBorder, radius: 8)
         }
-        for (index, choice) in choices.enumerated() {
+        for (index, entry) in entries.enumerated() {
             let row = NSRect(x: frame.minX + 5, y: frame.minY + 5 + 24 * CGFloat(index), width: size.width - 10, height: 24)
             let id = Self.id(entry: index)
-            let isOn = state.settings.contains(choice)
             if state.hovered == id { canvas.fill(row, PanelColor.listHover, radius: 4) }
-            if isOn { canvas.icon(.check, NSRect(x: row.minX + 8, y: row.minY + 4, width: 16, height: 16), PanelColor.accent, lineWidth: 2) }
+            let mark = NSRect(x: row.minX + 8, y: row.minY + 4, width: 16, height: 16)
+            if list == .fanNames {
+                canvas.icon(.fan, mark, PanelColor.device(.cooling))
+            } else if entry.isOn {
+                canvas.icon(.check, mark, PanelColor.accent, lineWidth: 2)
+            }
             let baseline = PanelFont.baseline(PanelFont.text, top: row.minY, height: row.height)
-            canvas.text(choice.name, x: row.minX + 32, baseline: baseline, PanelFont.text, PanelColor.text)
-            if let detail = choice.detail {
+            let detailWidth = entry.detail.map { PanelCanvas.width($0, PanelFont.small) + 8 } ?? 0
+            canvas.text(entry.name, x: row.minX + 32, baseline: baseline, PanelFont.text, PanelColor.text, limit: row.maxX - 10 - detailWidth - row.minX - 32)
+            if let detail = entry.detail {
                 canvas.text(detail, x: row.maxX - 10, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right)
             }
-            canvas.add(PanelItem(id: id, role: .menuItem, frame: row, label: choice.title, action: .choose(choice), isOn: isOn))
+            canvas.add(PanelItem(id: id, role: .menuItem, frame: row, label: entry.title, action: entry.action, isOn: entry.isOn))
         }
     }
 }

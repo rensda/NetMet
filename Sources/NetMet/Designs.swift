@@ -49,7 +49,7 @@ extension DesignImage {
     }
 
     enum Device {
-        case network, disk, cpu, gpu, memory
+        case network, disk, cpu, gpu, memory, cooling
 
         static let colors: [Device: NSColor] = [
             .network: .adapting(light: 0x007D8A, dark: 0x3FD9E0),
@@ -57,6 +57,7 @@ extension DesignImage {
             .cpu: .adapting(light: 0x0067C0, dark: 0x4CC2FF),
             .gpu: .adapting(light: 0x0F7B0F, dark: 0x5FD97A),
             .memory: .adapting(light: 0x8A2BC2, dark: 0xC896FF),
+            .cooling: .adapting(light: 0xC2255C, dark: 0xFF8FB8),
         ]
     }
 
@@ -85,7 +86,7 @@ extension DesignImage {
     // MARK: Groups
 
     var groups: [Group] {
-        look.order.sorted([network, disk, cpu, gpu, memory, power].compactMap { $0 }) { [$0.segment] }
+        look.order.sorted([network, disk, cpu, gpu, memory, fans, power].compactMap { $0 }) { [$0.segment] }
     }
 
     private func shows(_ section: Section) -> Bool { look.sections.contains(section) }
@@ -229,6 +230,20 @@ extension DesignImage {
         return Group(.memory, content, color: color(.memory), curve: look.readings.loads.memory.values, loads: [Load(share: share, isProcessor: false)])
     }
 
+    /// A single one has a large icon like the other devices. Of several, each has a small one, with two below each other.
+    private var fans: Group? {
+        guard shows(.fans) else { return nil }
+        let fans = look.shownFans
+        guard let first = fans.first else { return nil }
+        let speeds = look.readings.loads.fans[first.id] ?? []
+        let scale = PanelAxis.speed(peak: speeds.max() ?? 0)
+        let values = fans.map { Element.value(speedValue($0.rpm, icon: look.design == .iconsAbove || fans.count == 1 ? nil : .fan)) }
+        let columns = stride(from: 0, to: values.count, by: 2).map { Element.column(Array(values[$0..<min($0 + 2, values.count)]), isCentered: false) }
+        let content: Element = look.design == .iconsAbove ? above(.fan, .cooling, .row(values, gap: 2 * Self.cellGap))
+            : .row((fans.count == 1 ? [icon(.fan, .cooling)] : []) + columns, gap: fans.count == 1 ? Self.iconGap : 2 * Self.cellGap)
+        return Group(.fans, content, color: color(.cooling), curve: speeds.map { $0 / scale })
+    }
+
     private var power: Group? {
         guard shows(.power) else { return nil }
         func watts(_ icon: Icon, _ watts: Double?) -> Element {
@@ -276,6 +291,18 @@ extension DesignImage {
         var value = value(look.degrees(celsius), units: ["°"])
         value.unit = "°"
         value.color = Self.color(celsius: celsius)
+        return value
+    }
+
+    /// Every digit, because not every font has digits of equal width.
+    private static let speedSamples = (1...9).map { String(RPMFormatter.string(Double($0 * 1111)).dropLast(RPMFormatter.unit.count + 1)) } + [StatusImage.standstill]
+
+    /// The design with the shortest units has no space for this one.
+    private func speedValue(_ rpm: Double?, icon: Icon?) -> Value {
+        let units = look.design == .iconsAbove ? [] : [RPMFormatter.unit]
+        var value = value(look.speed(rpm), icon: icon, units: units)
+        if units.isEmpty || value.number == StatusImage.standstill { value.unit = "" }
+        value.samples = Self.speedSamples
         return value
     }
 

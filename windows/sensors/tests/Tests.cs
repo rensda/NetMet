@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 
 static class Tests {
@@ -25,6 +26,12 @@ static class Tests {
         ExpectMemory("", []);
         ExpectMemory("413", [new("DIMM #1", 41.3125), limit]);
         ExpectMemory("380 - - 425", [new("DIMM #0", 38), limit], None, [limit, new("DIMM #2", 0)], [new("DIMM #3", 42.5)]);
+        // A fan counts once it has turned. Then it may stand still or report nothing, and keeps its place.
+        HashSet<string> turned = [];
+        FanReading Fan(string id, double? speed) => new(id, "CPU Fan", speed);
+        ExpectFans("/fan/1 1180", turned, Fan("/fan/0", 0), Fan("/fan/1", 1180.4), Fan("/fan/2", null));
+        ExpectFans("/fan/0 640, /fan/1 0", turned, Fan("/fan/0", 640), Fan("/fan/1", 0), Fan("/fan/2", 0));
+        ExpectFans("/fan/0 -, /fan/1 -", turned, Fan("/fan/0", null), Fan("/fan/1", 65535));
         Errors();
         Console.WriteLine("All checks passed.");
     }
@@ -35,6 +42,11 @@ static class Tests {
 
     static void ExpectMemory(string expected, params Reading[][] modules) {
         var actual = string.Join(" ", Choice.Memory(modules));
+        if (expected != actual) throw new Exception($"Expected {expected}, got {actual}");
+    }
+
+    static void ExpectFans(string expected, HashSet<string> turned, params FanReading[] fans) {
+        var actual = string.Join(", ", Choice.Fans(fans, turned).Select(text => text.Split('\t')).Select(parts => $"{parts[0]} {parts[2]}"));
         if (expected != actual) throw new Exception($"Expected {expected}, got {actual}");
     }
 

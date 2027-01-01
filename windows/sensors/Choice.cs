@@ -6,6 +6,9 @@ using System.Linq;
 /// A temperature sensor. If `IsCertain` is false, its name does not say what it measures.
 sealed record Reading(string Name, double Celsius, bool IsCertain = true);
 
+/// A fan or a pump. `Id` stays the same after a restart. Without a speed it reports nothing.
+sealed record FanReading(string Id, string Name, double? Speed);
+
 /// Picks the right sensor. The names are those of LibreHardwareMonitor, which knows many mainboards but not all.
 static class Choice {
     // From the best to the worst. Intel, AMD Ryzen, older AMD.
@@ -31,6 +34,15 @@ static class Choice {
         var reading = readings.FirstOrDefault(reading => reading.Name.StartsWith("DIMM #", StringComparison.Ordinal) && IsPlausible(reading));
         return reading == null ? "-" : Math.Round(reading.Celsius * 10).ToString(CultureInfo.InvariantCulture);
     }).ToArray();
+
+    /// One text per fan: identifier, name and revolutions per minute, separated by tabs, with a dash instead of a missing speed.
+    /// A connector without a fan reports 0, like a fan that stands still. So only those count that have turned before.
+    public static string[] Fans(IEnumerable<FanReading> fans, ISet<string> turned) => fans.Select(fan => {
+        var speed = fan.Speed is >= 0 and < 30_000 ? fan.Speed : null;
+        if (speed > 0) turned.Add(fan.Id);
+        var text = speed is double value ? Math.Round(value).ToString(CultureInfo.InvariantCulture) : "-";
+        return (fan.Id, Text: $"{fan.Id}\t{fan.Name}\t{text}");
+    }).Where(fan => turned.Contains(fan.Id)).Select(fan => fan.Text).ToArray();
 
     static Reading? First(IReadOnlyList<Reading> readings, string[] names) =>
         names.Select(name => readings.FirstOrDefault(reading => reading.Name == name && IsPlausible(reading))).FirstOrDefault(reading => reading != null);

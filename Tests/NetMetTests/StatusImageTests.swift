@@ -547,7 +547,15 @@ final class StatusImageTests: XCTestCase {
         images += [ColorScheme.blue, .blueOrange, .tealPink].map { image(everything, design: .tiles, colors: $0) }
         images += FontSize.allCases.map { image(everything, design: .tiles, size: $0) }
         images += FontStyle.allCases.map { image(everything, design: .tiles, font: $0, size: .large) }
-        images += Section.allCases.map { image([$0], design: .tiles) }
+        images += Section.allCases.filter { $0 != .fans }.map { image([$0], design: .tiles) }
+        var fans = readings()
+        fans.fans = [Fan(id: "F0", name: "Lüfter 1", rpm: 1180), Fan(id: "F1", name: "Lüfter 2", rpm: 0.4), Fan(id: "F2", name: "Lüfter 3", rpm: 2850)]
+        fans.loads.fans["F0"] = (0..<60).map { 1180 + 300 * sin(Double($0) / 9) }
+        for design in Design.allCases {
+            for shown in [["F0"], [], ["F0", "F1", "F2"]] {
+                images.append(StatusImage(readings: fans, sections: [.cpu, .fans], design: design, fans: FanSettings(shown: shown)).make())
+            }
+        }
         images.append(image([.network, .cpu, .memory, .power], design: .tiles))
         var hot = readings()
         hot.temperatures = Temperatures(cpu: 93, gpu: 84)
