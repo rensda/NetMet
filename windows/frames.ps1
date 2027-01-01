@@ -1,5 +1,5 @@
 # A window that draws about 50 frames per second with Direct3D 11, for the test of the frame rate. It needs no graphics card.
-Add-Type -ReferencedAssemblies System.Windows.Forms, System.Windows.Forms.Primitives, System.Drawing.Primitives, System.ComponentModel.Primitives, System.Threading.Thread, System.Diagnostics.Process, System.Runtime.InteropServices @'
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Windows.Forms.Primitives, System.Drawing.Primitives, System.ComponentModel.Primitives, System.Threading, System.Threading.Thread, System.Runtime.InteropServices, System.Runtime.Extensions @'
 using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
