@@ -451,7 +451,9 @@ try {
     }
     Start-Process $exe
     WaitFor 'Opening NetMet again opens the panel' 10 { PanelIsOpen }
-    Assert (@(Get-Process NetMet).Count -eq 1 -and (Get-Process NetMet).Id -eq $id) 'The second NetMet has quit'
+    # It asks for the panel first and quits after that.
+    WaitFor 'The second NetMet has quit' 5 { @(Get-Process NetMet).Count -eq 1 }
+    Assert ((Get-Process NetMet).Id -eq $id) 'The first NetMet kept running'
 
     Step 'Keyboard'
     WaitFor 'The panel is in front' 5 { [Test.Native]::GetForegroundWindow() -eq (Panel) }
