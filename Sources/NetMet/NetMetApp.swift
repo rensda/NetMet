@@ -245,7 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         dialog.begin { [weak self] response in
             guard response == .OK, let url = dialog.url, let self else { return }
             let settings = FanSettings(defaults: .standard)
-            let drives = readings.drives.enumerated().map { diskNames[$1.id]?.product ?? "Laufwerk \($0 + 1)" }
+            let drives = readings.drives.enumerated().map { self.diskNames[$1.id]?.product ?? "Laufwerk \($0 + 1)" }
             let text = longHistory.csv(fans: readings.fans.map(settings.name), drives: drives, adapters: adapterNames, locale: .current, timeZone: .current)
             do {
                 try Data(text.utf8).write(to: url, options: .atomic)
