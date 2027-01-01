@@ -217,6 +217,44 @@ impl Power {
     }
 }
 
+/// How worn the battery is and how long it lasts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Battery {
+    /// What it can still hold compared to when it was new, from 0 to 1.
+    pub health: Option<f64>,
+    pub cycles: Option<u32>,
+    /// None while plugged in, and while Windows does not know it yet.
+    pub minutes_left: Option<u32>,
+}
+
+/// What a battery says about itself. Some devices have two of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pack {
+    /// Usually in milliwatt-hours.
+    pub designed: u32,
+    pub full: u32,
+    pub cycles: u32,
+}
+
+impl Battery {
+    /// `seconds_left` as Windows estimates it.
+    pub fn new(packs: &[Pack], plugged_in: bool, seconds_left: u32) -> Self {
+        // BATTERY_UNKNOWN_CAPACITY and BATTERY_UNKNOWN_TIME.
+        const UNKNOWN: u32 = u32::MAX;
+        let is_known = |capacity: u32| capacity != 0 && capacity != UNKNOWN;
+        let known = packs.iter().filter(|pack| is_known(pack.designed) && is_known(pack.full));
+        let (full, designed) =
+            known.fold((0.0, 0.0), |(full, designed), pack| (full + f64::from(pack.full), designed + f64::from(pack.designed)));
+        Self {
+            // A new battery often holds a little more than promised.
+            health: (designed > 0.0).then(|| (full / designed).min(1.0)),
+            // 0 means that the battery does not count.
+            cycles: packs.iter().map(|pack| pack.cycles).filter(|cycles| ![0, UNKNOWN].contains(cycles)).max(),
+            minutes_left: (!plugged_in && ![0, UNKNOWN].contains(&seconds_left)).then_some(seconds_left / 60),
+        }
+    }
+}
+
 /// Writes numbers with the decimal separator set in Windows.
 #[derive(Clone)]
 pub struct Formatter {
@@ -303,6 +341,11 @@ impl Formatter {
             gigabytes => format!("{} TB", self.number(gigabytes / 1e3, if gigabytes >= 99_950.0 { 0 } else { 1 })),
         }
     }
+}
+
+/// Hours and minutes, for example "3:42 Std.".
+pub fn duration(minutes: u32) -> String {
+    format!("{}:{:02} Std.", minutes / 60, minutes % 60)
 }
 
 pub fn percent(share: f64) -> String {
@@ -514,6 +557,29 @@ mod tests {
         assert_eq!(Power::new(true, 36_000), Power::PluggedIn(Some(36.0)));
         assert_eq!(Power::new(true, -5_000), Power::PluggedIn(Some(-5.0)));
         assert_eq!(Power::new(true, i32::MIN), Power::PluggedIn(None));
+    }
+
+    #[test]
+    fn a_battery_wears_out() {
+        let pack = |designed, full, cycles| Pack { designed, full, cycles };
+        let battery = |packs: &[Pack]| Battery::new(packs, true, u32::MAX);
+        let worn = |health, cycles| Battery { health, cycles, minutes_left: None };
+        assert_eq!(battery(&[pack(50_000, 46_000, 212)]), worn(Some(0.92), Some(212)));
+        assert_eq!(battery(&[pack(50_000, 51_500, 3)]), worn(Some(1.0), Some(3)));
+        // Two batteries count by their size.
+        assert_eq!(battery(&[pack(20_000, 10_000, 400), pack(60_000, 50_000, 90)]), worn(Some(0.75), Some(400)));
+        // What a battery does not know.
+        assert_eq!(battery(&[pack(0, 46_000, 0)]), worn(None, None));
+        assert_eq!(battery(&[pack(50_000, u32::MAX, 7)]), worn(None, Some(7)));
+        assert_eq!(battery(&[]), worn(None, None));
+    }
+
+    #[test]
+    fn the_time_left_only_counts_on_battery() {
+        let minutes = |plugged_in, seconds| Battery::new(&[], plugged_in, seconds).minutes_left;
+        assert_eq!(minutes(false, 13_350), Some(222));
+        assert_eq!([minutes(true, 13_350), minutes(false, u32::MAX), minutes(false, 0)], [None; 3]);
+        assert_eq!([0, 59, 60, 222, 1_205].map(duration), ["0:00 Std.", "0:59 Std.", "1:00 Std.", "3:42 Std.", "20:05 Std."]);
     }
 
     #[test]

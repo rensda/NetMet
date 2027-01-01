@@ -55,7 +55,8 @@ final class PanelSceneTests: XCTestCase {
         }
         state.readings = Readings(cpu: 0.08, memory: MemoryUsage(used: UInt64(7.7 * gigabyte), total: UInt64(18 * gigabyte)),
                                   gpu: GPUReading(load: 0.01, memory: MemoryUsage(used: UInt64(2.9 * gigabyte), total: UInt64(18 * gigabyte))),
-                                  temperatures: Temperatures(cpu: 54, gpu: 45), power: PowerReading(system: 8.4, input: 45.2, battery: 36.8, adapterRating: 96, isConnected: true))
+                                  temperatures: Temperatures(cpu: 54, gpu: 45), power: PowerReading(system: 8.4, input: 45.2, battery: 36.8, adapterRating: 96, isConnected: true,
+                                                                                                     condition: BatteryReading(wear: BatteryWear(capacity: 0.92, cycles: 212), time: .untilFull(74))))
         for second in 0..<60 {
             state.readings.history.append(state.history.samples[second + 1].network ?? .zero)
             state.readings.diskHistory.append(state.history.samples[second + 1].disk ?? .zero)
