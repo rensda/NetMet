@@ -452,6 +452,7 @@ impl App {
             cores,
             cpu_temperature: sensors.as_ref().and_then(|sensors| sensors.cpu),
             memory: memory.map(|memory| memory.share()),
+            modules: sensors.iter().flat_map(|sensors| &sensors.memory).map(|celsius| celsius.map(|celsius| celsius as f32)).collect(),
             gpus: gpus.collect(),
             power: match power {
                 Some(Power::OnBattery(watts) | Power::PluggedIn(watts)) => watts.map(f64::abs),
