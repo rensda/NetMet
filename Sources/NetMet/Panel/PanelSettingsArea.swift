@@ -116,8 +116,8 @@ extension PanelScene {
 
     // MARK: Switches
 
-    /// Reacts to a click anywhere in the row. If there is not enough space, `detail` goes first.
-    private func switchRow(id: String, _ title: String, detail: String? = nil, isOn: Bool, isEnabled: Bool = true, action: PanelAction, x: CGFloat, y: CGFloat, width: CGFloat) {
+    /// Reacts to a click anywhere in the row. If there is not enough space, `detail` goes first. `label` is for VoiceOver, if the title alone is not clear.
+    private func switchRow(id: String, _ title: String, detail: String? = nil, label: String? = nil, isOn: Bool, isEnabled: Bool = true, action: PanelAction, x: CGFloat, y: CGFloat, width: CGFloat) {
         let limit = width - 34 - 8
         let baseline = PanelFont.baseline(PanelFont.text, top: y, height: Self.rowHeight)
         let nameWidth = PanelCanvas.width(title, PanelFont.text)
@@ -129,7 +129,7 @@ extension PanelScene {
         }
         let whole = detail.map { "\(title) (\($0))" } ?? title
         let isComplete = nameWidth <= limit && (detail == nil || showsDetail)
-        canvas.add(PanelItem(id: id, role: .toggle, frame: NSRect(x: x, y: y, width: width, height: Self.rowHeight), label: whole, action: action, isEnabled: isEnabled,
+        canvas.add(PanelItem(id: id, role: .toggle, frame: NSRect(x: x, y: y, width: width, height: Self.rowHeight), label: label ?? whole, action: action, isEnabled: isEnabled,
                              isOn: isOn, focusFrame: NSRect(x: x + width - 34, y: y + 4, width: 34, height: 20), focusRadius: 10, help: isComplete ? nil : whole))
     }
 
@@ -146,6 +146,11 @@ extension PanelScene {
     func sectionSwitch(_ section: Section, title: String? = nil, x: CGFloat, y: CGFloat, width: CGFloat) {
         switchRow(id: "section.\(section.rawValue)", title.map { tr($0) } ?? section.title, isOn: state.settings.sections.contains(section), isEnabled: state.canToggle(section),
                   action: .toggleSection(section), x: x, y: y, width: width)
+    }
+
+    func overlaySwitch(_ section: Section, x: CGFloat, y: CGFloat, width: CGFloat) {
+        switchRow(id: "overlaySection.\(section.rawValue)", section.title, label: tr("{} im Overlay", section.title), isOn: state.overlaySections.contains(section),
+                  isEnabled: state.canToggleInOverlay(section), action: .toggleOverlaySection(section), x: x, y: y, width: width)
     }
 
     /// Leaves out what this Mac does not report, unless it is switched on.

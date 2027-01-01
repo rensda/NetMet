@@ -15,6 +15,48 @@ final class OverlayTests: XCTestCase {
         return Overlay(defaults: defaults)
     }
 
+    private var stored: UserDefaults? { UserDefaults(suiteName: "OverlayTests") }
+
+    func testShowsTheValuesOfTheMenuBarUntilSomeAreChosen() throws {
+        let overlay = try makeOverlay()
+        XCTAssertFalse(overlay.hasOwnSections)
+        XCTAssertEqual(overlay.sections(), [.network, .cpu, .memory, .power])
+        Section.toggle(.gpu, in: try XCTUnwrap(stored))
+        XCTAssertEqual(overlay.sections(), [.network, .cpu, .memory, .gpu, .power])
+    }
+
+    func testItsOwnValuesAndThoseOfTheMenuBarAreIndependent() throws {
+        let overlay = try makeOverlay()
+        let defaults = try XCTUnwrap(stored)
+        overlay.toggle(.gpu)
+        overlay.toggle(.network)
+        XCTAssertTrue(overlay.hasOwnSections)
+        XCTAssertEqual(overlay.sections(), [.cpu, .memory, .gpu, .power])
+        XCTAssertEqual(defaults.stringArray(forKey: "overlaySections"), ["cpu", "memory", "gpu", "power"])
+        XCTAssertEqual(Section.visible(in: defaults), [.network, .cpu, .memory, .power])
+        Section.toggle(.cpu, in: defaults)
+        XCTAssertEqual(overlay.sections(), [.cpu, .memory, .gpu, .power])
+
+        overlay.followMenuBar()
+        XCTAssertFalse(overlay.hasOwnSections)
+        XCTAssertEqual(overlay.sections(), [.network, .memory, .power])
+    }
+
+    func testItsLastValueStaysOn() throws {
+        let overlay = try makeOverlay()
+        for section in [Section.network, .cpu, .memory, .power] { overlay.toggle(section) }
+        XCTAssertEqual(overlay.sections(), [.power])
+    }
+
+    func testFansOnlyCountOnAMacThatHasSome() throws {
+        let overlay = try makeOverlay()
+        stored?.set(["fans", "future"], forKey: "overlaySections")
+        XCTAssertEqual(overlay.sections(), [.fans])
+        XCTAssertEqual(overlay.sections(hasFans: false), [.network])
+        overlay.toggle(.network, hasFans: false)
+        XCTAssertEqual(overlay.sections(hasFans: false), [.network], "the last one")
+    }
+
     func testStartsAtTheTopOfTheMainScreen() {
         XCTAssertEqual(Overlay.frame(size: size, origin: nil, screens: [main, left]), NSRect(x: 570, y: 826, width: 300, height: 30))
     }

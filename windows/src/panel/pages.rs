@@ -108,6 +108,10 @@ pub struct Facts<'a> {
     /// The letters of the drives with the number of their disk.
     pub letters: &'a [(u32, char)],
     pub overlay_is_on: bool,
+    /// Like `look`, but with the sections of the overlay.
+    pub overlay_look: &'a Look,
+    /// Whether these were chosen for the overlay. Otherwise they are those of the taskbar.
+    pub overlay_has_choice: bool,
     pub transparency: u32,
     /// The keys that switch the overlay, as the text of a button, and what is below the name of that setting.
     pub shortcut: (String, String),
@@ -357,7 +361,7 @@ pub fn scene(facts: &Facts, state: &State, frame: Frame, measure: Measure) -> Sc
         Page::Device(device) => device_page(b, facts, device, scroll, frame.extra()),
         Page::Looks => looks_page(b, facts),
         Page::Units => units_page(b, facts),
-        Page::Overlay => overlay_page(b, facts),
+        Page::Overlay => overlay_page(b, facts, frame.extra()),
         Page::System => system_page(b, facts),
     });
     if b.scene.page_overflow > 0.0 {
@@ -1200,7 +1204,7 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
     }
 
     let in_taskbar = if facts.look.shows(Section::Fans) { readings.shown_fans(facts.look) } else { Vec::new() };
-    let is_only = is_last(facts, Section::Fans);
+    let is_only = is_last(facts, facts.look, Section::Fans);
     b.scene.column_overflow = overflow;
     b.scene.column = lines;
     let content = |b: &mut Builder| {
@@ -1905,16 +1909,19 @@ fn value_row<'b>(b: &'b mut Builder, row: Area, unit_width: f32, (name, title): 
     b.info(&format!("value:{name}"), &spoken, row)
 }
 
-/// Whether it is the only visible part of the display. It stays on, or there would be nothing left to click in the taskbar.
-fn is_last(facts: &Facts, section: Section) -> bool {
-    !Section::ALL.iter().any(|(other, ..)| *other != section && facts.look.shows(*other) && facts.readings.has(*other))
+/// Whether it is the only visible part of the display. It stays on, or there would be nothing left to click.
+fn is_last(facts: &Facts, look: &Look, section: Section) -> bool {
+    !Section::ALL.iter().any(|(other, ..)| *other != section && look.shows(*other) && facts.readings.has(*other))
 }
 
 fn section_switch(b: &mut Builder, facts: &Facts, row: Area, section: Section, title: &str) {
     let on = facts.look.shows(section);
-    let is_last = on && is_last(facts, section);
-    let name = Section::ALL.iter().find(|other| other.0 == section).map_or("", |other| other.1);
-    b.switch(row, &format!("section:{name}"), (tr(title), ""), on, !is_last, Action::Section(section));
+    let is_last = on && is_last(facts, facts.look, section);
+    b.switch(row, &format!("section:{}", section_name(section)), (tr(title), ""), on, !is_last, Action::Section(section));
+}
+
+fn section_name(section: Section) -> &'static str {
+    Section::ALL.iter().find(|other| other.0 == section).map_or("", |other| other.1)
 }
 
 fn section_title(section: Section) -> &'static str {
@@ -2187,7 +2194,7 @@ fn switch_setting(b: &mut Builder, top: f32, name: &str, key: &str, on: bool, ac
     b.switch(row, key, (tr(name), ""), on, true, action);
 }
 
-fn overlay_page(b: &mut Builder, facts: &Facts) {
+fn overlay_page(b: &mut Builder, facts: &Facts, extra: f32) {
     let colors = b.colors;
     let mut top = page_head(b, "Overlay", "");
     switch_setting(b, top, "Immer im Vordergrund anzeigen", "overlay", facts.overlay_is_on, Action::Overlay);
@@ -2203,17 +2210,65 @@ fn overlay_page(b: &mut Builder, facts: &Facts) {
     }
     top += 60.0 + 20.0;
 
-    b.title("Vorschau", b.left, top);
-    let area = Area::new(b.left, top + 24.0, b.right - b.left, 168.0);
+    top = overlay_sections(b, facts, top) + 12.0;
+    let area = Area { left: b.left, top, right: b.right, bottom: (PAGE_TOP + PAGE - 10.0 + extra).min(top + 168.0) };
     let stretch = area.width() / (WIDTH - 2.0 * LEFT);
     // A document with the overlay on top of it.
     b.block(area, 5.0, 0xE9EDF1);
     for (index, width) in [210.0, 520.0, 488.0, 540.0, 300.0, 512.0, 534.0, 440.0, 498.0, 526.0, 320.0].into_iter().enumerate() {
         let (height, color) = if index == 0 { (7.0, 0x5E6A76) } else { (4.0, 0xAAB4BE) };
-        b.block(Area::new(area.left + 24.0, area.top + 16.0 + 13.0 * index as f32, width * stretch, height), 2.0, color);
+        let line = Area::new(area.left + 24.0, area.top + 16.0 + 13.0 * index as f32, width * stretch, height);
+        if line.bottom <= area.bottom - 8.0 {
+            b.block(line, 2.0, color);
+        }
     }
     b.picture(Picture::Overlay, area, crate::overlay::opacity(facts.transparency));
     b.frame(area.grown(1.0), 6.0, 1.0, colors.border);
+}
+
+/// What the overlay shows. Returns where the switches end.
+fn overlay_sections(b: &mut Builder, facts: &Facts, top: f32) -> f32 {
+    const HEIGHT: f32 = 28.0;
+    /// The switch with the space before it, see `Builder::switch`.
+    const SWITCH: f32 = 50.0;
+    const GAP: f32 = 24.0;
+    use Section::*;
+    b.title("Werte im Overlay", b.left, top);
+    if facts.overlay_has_choice {
+        let text = tr("Wie in der Taskleiste");
+        let width = b.width(text, SMALL, false) + 12.0;
+        let area = Area::new(b.right + 6.0 - width, top, width, 20.0);
+        b.hover("follow-taskbar", area);
+        b.centered(text, SMALL, false, area, b.colors.accent);
+        b.element("follow-taskbar", tr("Werte wie in der Taskleiste"), Role::Button, area, Act::Perform(Action::FollowTaskbar));
+    } else {
+        b.text_to(tr("wie in der Taskleiste"), SMALL, false, (b.right, baseline(top, 20.0, SMALL)), b.colors.dim);
+    }
+
+    let columns = [
+        [Network, Disk, Memory, MemoryTemperature],
+        [Cpu, CpuTemperature, PackageTemperature, Fans],
+        [Gpu, GpuTemperature, VideoMemory, Power],
+    ];
+    // Long names get more space than short ones.
+    let widths = columns.map(|sections| {
+        sections.map(|section| b.width(tr(section_title(section)), NORMAL, false)).into_iter().fold(0.0, f32::max) + SWITCH
+    });
+    let rest = (b.right - b.left - 2.0 * GAP - widths.iter().sum::<f32>()) / 3.0;
+    let (mut left, mut count) = (b.left, 0);
+    for (sections, width) in columns.iter().zip(widths) {
+        let present = sections.iter().filter(|section| facts.readings.has(**section));
+        for (index, section) in present.enumerate() {
+            let row = Area::new(left, top + 24.0 + HEIGHT * index as f32, width + rest, HEIGHT);
+            let (title, on) = (tr(section_title(*section)), facts.overlay_look.shows(*section));
+            let enabled = !(on && is_last(facts, facts.overlay_look, *section));
+            let key = format!("overlay-section:{}", section_name(*section));
+            b.switch(row, &key, (title, ""), on, enabled, Action::OverlaySection(*section)).name = fill("{} im Overlay", &[&title]);
+            count = count.max(index + 1);
+        }
+        left += width + rest + GAP;
+    }
+    top + 24.0 + HEIGHT * count as f32
 }
 
 fn transparency(b: &mut Builder, facts: &Facts, top: f32) {

@@ -270,9 +270,39 @@ extension PanelScene {
                       button: state.shortcut ?? "Tastenkombination festlegen …", action: .chooseShortcut)
         }
 
-        let top = Self.rowTop(3) + 20
-        heading("Vorschau", x: Self.margin, y: top)
-        preview(NSRect(x: Self.margin, y: top + 24, width: layout.pageWidth, height: 168))
+        let bottom = overlayValues(top: Self.rowTop(3) + 20)
+        preview(NSRect(x: Self.margin, y: bottom + 12, width: layout.pageWidth, height: min(168, layout.bodyHeight - 10 - bottom - 12)))
+    }
+
+    /// The ID of the link that makes the overlay follow the menu bar again.
+    static let resetOverlaySections = "resetOverlaySections"
+
+    /// The switches for the values of the overlay. Returns where they end.
+    private func overlayValues(top: CGFloat) -> CGFloat {
+        heading("Werte im Overlay", x: Self.margin, y: top)
+        let right = Self.margin + layout.pageWidth
+        let baseline = PanelFont.baseline(PanelFont.small, top: top, height: 20)
+        if state.hasOwnOverlaySections {
+            let id = Self.resetOverlaySections
+            let text = tr("Wie in der Menüleiste")
+            let width = PanelCanvas.width(text, PanelFont.small)
+            let frame = NSRect(x: right - width - 6, y: top, width: width + 12, height: 20)
+            if state.hovered == id { canvas.fill(frame, state.pressed == id ? PanelColor.pressed : PanelColor.hover, radius: 4) }
+            canvas.text(text, x: right, baseline: baseline, PanelFont.small, PanelColor.accent, align: .right)
+            canvas.add(PanelItem(id: id, role: .button, frame: frame, label: tr("Werte wie in der Menüleiste"), action: .resetOverlaySections))
+        } else {
+            canvas.text(tr("wie in der Menüleiste"), x: right, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right)
+        }
+
+        let fans: [Section] = state.availableFans.isEmpty ? [] : [.fans]
+        let columns: [[Section]] = [[.network, .disk, .memory, .power], [.cpu, .cpuTemperature] + fans, [.gpu, .gpuTemperature, .videoMemory]]
+        for (index, sections) in columns.enumerated() {
+            let column = layout.pageColumn(index, of: columns.count, gap: 24, in: layout.pageWidth)
+            for (row, section) in sections.enumerated() {
+                overlaySwitch(section, x: Self.margin + column.x, y: top + 24 + Self.rowHeight * CGFloat(row), width: column.width)
+            }
+        }
+        return top + 24 + Self.rowHeight * CGFloat(columns.map(\.count).max() ?? 0)
     }
 
     /// The overlay in front of a document.
@@ -289,7 +319,7 @@ extension PanelScene {
             }
             guard let display = state.display else { return }
             let whole = NSSize(width: display.size.width + 2 * Overlay.padding.width, height: display.size.height + 2 * Overlay.padding.height)
-            let scale = min(1, (frame.width - 32) / whole.width)
+            let scale = min(1, (frame.width - 32) / whole.width, (frame.height - 16) / whole.height)
             let window = NSRect(x: frame.midX - whole.width * scale / 2, y: frame.midY - whole.height * scale / 2, width: whole.width * scale, height: whole.height * scale)
             canvas.faded(1 - state.transparency) {
                 canvas.fill(window, Overlay.background, radius: Overlay.radius * scale)

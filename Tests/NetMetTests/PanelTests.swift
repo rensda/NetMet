@@ -83,6 +83,7 @@ final class PanelSceneTests: XCTestCase {
         state.settings.language = .automatic
         state.settings.sections = Set(Section.allCases).subtracting([.power, .fans])
         state.settings.fans = FanSettings()
+        state.overlaySections = state.settings.sections
         state.adapters = [PanelSource(id: "en0", name: "WLAN", detail: "en0"), PanelSource(id: "en5", name: "Thunderbolt Ethernet", detail: "en5")]
         state.disks = [PanelSource(id: "1", name: "APPLE SSD AP0512Z", detail: "Macintosh HD"), PanelSource(id: "2", name: "Samsung PSSD T7", detail: "Backup")]
         state.chip = "Apple M3 Pro"
@@ -107,6 +108,7 @@ final class PanelSceneTests: XCTestCase {
         state.device = .cooling
         state.settings.fans.shown = ["F0", "F1"]
         state.settings.sections.insert(.fans)
+        state.overlaySections.insert(.fans)
         return state
     }
 
@@ -165,7 +167,9 @@ final class PanelSceneTests: XCTestCase {
             change(&state)
             if state.page == .look { state.previews = DesignPreview.images(look: look(state)) }
             if state.page == .overlay {
-                let image = look(state).make()
+                var overlay = look(state)
+                overlay.sections = state.overlaySections
+                let image = overlay.make()
                 state.display = image.isTemplate ? DesignPreview.tinted(image) : image
             }
             states.append((name, state))
@@ -417,6 +421,12 @@ final class PanelSceneTests: XCTestCase {
         add("overlay-recording") { state in
             state.page = .overlay
             state.recording = PanelState.Recording(keys: "⌃⌘", hint: ShortcutRecording.hint)
+        }
+        add("overlay-own") { state in
+            state = withFans(2, state)
+            state.page = .overlay
+            state.overlaySections = [.cpu, .cpuTemperature, .gpu, .gpuTemperature, .fans]
+            state.hasOwnOverlaySections = true
         }
         // The longest text next to the longest keys.
         add("overlay-refused") { state in
@@ -678,12 +688,14 @@ final class PanelSceneTests: XCTestCase {
     func testEverySettingIsReachable() {
         var choices: Set<String> = []
         var sections: Set<String> = []
+        var overlaySections: Set<Section> = []
         for (_, state) in Self.states() {
             let canvas = PanelCanvas(context: nil)
             PanelScene(state: state, canvas: canvas).draw()
             for item in canvas.items {
                 if case .choose(let choice)? = item.action { choices.insert(choice.id) }
                 if case .toggleSection(let section)? = item.action { sections.insert(section.rawValue) }
+                if case .toggleOverlaySection(let section)? = item.action { overlaySections.insert(section) }
             }
         }
         var expected = Set(Design.allCases.map { PanelChoice.design($0).id })
@@ -705,6 +717,7 @@ final class PanelSceneTests: XCTestCase {
         expected.formUnion(LanguageChoice.allCases.map { PanelChoice.language($0).id })
         XCTAssertEqual(choices, expected)
         XCTAssertEqual(sections, Set(Section.allCases.map(\.rawValue)))
+        XCTAssertEqual(overlaySections, Set(Section.allCases))
     }
 
     func testTheMouseReadsACore() throws {
@@ -825,6 +838,24 @@ final class PanelSceneTests: XCTestCase {
         XCTAssertEqual(canvas.items.first { $0.id == "section.network" }?.isEnabled, false)
     }
 
+    func testTheOverlayHasItsOwnSwitches() {
+        var state = Self.demo()
+        state.page = .overlay
+        func items() -> [PanelItem] {
+            let canvas = PanelCanvas(context: nil)
+            PanelScene(state: state, canvas: canvas).draw()
+            return canvas.items
+        }
+        XCTAssertNil(items().first { $0.id == PanelScene.resetOverlaySections })
+        XCTAssertNil(items().first { $0.id == "overlaySection.fans" }, "this Mac has none")
+        state.overlaySections = [.gpu]
+        state.hasOwnOverlaySections = true
+        XCTAssertNotNil(items().first { $0.id == PanelScene.resetOverlaySections })
+        let on = items().filter { $0.id.hasPrefix("overlaySection.") && $0.isOn }
+        XCTAssertEqual(on.map(\.label), ["GPU im Overlay"])
+        XCTAssertEqual(on.map(\.isEnabled), [false], "the last one stays")
+    }
+
     func testEveryIconOfTheControlsIsDrawn() {
         for icon in PanelIcon.allCases {
             let path = icon.path(in: NSRect(x: 0, y: 0, width: 24, height: 24), lineWidth: 2)
@@ -897,6 +928,15 @@ final class PanelViewTests: XCTestCase {
         try click("section.network")
         try click("quit")
         XCTAssertEqual(actions, [.toggleAdapter("en5"), .toggleSection(.network), .quit])
+    }
+
+    func testClicksChooseTheValuesOfTheOverlay() throws {
+        try click("page.overlay")
+        actions = []
+        try click("overlaySection.power")
+        view.update { $0.hasOwnOverlaySections = true }
+        try click(PanelScene.resetOverlaySections)
+        XCTAssertEqual(actions, [.toggleOverlaySection(.power), .resetOverlaySections])
     }
 
     func testTheNetworkHasTwoViews() throws {
