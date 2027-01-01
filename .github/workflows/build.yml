@@ -16,6 +16,11 @@ jobs:
           persist-credentials: false
         env:
           GIT_DEFAULT_HASH: sha256 # This repository uses SHA-256 object names.
+      - name: TEMPORARY names in the system report
+        run: |
+          find /System/Library/SystemProfiler/SPPowerReporter.spreporter -type f | head -50
+          strings -a /System/Library/SystemProfiler/SPPowerReporter.spreporter/Contents/MacOS/SPPowerReporter | grep -iE 'battery|capacity|cycle' || true
+          for f in /System/Library/SystemProfiler/SPPowerReporter.spreporter/Contents/Resources/{en.lproj/Localizable.strings,Localizable.loctable}; do plutil -p "$f" 2>/dev/null | grep -iE 'battery' | sort -u | head -80; done
       - run: swift test --force-resolved-versions
         env:
           NETMET_LIVE_TEST: https://codeload.github.com/swiftlang/swift-syntax/tar.gz/refs/tags/600.0.0
