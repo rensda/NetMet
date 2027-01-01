@@ -33,6 +33,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private static let loginItemBuildKey = "loginItemBuild"
     private var meter = RateMeter()
     private var diskMeter = RateMeter()
+    private var linkMeter = LinkMeter()
+    private var linkCounters: [String: LinkCounters] = [:]
+    private var linkSpeeds: [String: LinkSpeed] = [:]
+    private let wifiReader = WiFiReader()
     private var cpuMeter = CPUMeter()
     private var coreMeter = CoreMeter()
     private let memoryReader = MemoryReader()
@@ -247,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         var sample = PanelSample(time: time, interval: RefreshRate.current.seconds)
         // The first reading has nothing to compare with.
         if !panelHistory.samples.isEmpty, adapters.keys.contains(where: adapterSelection.includes) { sample.network = rate }
+        sample.links = readLinks()
         let disks = DiskCounters.read()
         if !disks.isEmpty {
             let hidden = diskSelection.hidden(among: Set(disks.keys))
@@ -280,6 +285,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         if panel.isOpen, Set(adapters.keys) != connectedAdapters || Set(disks.keys) != connectedDisks { readNames() }
         updateImage()
         if panel.isOpen { panel.view.updateLabels() }
+    }
+
+    /// How well the connected adapters have worked since the last refresh.
+    private func readLinks() -> [LinkSample] {
+        linkCounters = NetworkCounters.readLinks()
+        let changes = linkMeter.update(counters: linkCounters)
+        let connected = ConnectedAdapters.read()
+        let wifi = wifiReader.read()
+        linkSpeeds = linkCounters.mapValues { LinkSpeed(both: Double($0.bitsPerSecond)) }.merging(wifi.mapValues(\.speed)) { $1 }
+        return changes.filter { connected.contains($0.key) }.sorted { $0.key < $1.key }.map { id, change in
+            LinkSample(id: id, change: change, isWireless: wifi[id] != nil, signal: wifi[id]?.signal, noise: wifi[id]?.noise)
+        }
     }
 
     /// Whether there is one that is not hidden.
@@ -354,6 +371,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             state.settings = settings
             state.order = segmentOrder
             state.adapters = adapters
+            state.linkCounters = linkCounters
+            state.linkSpeeds = linkSpeeds
             state.disks = disks
             state.chip = chip
             state.isOverlayOn = overlay.isEnabled
