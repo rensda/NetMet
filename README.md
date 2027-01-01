@@ -46,7 +46,8 @@ Größer gezogen bekommt jeder Verlauf mehr Platz, hier die Auslastung der einze
 - **Oben** steht je Gerät ein Reiter mit aktuellem Wert und kleinem Verlauf.
 - **In der Mitte** zeigt ein Diagramm den Verlauf des gewählten Geräts. Wie weit er zurückreicht, steht darüber zur Auswahl: 1, 5, 15, 30 oder 60 Minuten. Das gilt auch für die kleinen Verläufe in den Reitern. Die Zeile über dem Diagramm nennt zu jeder Kurve den kleinsten und den größten Messwert in diesem Zeitraum. Steht die Maus im Diagramm, erscheinen die Werte zu diesem Zeitpunkt.
 - **Neben dem Titel „CPU“** lässt sich von „Gesamt“ auf „Kerne“ umschalten. Dann zeigt jeder Kern seine eigene Auslastung mit eigenem Verlauf im gewählten Zeitraum. Steht die Maus in einem der Verläufe, zeigen alle Kerne die Werte zu diesem Zeitpunkt. Kleinsten und größten Messwert nennt nur „Gesamt“.
-- **Beim Reiter „Kühlung“** stehen oben die Temperaturen, darunter hat jeder Lüfter und die Pumpe einer Wasserkühlung eine eigene Zeile: Name, Verlauf, Drehzahl und rechts der Schalter für die Leiste. Ein Klick auf den Namen ändert ihn: Enter speichert, Tab speichert und springt zum nächsten Lüfter, Esc bricht ab, ein leerer Name stellt den ursprünglichen wieder her. Das Auge am Ende der Zeile blendet einen Lüfter überall aus; über „ausgeblendete anzeigen“ oben in der Liste kommt er zurück. Der Reiter erscheint nur, wenn das Gerät Drehzahlen meldet.
+- **Neben dem Titel „Festplatte“** lässt sich von „Durchsatz“ auf „Zustand“ umschalten. Dann hat jedes Laufwerk eine eigene Zeile: Temperatur mit Verlauf im gewählten Zeitraum, Verschleiß in Prozent und die Datenmenge, die es in seinem ganzen Leben geschrieben hat. Warnt ein Laufwerk selbst, etwa weil es nur noch lesbar ist, steht das rot unter seinem Namen. Meldet kein Laufwerk etwas, fehlt die Auswahl.
+- **Beim Reiter „Kühlung“** stehen oben die Temperaturen, auch die der wärmsten SSD, darunter hat jeder Lüfter und die Pumpe einer Wasserkühlung eine eigene Zeile: Name, Verlauf, Drehzahl und rechts der Schalter für die Leiste. Ein Klick auf den Namen ändert ihn: Enter speichert, Tab speichert und springt zum nächsten Lüfter, Esc bricht ab, ein leerer Name stellt den ursprünglichen wieder her. Das Auge am Ende der Zeile blendet einen Lüfter überall aus; über „ausgeblendete anzeigen“ oben in der Liste kommt er zurück. Der Reiter erscheint nur, wenn das Gerät Drehzahlen meldet.
 - **Darunter** stehen die genauen Werte und die Einstellungen des Geräts, zum Beispiel welche Netzwerkadapter und welche Laufwerke zählen. Neue Adapter und Laufwerke zählen automatisch mit.
 - **Unten** führen „Aussehen“, „Einheiten“, „Overlay“ und „System“ zu den übrigen Einstellungen. Ein zweiter Klick führt zurück zum Diagramm.
 
@@ -161,6 +162,8 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 
 **Festplatte:** Was die angehakten Laufwerke zusammen gerade lesen und schreiben, auch externe. Beim Reiter „Festplatte“ steht jedes mit seinen Volumes, zum Beispiel „Samsung PSSD T7 (Backup)“. NetMet merkt sich die Auswahl anhand der Seriennummer. Meldet ein externes Laufwerk keine eigene, gilt sie nur für denselben Anschluss. Die Einheit (kB/s, MB/s oder GB/s) richtet sich wie bei der automatischen Einheit der Bandbreite nach dem höchsten Wert der letzten 10 Sekunden. Eingebundene Disk-Images zählen nicht doppelt.
 
+**Zustand der SSD:** Temperatur, Verschleiß und geschriebene Datenmenge meldet jede NVMe-SSD selbst. 100 % Verschleiß heißt: Die vom Hersteller erwartete Lebensdauer ist aufgebraucht, kaputt ist sie damit nicht. Die Temperatur liest NetMet alle 5 Sekunden, im Akkubetrieb nur bei geöffnetem Leistungsmonitor. Andere Laufwerke, etwa per SATA oder die meisten per USB, zeigen einen Strich.
+
 **GPU:** Die Auslastung, die der Grafiktreiber meldet.
 
 **VRAM:** Macs mit Apple Silicon haben keinen eigenen Grafikspeicher. NetMet zeigt deshalb, wie viel vom gemeinsamen Speicher die GPU gerade belegt.
@@ -171,13 +174,14 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 
 **Strom:** Der Blitz zeigt, was der ganze Mac gerade verbraucht. Der Stecker erscheint, sobald ein Netzteil angeschlossen ist, und zeigt, wie viel Watt über das Kabel ankommen. Davon versorgt ein Teil den Mac, der Rest lädt den Akku; diese Ladeleistung steht beim Reiter „Strom“.
 
-Temperaturen, Drehzahlen, GPU-Werte und Watt kommen aus Schnittstellen, die Apple nicht dokumentiert. Meldet ein Mac einen Wert nicht, steht in der Anzeige ein Strich.
+Temperaturen, Drehzahlen, der Zustand der SSD, GPU-Werte und Watt kommen aus Schnittstellen, die Apple nicht dokumentiert. Meldet ein Mac einen Wert nicht, steht in der Anzeige ein Strich.
 
 Unter Windows gilt abweichend:
 
 - **CPU:** Die Auslastung aller Kerne nach `GetSystemTimes`, bei mehreren Prozessorgruppen (mehr als 64 logische Prozessoren) über alle Gruppen summiert. Der Task-Manager kann andere Werte zeigen. Bearbeitet ein Kern zwei Threads zugleich (Hyper-Threading, SMT), steht bei „Kerne“ wie im Task-Manager jeder logische Prozessor für sich, beschriftet mit „Thread“ statt „Kern“.
 - **RAM:** „In Verwendung“ wie im Task-Manager.
 - **Festplatte:** Alle eingebauten und angeschlossenen Laufwerke, im Leistungsmonitor mit ihren Laufwerksbuchstaben. Ein Speicherplatz steht dort als ein Laufwerk. Eingebundene Images stehen dort nicht, denn sie liegen auf anderen Laufwerken. Die Auswahl gilt, solange Windows das Laufwerk als dasselbe Gerät erkennt; an einem anderen Anschluss kann es als neues zählen. Zählt Windows nicht mit, ist der Wert ausgeblendet.
+- **Zustand der Festplatten:** Temperatur, Verschleiß und geschriebene Datenmenge meldet jedes Laufwerk selbst, ohne den Dienst „NetMet Sensoren“ und ohne Administratorrechte. 100 % Verschleiß heißt: Die vom Hersteller erwartete Lebensdauer ist aufgebraucht, kaputt ist die SSD damit nicht. NVMe-SSDs kennen alle drei Werte. SATA-SSDs melden nur, was sie in ihrer Statistik führen. Von Festplatten mit drehenden Scheiben liest NetMet einmal pro Stunde nur die geschriebene Datenmenge, damit sie weiter schlafen können. Laufwerke per USB und in Speicherplätzen zeigen einen Strich, ebenso jeder Wert, den ein Laufwerk nicht meldet. Die Temperatur liest NetMet alle 5 Sekunden, im Akkubetrieb nur bei geöffnetem Leistungsmonitor.
 - **GPU:** Die Auslastung des am stärksten beschäftigten Teils der Grafikkarte.
 - **VRAM:** Der belegte Speicher der Grafikkarte. Hat sie weniger als 1 GB eigenen, wie bei Grafik im Prozessor, zählt der gemeinsam genutzte Speicher mit.
 - **GPU-Temperatur:** Kommt vom Grafiktreiber. Meldet er keine, ist der Wert ausgeblendet.

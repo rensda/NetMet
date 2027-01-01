@@ -9,22 +9,25 @@ use windows::Win32::Foundation::{FILETIME, HANDLE, NTSTATUS, WIN32_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Storage::FileSystem::{
-    BusTypeFileBackedVirtual, BusTypeVirtual, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW,
-    GetLogicalDrives, OPEN_EXISTING,
+    BusTypeAta, BusTypeFileBackedVirtual, BusTypeNvme, BusTypeRAID, BusTypeSata, BusTypeVirtual, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW, GetLogicalDrives, OPEN_EXISTING,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
-    DISK_EXTENT, DISK_PERFORMANCE, GUID_DEVINTERFACE_DISK, IOCTL_DISK_PERFORMANCE, IOCTL_STORAGE_GET_DEVICE_NUMBER,
-    IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
+    AtaDataTypeLogPage, DEVICE_SEEK_PENALTY_DESCRIPTOR, DISK_EXTENT, DISK_PERFORMANCE, GUID_DEVINTERFACE_DISK, IOCTL_DISK_PERFORMANCE,
+    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, NVMeDataTypeLogPage, PropertyStandardQuery, ProtocolTypeAta,
+    ProtocolTypeNvme, STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_ID,
+    STORAGE_PROPERTY_QUERY, STORAGE_PROTOCOL_SPECIFIC_DATA, STORAGE_PROTOCOL_TYPE, StorageAccessAlignmentProperty, StorageDeviceProperty,
+    StorageDeviceProtocolSpecificProperty, StorageDeviceSeekPenaltyProperty,
 };
-use windows::Win32::System::Power::{CallNtPowerInformation, SYSTEM_BATTERY_STATE, SystemBatteryState};
+use windows::Win32::System::Power::{CallNtPowerInformation, GetDevicePowerState, SYSTEM_BATTERY_STATE, SystemBatteryState};
 use windows::Win32::System::SystemInformation::{
     GetLogicalProcessorInformationEx, GlobalMemoryStatusEx, MEMORYSTATUSEX, RelationProcessorCore,
 };
 use windows::Win32::System::SystemServices::LTP_PC_SMT;
 use windows::Win32::System::Threading::{GetActiveProcessorGroupCount, GetSystemTimes};
 use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE, SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION};
-use windows::core::{HSTRING, Owned};
+use windows::core::{BOOL, HSTRING, Owned};
 
 /// From winioctl.h, missing in the `windows` crate.
 const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x56_0000;
@@ -121,9 +124,9 @@ fn disk(id: String) -> Option<Disk> {
         return None;
     }
     let mut counters = DISK_PERFORMANCE::default();
-    ask(*device, IOCTL_DISK_PERFORMANCE, None, &mut counters)?;
+    ask(*device, IOCTL_DISK_PERFORMANCE, NO_QUERY, &mut counters)?;
     let mut number = STORAGE_DEVICE_NUMBER::default();
-    ask(*device, IOCTL_STORAGE_GET_DEVICE_NUMBER, None, &mut number)?;
+    ask(*device, IOCTL_STORAGE_GET_DEVICE_NUMBER, NO_QUERY, &mut number)?;
     let name = [description.VendorIdOffset, description.ProductIdOffset].map(|offset| text(&answer, offset)).join(" ");
     Some(Disk {
         id,
@@ -163,7 +166,7 @@ pub fn drive_letters() -> Vec<(u32, char)> {
         }
         let mut extents = Extents::default();
         if let Some(volume) = open(&format!(r"\\.\{letter}:"))
-            && ask(*volume, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, None, &mut extents).is_some()
+            && ask(*volume, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NO_QUERY, &mut extents).is_some()
         {
             letters.extend(extents.list.iter().take(extents.count as usize).map(|extent| (extent.DiskNumber, letter)));
         }
@@ -173,6 +176,92 @@ pub fn drive_letters() -> Vec<(u32, char)> {
     letters
 }
 
+const NO_QUERY: Option<&()> = None;
+
+/// How a drive is asked about its condition.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Protocol {
+    Nvme,
+    /// A hard disk or an SSD at a SATA port. `sector` is the size of its blocks in bytes.
+    Ata {
+        rotates: bool,
+        sector: u64,
+    },
+    /// Cannot be asked, for example through USB.
+    Other,
+}
+
+pub fn protocol(id: &str) -> Protocol {
+    let Some(device) = open(id) else { return Protocol::Other };
+    fn property<T: Default>(device: HANDLE, id: STORAGE_PROPERTY_ID) -> Option<T> {
+        let query = STORAGE_PROPERTY_QUERY { PropertyId: id, ..Default::default() };
+        let mut answer = T::default();
+        ask(device, IOCTL_STORAGE_QUERY_PROPERTY, Some(&query), &mut answer)?;
+        Some(answer)
+    }
+    let Some(description) = property::<STORAGE_DEVICE_DESCRIPTOR>(*device, StorageDeviceProperty) else { return Protocol::Other };
+    match description.BusType {
+        // Drivers for RAID also pass it on for a single drive.
+        bus if bus == BusTypeNvme || bus == BusTypeRAID => Protocol::Nvme,
+        bus if bus == BusTypeSata || bus == BusTypeAta => {
+            let penalty = property::<DEVICE_SEEK_PENALTY_DESCRIPTOR>(*device, StorageDeviceSeekPenaltyProperty);
+            let alignment = property::<STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR>(*device, StorageAccessAlignmentProperty);
+            Protocol::Ata {
+                rotates: penalty.is_none_or(|penalty| penalty.IncursSeekPenalty != 0),
+                sector: alignment.map(|alignment| alignment.BytesPerLogicalSector.into()).filter(|size| *size > 0).unwrap_or(512),
+            }
+        }
+        _ => Protocol::Other,
+    }
+}
+
+/// What a drive tells about itself at once.
+pub type Page = [u8; 512];
+
+pub fn nvme_health(id: &str) -> Option<Page> {
+    const HEALTH: u32 = 2;
+    log_page(id, ProtocolTypeNvme, NVMeDataTypeLogPage.0 as u32, HEALTH, 0)
+}
+
+pub fn ata_statistics(id: &str, page: u8) -> Option<Page> {
+    const DEVICE_STATISTICS: u32 = 4;
+    log_page(id, ProtocolTypeAta, AtaDataTypeLogPage.0 as u32, DEVICE_STATISTICS, page.into())
+}
+
+fn log_page(id: &str, protocol: STORAGE_PROTOCOL_TYPE, kind: u32, log: u32, page: u32) -> Option<Page> {
+    /// STORAGE_PROPERTY_QUERY with what it has to contain for this. The answer has the same form.
+    #[repr(C)]
+    struct Exchange {
+        header: [u32; 2],
+        protocol: STORAGE_PROTOCOL_SPECIFIC_DATA,
+        page: Page,
+    }
+    let exchange = |header| Exchange {
+        header,
+        protocol: STORAGE_PROTOCOL_SPECIFIC_DATA {
+            ProtocolType: protocol,
+            DataType: kind,
+            ProtocolDataRequestValue: log,
+            ProtocolDataRequestSubValue: page,
+            ProtocolDataOffset: size_of::<STORAGE_PROTOCOL_SPECIFIC_DATA>() as u32,
+            ProtocolDataLength: size_of::<Page>() as u32,
+            ..Default::default()
+        },
+        page: [0; 512],
+    };
+    let query = exchange([StorageDeviceProtocolSpecificProperty.0 as u32, PropertyStandardQuery.0 as u32]);
+    let mut answer = exchange([0, 0]);
+    ask(*open(id)?, IOCTL_STORAGE_QUERY_PROPERTY, Some(&query), &mut answer)?;
+    Some(answer.page)
+}
+
+/// Whether a hard disk stands still.
+pub fn is_asleep(id: &str) -> bool {
+    let mut is_on = BOOL::from(true);
+    // SAFETY: The handle and the pointer are valid.
+    open(id).is_some_and(|device| unsafe { GetDevicePowerState(*device, &mut is_on) }.as_bool() && !is_on.as_bool())
+}
+
 /// Opens a disk or volume without access to its contents. That is enough for `ask` and needs no admin rights.
 fn open(name: &str) -> Option<Owned<HANDLE>> {
     let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
@@ -180,8 +269,8 @@ fn open(name: &str) -> Option<Owned<HANDLE>> {
     unsafe { Some(Owned::new(CreateFileW(&HSTRING::from(name), 0, share, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).ok()?)) }
 }
 
-/// `T` must be plain numbers in the order that belongs to `code`.
-fn ask<T>(device: HANDLE, code: u32, query: Option<&STORAGE_PROPERTY_QUERY>, answer: &mut T) -> Option<()> {
+/// `Q` and `T` must be plain numbers in the order that belongs to `code`.
+fn ask<Q, T>(device: HANDLE, code: u32, query: Option<&Q>, answer: &mut T) -> Option<()> {
     let query_size = query.map_or(0, |query| size_of_val(query) as u32);
     let query = query.map(|query| (&raw const *query).cast::<c_void>());
     let mut length = 0;

@@ -9,9 +9,12 @@ use crate::designs::{Device, Heat, speed_scale};
 use crate::draw::{Loads, Readings};
 use crate::fans::{self, Fan};
 use crate::gpu::{Gpu, Id};
+use crate::health::Drives;
 use crate::history::{Bounds, Excerpt, GpuSample, Sample};
 use crate::icons::{Icon, IconSet};
-use crate::look::{Choice, Colors, CpuView, Design, Graph, Layout, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight};
+use crate::look::{
+    Choice, Colors, CpuView, Design, DiskView, Graph, Layout, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight,
+};
 use crate::measure::{BandwidthUnit, Formatter, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
 use crate::overlay::MAX_TRANSPARENCY;
 use crate::sensors::{self, Service};
@@ -89,12 +92,15 @@ pub struct Facts<'a> {
     pub formatter: &'a Formatter,
     pub refresh: Refresh,
     pub cpu_view: CpuView,
+    pub disk_view: DiskView,
     /// Whether the cores in Windows are threads.
     pub has_threads: bool,
     pub adapters: &'a [Adapter],
     pub hidden_adapters: &'a look::List,
     pub disks: &'a [Disk],
     pub hidden_disks: &'a look::List,
+    /// What the drives report about themselves.
+    pub drives: &'a Drives,
     /// The letters of the drives with the number of their disk.
     pub letters: &'a [(u32, char)],
     pub overlay_is_on: bool,
@@ -139,6 +145,11 @@ impl Facts<'_> {
     }
 
     /// Without the letter of the unit, for example "61°".
+    /// Nothing but dashes would be no use, for example on a virtual machine.
+    fn shows_health(&self) -> bool {
+        self.disk_view == DiskView::Health && self.drives.has_values(self.disks)
+    }
+
     fn short_degrees(&self, celsius: f64) -> String {
         format!("{}°", split(&self.formatter.temperature(celsius, self.look.temperature)).0)
     }
@@ -699,6 +710,11 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32, extr
         columns(b, facts, device, well.bottom + 14.0, list);
         return;
     }
+    if device == Device::Disk && facts.shows_health() {
+        drive_rows(b, facts, mouse, well.bottom - BELOW_CHART);
+        columns(b, facts, device, well.bottom + 14.0, list);
+        return;
+    }
     if device == Device::Cooling {
         cooling_page(b, facts, mouse, well.bottom);
         return;
@@ -827,6 +843,139 @@ fn small_curve(b: &mut Builder, history: &Excerpt, plot: &Plot, series: &Series,
     b.scene.marks.push(Mark::Unclip);
 }
 
+/// A line for every drive: name, temperature with its curve, wear and how much was written.
+fn drive_rows(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom: f32) {
+    const LOWEST: f32 = 24.0;
+    const TWO_LINES: f32 = 40.0;
+    const HIGHEST: f32 = 72.0;
+    const NUMBER: f32 = 84.0;
+    const GAP: f32 = 12.0;
+    let colors = b.colors;
+    let Facts { history, formatter, look, .. } = facts;
+    if history.samples.is_empty() {
+        return;
+    }
+    let color = device_color(Device::Disk, colors);
+    let mut disks: Vec<_> = facts.disks.iter().collect();
+    disks.sort_by_key(|disk| disk.number);
+
+    let head = PAGE_TOP + 48.0;
+    let lines = Area { left: b.left, top: head + 20.0, right: b.right, bottom };
+    let most = ((lines.height() / LOWEST) as usize).max(1);
+    let rest = if disks.len() > most { disks.split_off(most - 1).len() } else { 0 };
+    let count = disks.len() + usize::from(rest > 0);
+    let height = (lines.height() / count as f32).clamp(LOWEST, HIGHEST);
+    let lines = Area { bottom: lines.bottom.min(lines.top + height * count as f32), ..lines };
+    let line = |index: usize| Area::new(lines.left, lines.top + height * index as f32, lines.width(), height);
+    let names = Area { left: b.left + 24.0, right: b.left + if lines.width() > 700.0 { 284.0 } else { 196.0 }, ..lines };
+    let rights = [2.0, 1.0, 0.0].map(|index| b.right - index * NUMBER);
+    let curves = Area { left: names.right + GAP, right: (rights[0] - 52.0 - GAP).round(), ..lines };
+    let plot = |index: usize| {
+        let area = Area { top: line(index).top + 5.0, bottom: line(index).bottom - 5.0, ..curves };
+        Plot { area, is_mirrored: false, span: history.range.seconds() }
+    };
+    b.scene.plot = Some(curves);
+    let marked = mouse.and_then(|mouse| {
+        let plot = (0..disks.len()).map(plot).find(|plot| plot.area.contains(mouse))?;
+        Some(&history.samples[chart::nearest(history, &plot, mouse.0)?])
+    });
+
+    let at = baseline(head, 20.0, SMALL);
+    for (title, right) in ["Temperatur", "Verschleiß", "Geschrieben"].into_iter().zip(rights) {
+        b.text_to(title, SMALL, false, (right, at), colors.dim);
+    }
+    for (index, disk) in disks.iter().enumerate() {
+        let (line, plot) = (line(index), plot(index));
+        let (place, health) = facts.drives.of(disk).unzip();
+        let health = health.cloned().unwrap_or_default();
+        let celsius = match marked {
+            Some(sample) => place.and_then(|place| sample.drive(place)),
+            None => health.temperature,
+        };
+        let values = [
+            celsius.map(|celsius| formatter.temperature(celsius, look.temperature)),
+            health.wear.map(percent),
+            health.written.map(|bytes| formatter.terabytes(bytes)),
+        ]
+        .map(|value| value.unwrap_or(MISSING.into()));
+        let (name, letters) = disk_title(disk, facts.letters);
+        let title = if letters.is_empty() { name.clone() } else { format!("{name} ({letters})") };
+        let warning = health.warning.map_or(String::new(), |warning| format!(", Warnung: {warning}"));
+        let [temperature, wear, written] = &values;
+        let spoken = format!("{title}: {temperature}, Verschleiß {wear}, geschrieben {written}{warning}");
+        b.info(&format!("drive:{}", disk.id), &spoken, line).hint = Some(format!("{title}{warning}"));
+
+        b.block(Area { bottom: line.top + 1.0, ..line }, 0.0, colors.divider);
+        b.icon(Icon::Disk, 16.0, (line.left, line.middle().1), color);
+        // The warning is more important than the letters.
+        let alarm = colors.heat(Heat::Hot);
+        let (detail, color_of_detail) = health.warning.map_or((letters.as_str(), colors.dim), |warning| (warning, alarm));
+        let color_of_name = if health.warning.is_some() { alarm } else { colors.text };
+        let shown = fit(&name, NORMAL, false, names.width(), b.measure);
+        if height >= TWO_LINES && !detail.is_empty() {
+            let top = line.middle().1 - 19.0;
+            b.text(&shown, NORMAL, false, (names.left, baseline(top, 20.0, NORMAL)), colors.text);
+            let detail = fit(detail, SMALL, false, names.width(), b.measure);
+            b.text(&detail, SMALL, false, (names.left, baseline(top + 20.0, 18.0, SMALL)), color_of_detail);
+        } else {
+            b.text(&shown, NORMAL, false, (names.left, baseline(line.top, height, NORMAL)), color_of_name);
+        }
+
+        let temperature = |sample: &Sample| place.and_then(|place| sample.drive(place));
+        let series = Series { dash: Dash::Dots(2.0, 4.0), fill: None, ..Series::new("", history, temperature, 100.0) };
+        if series.has_values() {
+            b.block(plot.area, 3.0, colors.panel);
+            small_curve(b, history, &plot, &series, color, marked);
+        }
+        let heat = celsius.map_or(Heat::Normal, Heat::new);
+        for ((text, right), heat) in values.iter().zip(rights).zip([heat, Heat::Normal, Heat::Normal]) {
+            let (number, unit) = split(text);
+            let at = baseline(line.top, height, NORMAL);
+            let right = if unit.is_empty() { right } else { b.text_to(unit, SMALL, false, (right, at), colors.dim) - 3.0 };
+            b.text_to(number, NORMAL, true, (right, at), if number == MISSING { colors.dim } else { colors.heat(heat) });
+        }
+    }
+    if rest > 0 {
+        let line = line(disks.len());
+        let text = format!("{rest} weitere Laufwerke");
+        b.block(Area { bottom: line.top + 1.0, ..line }, 0.0, colors.divider);
+        b.text(&text, SMALL, false, (names.left, baseline(line.top, height, SMALL)), colors.dim);
+        b.info("more-drives", &text, line);
+    }
+
+    let at = lines.bottom + 20.0;
+    let times = chart::times(history.range);
+    match marked {
+        Some(sample) => {
+            let text = chart::age_text(history.now() - sample.time, history.range, formatter);
+            b.text(&text, SMALL, false, (curves.middle().0 - b.width(&text, SMALL, false) / 2.0, at), colors.dim);
+        }
+        None => {
+            b.text(&times[0], SMALL, false, (curves.left, at), colors.dim);
+            b.text_to(&times[times.len() - 1], SMALL, false, (curves.right, at), colors.dim);
+        }
+    }
+}
+
+/// The drive that is the warmest now: its place in the history, and the temperatures of all if there are several.
+fn warmest_drive(facts: &Facts) -> Option<(usize, Option<String>)> {
+    let mut disks: Vec<_> = facts.disks.iter().collect();
+    disks.sort_by_key(|disk| disk.number);
+    let drives = disks.iter().filter_map(|disk| {
+        let (place, health) = facts.drives.of(disk)?;
+        Some((disk, place, health.temperature?))
+    });
+    let drives: Vec<_> = drives.collect();
+    let warmest = drives.iter().max_by(|one, other| one.2.total_cmp(&other.2))?;
+    let texts = drives.iter().map(|(disk, _, celsius)| {
+        format!("{}: {}", disk_title(disk, facts.letters).0, facts.formatter.temperature(*celsius, facts.look.temperature))
+    });
+    Some((
+        warmest.1,
+        (drives.len() > 1).then(|| format!("Die wärmste von {} SSDs. {}", drives.len(), texts.collect::<Vec<_>>().join(", "))),
+    ))
+}
+
 /// The temperatures at the top, and below them a line for every fan: name, curve, speed and the switch for the taskbar.
 fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom: f32) {
     const SWITCH: f32 = 48.0;
@@ -846,7 +995,23 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
         }),
         (Section::BoardTemperature, Icon::Board, colors.dim, "Mainboard", |sample| sample.board_temperature),
     ];
-    let temperatures: Vec<_> = temperatures.into_iter().filter(|(section, ..)| readings.has(*section)).collect();
+    struct Thermometer<'a> {
+        icon: Icon,
+        color: u32,
+        name: &'a str,
+        value: Box<dyn Fn(&Sample) -> Option<f64>>,
+        hint: Option<String>,
+    }
+    let temperatures = temperatures.into_iter().filter(|(section, ..)| readings.has(*section));
+    let mut temperatures: Vec<_> =
+        temperatures.map(|(_, icon, color, name, value)| Thermometer { icon, color, name, value: Box::new(value), hint: None }).collect();
+    temperatures.extend(warmest_drive(facts).map(|(place, hint)| Thermometer {
+        icon: Icon::Disk,
+        color: device_color(Device::Disk, colors),
+        name: "SSD",
+        value: Box::new(move |sample| sample.drive(place)),
+        hint,
+    }));
     let needs_service = matches!(facts.service, Service::Missing | Service::Outdated);
     let strip = Area { left: b.left, top: PAGE_TOP + 50.0, right: b.right, bottom: PAGE_TOP + 50.0 + TILE };
     let has_strip = needs_service || !temperatures.is_empty();
@@ -894,7 +1059,7 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
     });
     let shown = marked.unwrap_or(newest);
 
-    for ((tile, plot), (_, icon, color, name, temperature)) in tiles.iter().zip(&temperatures) {
+    for ((tile, plot), Thermometer { icon, color, name, value: temperature, hint }) in tiles.iter().zip(&temperatures) {
         b.block(*tile, 4.0, colors.panel);
         b.frame(*tile, 4.0, 1.0, colors.border);
         b.icon(*icon, 16.0, (tile.left + 10.0, tile.top + 16.0), *color);
@@ -910,7 +1075,7 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
             let series = Series { dash: Dash::Dots(2.0, 4.0), fill: None, ..Series::new("", history, temperature, 100.0) };
             small_curve(b, history, plot, &series, *color, marked);
         }
-        b.info(&format!("chart:{name}"), &format!("{name}: {text}"), *tile);
+        b.info(&format!("chart:{name}"), &format!("{name}: {text}"), *tile).hint = hint.clone();
     }
     if needs_service {
         // In the middle of the strip, whether it needs one line or two.
@@ -1064,12 +1229,20 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
     let top = PAGE_TOP + 14.0;
     let line = baseline(top, 24.0, LARGE);
     let title = describe(device).1;
-    let right = b.text(title, LARGE, true, (b.left, line), colors.text);
+    let mut right = b.text(title, LARGE, true, (b.left, line), colors.text);
     b.info("title", title, Area::new(b.left, top, right - b.left, 24.0));
-    if device == Device::Cpu {
-        let fields = fields("view", facts.cpu_view, &titles::<CpuView>(), Action::CpuView);
+    let views = match device {
+        Device::Cpu => Some(("view", fields("view", facts.cpu_view, &titles::<CpuView>(), Action::CpuView))),
+        Device::Disk if facts.drives.has_values(facts.disks) => {
+            Some(("disk-view", fields("disk-view", facts.disk_view, &titles::<DiskView>(), Action::DiskView)))
+        }
+        _ => None,
+    };
+    if let Some((key, fields)) = views {
         let widths = b.group_widths(&fields);
-        b.group(Area::new(right + 16.0, top, widths.iter().sum(), 26.0), "view", fields, &widths, true);
+        let area = Area::new(right + 16.0, top, widths.iter().sum(), 26.0);
+        b.group(area, key, fields, &widths, true);
+        right = area.right + 8.0;
     }
 
     let refresh = title_of(facts.refresh).0;
@@ -1111,6 +1284,8 @@ fn chart_detail(facts: &Facts, device: Device) -> String {
                 _ => list_names(&names, "Netzwerkadapter"),
             }
         }
+        // Here, it is not about those that are switched on.
+        Device::Disk if facts.shows_health() => String::new(),
         Device::Disk => {
             let mut on: Vec<_> = facts.disks.iter().filter(|disk| !facts.hidden_disks.contains(&disk.id)).collect();
             on.sort_by_key(|disk| disk.number);
