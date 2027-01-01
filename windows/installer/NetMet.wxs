@@ -9,7 +9,7 @@
     <Media Id="1" Cabinet="netmet.cab" EmbedCab="yes" />
 
     <!-- An older version is removed first. Its settings stay, see NetMet.sql. -->
-    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="Eine neuere Version von NetMet ist bereits installiert." />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="Eine neuere Version von NetMet ist bereits installiert. / A newer version of NetMet is already installed." />
 
     <!-- The WindowsBuild property of Windows Installer stops at 9600, so read the real one. NetMet.sql checks it. -->
     <Property Id="CURRENTBUILD">

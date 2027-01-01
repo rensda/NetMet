@@ -110,6 +110,8 @@ Weitere Einstellungen unter „Aussehen“ und „Einheiten“:
 - **Farbe:** Bei „Automatisch“ hat jedes Gerät seine eigene Farbe, die Glasleiste ist blau. Ein anderes Farbschema färbt auch die Icons, außer bei Verlaufskurven. Bei „Nur Text“ färbt es Zahlen und Graph.
 - **Schrift, Schriftgröße und Schriftdicke:** Größere Schrift macht die Anzeige breiter. Dicken, die eine Schrift nicht hat, sind ausgegraut.
 
+**Sprache:** NetMet gibt es auf Deutsch und auf Englisch. Anfangs richtet es sich nach dem System: Ist es auf Deutsch eingestellt, ist es auch NetMet, sonst erscheint alles auf Englisch. Unter „System“ lässt sich oben rechts fest „Deutsch“ oder „English“ wählen, das gilt sofort. Das Fenster für Updates folgt erst nach dem nächsten Start. Selbst vergebene Namen, etwa von Lüftern, bleiben unverändert, und Zahlen stehen weiter in der Schreibweise des Systems.
+
 Auf dem Mac startet NetMet künftig bei der Anmeldung automatisch mit, sobald es aus dem Programme-Ordner geöffnet wurde, unter Windows nach der Installation mit der MSI. Abschalten lässt sich das unter „System“ mit „Bei Anmeldung starten“.
 
 ### Overlay
@@ -227,6 +229,10 @@ NETMET_UPDATE_KEY='' windows/package.sh 0.0.0
 ```
 
 Die MSI liegt danach unter `dist/windows/NetMet.msi`.
+
+### Texte
+
+Im Code stehen alle Texte auf Deutsch. Die englischen stehen für beide Systeme in `Sources/NetMetCore/English.txt`, eine Zeile je Text. Fehlt dort einer, schlagen die Tests auf beiden Systemen fehl.
 
 ## Neue Version veröffentlichen
 

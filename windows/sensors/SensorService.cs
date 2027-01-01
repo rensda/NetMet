@@ -37,7 +37,8 @@ sealed class SensorService : ServiceBase {
     }
 
     static void Log(Exception error) =>
-        EventLog.WriteEntry(Setup.ServiceName, $"Die Messung ist fehlgeschlagen und wird wiederholt. Fehler stehen hier höchstens einmal pro Stunde.\n\n{error}", EventLogEntryType.Error);
+        EventLog.WriteEntry(Setup.ServiceName, Texts.Pick($"Die Messung ist fehlgeschlagen und wird wiederholt. Fehler stehen hier höchstens einmal pro Stunde.\n\n{error}",
+            $"Measuring has failed and will be repeated. Errors appear here once per hour at most.\n\n{error}"), EventLogEntryType.Error);
 
     sealed class Source : ISource {
         readonly Computer computer = new();

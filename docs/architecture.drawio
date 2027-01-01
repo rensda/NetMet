@@ -85,13 +85,13 @@
         <mxCell id="core" value="NetMetCore" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
           <mxGeometry x="20" y="116" width="840" height="66" as="geometry"/>
         </mxCell>
-        <mxCell id="core-text" value="Messen: NetworkCounters, AdapterNames, DiskCounters, -Names, -Health, CPU-/CoreMeter, Memory-, GPU-, Temperature-, Fan-, PowerReader&#xa;Aufbereiten: RateMeter, RateHistory, RateFormatter, PercentFormatter, GigabyteFormatter, TemperatureFormatter, WattFormatter, Selection" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="core">
+        <mxCell id="core-text" value="Messen: NetworkCounters, AdapterNames, DiskCounters, -Names, -Health, CPU-/CoreMeter, Memory-, GPU-, Temperature-, Fan-, PowerReader&#xa;Aufbereiten: RateMeter, RateHistory, RateFormatter, PercentFormatter, GigabyteFormatter, TemperatureFormatter, WattFormatter, Selection, Language" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="core">
           <mxGeometry x="0" y="28" width="840" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="look" value="Look" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=23;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
           <mxGeometry x="20" y="210" width="180" height="136" as="geometry"/>
         </mxCell>
-        <mxCell id="look-text" value="Darstellung, Schrift, Einheiten,&#xa;Messintervall, Werte und&#xa;ihre Reihenfolge, Fenstergröße,&#xa;Pin, in UserDefaults gespeichert" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="look">
+        <mxCell id="look-text" value="Sprache, Darstellung, Schrift,&#xa;Einheiten, Messintervall,&#xa;Werte und ihre Reihenfolge,&#xa;Fenstergröße, Pin,&#xa;in UserDefaults gespeichert" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="look">
           <mxGeometry x="0" y="48" width="180" height="60" as="geometry"/>
         </mxCell>
         <mxCell id="delegate" value="AppDelegate" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
@@ -277,13 +277,13 @@
         <mxCell id="wcore" value="Messen und Aufbereiten" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
           <mxGeometry x="20" y="36" width="620" height="66" as="geometry"/>
         </mxCell>
-        <mxCell id="wcore-text" value="Zähler, Auslastung, GPU-Temperatur und -Lüfter, SSD-Zustand lesen,&#xa;Raten, Verlauf, Einheiten und Watt berechnen" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wcore">
+        <mxCell id="wcore-text" value="Zähler, Auslastung, GPU-Temperatur und -Lüfter, SSD-Zustand lesen,&#xa;Raten, Verlauf, Einheiten und Watt berechnen, Texte übersetzen (English.txt vom Mac)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wcore">
           <mxGeometry x="0" y="27" width="620" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="wlook" value="Look" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=21;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
           <mxGeometry x="20" y="130" width="180" height="136" as="geometry"/>
         </mxCell>
-        <mxCell id="wlook-text" value="Darstellung, Reihenfolge,&#xa;Einheiten, Messintervall,&#xa;Werte, Adapter, Laufwerke,&#xa;Fenstergröße, Pin,&#xa;gespeichert in der Registry" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wlook">
+        <mxCell id="wlook-text" value="Sprache, Darstellung,&#xa;Reihenfolge, Messintervall,&#xa;Einheiten, Werte, Adapter,&#xa;Laufwerke, Fenstergröße, Pin,&#xa;gespeichert in der Registry" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wlook">
           <mxGeometry x="0" y="47" width="180" height="60" as="geometry"/>
         </mxCell>
         <mxCell id="wmain" value="App" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">

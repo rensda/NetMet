@@ -27,8 +27,10 @@ static class Program {
                     Tell(Setup.Install(), silent);
                     return 0;
                 case "uninstall":
-                    if (!silent && Ask("Den Dienst „NetMet Sensoren“ entfernen? NetMet zeigt dann für alle Benutzer dieses PCs keine Temperatur von CPU, Mainboard und RAM und keine Drehzahl der daran angeschlossenen Lüfter mehr an.") != DialogResult.Yes) return 0;
-                    var driver = Setup.InstalledDriver && (silent ? arguments.Contains("driver") : Ask("Auch den Treiber PawnIO entfernen, den NetMet eingerichtet hat? Andere Messprogramme wie LibreHardwareMonitor brauchen ihn vielleicht.") == DialogResult.Yes);
+                    if (!silent && Ask(Texts.Pick("Den Dienst „NetMet Sensoren“ entfernen? NetMet zeigt dann für alle Benutzer dieses PCs keine Temperatur von CPU, Mainboard und RAM und keine Drehzahl der daran angeschlossenen Lüfter mehr an.",
+                        "Remove the service “NetMet Sensoren”? NetMet will then no longer show the temperature of CPU, mainboard and RAM or the speed of the fans connected to the mainboard, for all users of this PC.")) != DialogResult.Yes) return 0;
+                    var driver = Setup.InstalledDriver && (silent ? arguments.Contains("driver") : Ask(Texts.Pick("Auch den Treiber PawnIO entfernen, den NetMet eingerichtet hat? Andere Messprogramme wie LibreHardwareMonitor brauchen ihn vielleicht.",
+                        "Also remove the driver PawnIO, which NetMet has set up? Other monitoring programs such as LibreHardwareMonitor may need it.")) == DialogResult.Yes);
                     Tell(Setup.Uninstall(driver), silent);
                     return 0;
                 default:
@@ -36,7 +38,8 @@ static class Program {
             }
         } catch (Exception error) {
             if (silent) Console.Error.WriteLine(error);
-            else Show($"Das hat nicht geklappt:\n\n{error.Message}", MessageBoxIcon.Error);
+            else Show(Texts.Pick($"Das hat nicht geklappt:\n\n{error.Message}",
+                $"That did not work:\n\n{error.Message}"), MessageBoxIcon.Error);
             return 1;
         }
     }
