@@ -134,6 +134,7 @@ pub fn set_up(window: HWND) {
         "Die Temperatur von CPU, Mainboard und RAM und die Drehzahl der Lüfter gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein:\n\n\
          • den Treiber PawnIO (Open Source)\n\
          • den Dienst „NetMet Sensoren“, der mit Systemrechten läuft\n\n\
+         Der Dienst zählt auch die FPS für das Overlay.\n\n\
          Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit wieder."
     );
     // SAFETY: Plain call with valid texts.

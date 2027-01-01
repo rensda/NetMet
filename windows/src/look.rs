@@ -441,7 +441,8 @@ impl Look {
         // Only what differs from the default is stored.
         let (hidden, shown) = (List::load(HIDDEN_SECTIONS), List::load(SHOWN_SECTIONS));
         let is_on = |section: Section, name| if section.is_on_by_default() { !hidden.contains(name) } else { shown.contains(name) };
-        let mut sections: Vec<_> = Section::ALL.iter().filter(|section| is_on(section.0, section.1)).map(|section| section.0).collect();
+        let in_taskbar = Section::ALL.iter().filter(|section| !section.0.is_for_overlay_only());
+        let mut sections: Vec<_> = in_taskbar.filter(|section| is_on(section.0, section.1)).map(|section| section.0).collect();
         if sections.is_empty() {
             sections.push(Section::Network);
         }
@@ -467,20 +468,16 @@ impl Look {
         self.sections.contains(&section)
     }
 
-    /// Without what only the overlay shows.
-    pub fn for_taskbar(&self) -> Self {
-        let sections = self.sections.iter().copied().filter(|section| !section.is_for_overlay_only()).collect();
-        Self { sections, ..self.clone() }
-    }
-
-    /// Hides or shows a section. `present` are the sections this device can show; at least
-    /// one of them stays on, or there would be nothing left to click.
-    pub fn toggle(&mut self, section: Section, present: &[Section]) {
+    /// What is visible after this section was switched, None if nothing is left. `present` are the sections this device can show.
+    pub fn sections_with(&self, section: Section, present: &[Section]) -> Option<Vec<Section>> {
         let mut sections: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();
         sections.retain(|other| self.shows(*other) != (*other == section));
-        if !sections.iter().any(|section| present.contains(section)) {
-            return;
-        }
+        sections.iter().any(|section| present.contains(section)).then_some(sections)
+    }
+
+    /// Hides or shows a section. At least one stays on, or there would be nothing left to click.
+    pub fn toggle(&mut self, section: Section, present: &[Section]) {
+        let Some(sections) = self.sections_with(section, present) else { return };
         self.sections = sections;
         for (name, by_default) in [(HIDDEN_SECTIONS, true), (SHOWN_SECTIONS, false)] {
             let changed =
@@ -571,12 +568,6 @@ mod tests {
     }
 
     #[test]
-    fn the_taskbar_leaves_out_the_frame_rate() {
-        let look = crate::draw::tests::look(vec![Section::Cpu, Section::FrameRate, Section::Power]);
-        assert_eq!(look.for_taskbar().sections, [Section::Cpu, Section::Power]);
-    }
-
-    #[test]
     fn the_last_visible_section_stays_on() {
         let mut look = Look {
             design: Design::Tiles,
@@ -597,5 +588,8 @@ mod tests {
         // Without a battery, power is on but not shown.
         look.toggle(Section::Network, &[Section::Network, Section::Cpu, Section::Memory]);
         assert!(look.shows(Section::Network));
+        let present = [Section::Network, Section::Cpu];
+        assert_eq!(look.sections_with(Section::Network, &present), None);
+        assert_eq!(look.sections_with(Section::Cpu, &present), Some(vec![Section::Network, Section::Cpu, Section::Power]));
     }
 }

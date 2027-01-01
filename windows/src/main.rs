@@ -134,6 +134,10 @@ enum Action {
     TimeRange(TimeRange),
     CpuView(CpuView),
     Overlay,
+    /// Shows or hides a section in the overlay only.
+    OverlaySection(Section),
+    /// The overlay shows the same as the taskbar again.
+    FollowTaskbar,
     TemperatureUnit(TemperatureUnit),
     VideoMemoryUnit(VideoMemoryUnit),
     /// Asks the user something, so the app must not be borrowed meanwhile. The panel closes before.
@@ -458,14 +462,19 @@ impl App {
 
     /// Counting the frames takes a little of every program that draws, so it only happens while the overlay shows them.
     fn wants_frame_rate(&self) -> bool {
-        self.overlay.is_on && self.look.shows(Section::FrameRate)
+        self.overlay.is_on && self.overlay.look(&self.look, &self.readings).shows(Section::FrameRate)
     }
 
     /// The graphics driver has to be asked for these, which can take a while and wakes up a card that sleeps. So while
     /// nobody looks at them, the history gets a value only now and then, and none on battery.
     fn wants_gpu_sensors(&self, time: f64) -> bool {
-        self.look.shows(Section::GpuTemperature)
-            || self.look.shows(Section::Fans) && self.readings.shown_fans(&self.look).iter().any(|fan| fan.kind == Kind::Gpu)
+        let overlay = self.overlay.is_on.then(|| self.overlay.look(&self.look, &self.readings));
+        let shows = |look: &Look| {
+            look.shows(Section::GpuTemperature)
+                || look.shows(Section::Fans) && self.readings.shown_fans(look).iter().any(|fan| fan.kind == Kind::Gpu)
+        };
+        shows(&self.look)
+            || overlay.as_ref().is_some_and(shows)
             || self.panel.is_some()
             || time - self.last_gpu_reading >= GPU_INTERVAL && !matches!(self.readings.power, Some(Power::OnBattery(_)))
     }
@@ -513,9 +522,9 @@ impl App {
     }
 
     fn draw_overlay(&mut self) {
+        let look = self.overlay.look(&self.look, &self.readings);
         // If it fails, the old image stays until the next refresh.
-        let _ =
-            self.overlay.draw(&mut self.artist, &self.readings, &self.look, &self.formatter, self.panel.as_ref().map(|panel| panel.window));
+        let _ = self.overlay.draw(&mut self.artist, &self.readings, &look, &self.formatter, self.panel.as_ref().map(|panel| panel.window));
     }
 
     fn draw(&mut self) {
@@ -525,9 +534,8 @@ impl App {
         }
         let Some(taskbar) = &self.taskbar else { return };
         let Some(scale) = taskbar.scale() else { return taskbar.hide() };
-        let look = self.look.for_taskbar();
         let mut display = |solid| {
-            let draw = |artist: &Artist| artist.display(&self.readings, &look, &self.formatter, scale, self.dark, solid);
+            let draw = |artist: &Artist| artist.display(&self.readings, &self.look, &self.formatter, scale, self.dark, solid);
             draw(&self.artist).or_else(|_| {
                 self.artist.renew()?;
                 draw(&self.artist)
@@ -603,10 +611,9 @@ impl App {
         }
     }
 
-    /// The sections this device can show in the taskbar.
+    /// The sections this device can show.
     fn present_sections(&self) -> Vec<Section> {
-        let is_present = |section: &Section| self.readings.has(*section) && !section.is_for_overlay_only();
-        Section::ALL.iter().map(|section| section.0).filter(is_present).collect()
+        Section::ALL.iter().map(|section| section.0).filter(|section| self.readings.has(*section)).collect()
     }
 
     fn perform(&mut self, action: Action) {
@@ -676,6 +683,11 @@ impl App {
             Action::TimeRange(choice) => choose(&mut self.time_range, choice),
             Action::CpuView(choice) => choose(&mut self.cpu_view, choice),
             Action::Overlay => self.overlay.toggle(),
+            Action::OverlaySection(section) => {
+                let look = self.overlay.look(&self.look, &self.readings);
+                self.overlay.toggle_section(section, &look, &self.present_sections());
+            }
+            Action::FollowTaskbar => self.overlay.follow_taskbar(),
             Action::TemperatureUnit(choice) => choose(&mut self.look.temperature, choice),
             Action::VideoMemoryUnit(choice) => choose(&mut self.look.video_memory, choice),
             Action::Ask(_) => return,

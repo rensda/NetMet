@@ -147,6 +147,8 @@ enum PanelAction: Equatable {
     /// Hides a fan or brings it back.
     case hideFan(String)
     case toggleOverlay, setTransparency(Double), chooseShortcut, endRecording
+    /// The values of the overlay. Resetting them makes it follow the menu bar again.
+    case toggleOverlaySection(Section), resetOverlaySections
     /// `isFinal` is false while the mouse still holds the tab.
     case setOrder(SegmentOrder, isFinal: Bool), resetOrder
     case toggleLoginItem, update, togglePinned, toggleMaximized, quit
@@ -271,6 +273,9 @@ struct PanelState {
     var chip = ""
     var isOverlayOn = false
     var transparency = Overlay.standardTransparency
+    /// What the overlay shows, and whether the user has chosen it. Otherwise it is the same as in the menu bar.
+    var overlaySections = Section.visible()
+    var hasOwnOverlaySections = false
     /// The keys that switch the overlay, if there are any.
     var shortcut: String?
     /// While the panel waits for the keys of a new shortcut: what the button shows and what is below the title.
@@ -531,6 +536,7 @@ extension PanelState {
 
     /// The last value of the display stays on, or there would be nothing left to click.
     func canToggle(_ section: Section) -> Bool { settings.sections != [section] }
+    func canToggleInOverlay(_ section: Section) -> Bool { overlaySections != [section] }
 
     var availableFans: [Fan] { settings.fans.available(readings.fans) }
     var hiddenFans: [Fan] { readings.fans.filter { settings.fans.hidden.contains($0.id) } }
