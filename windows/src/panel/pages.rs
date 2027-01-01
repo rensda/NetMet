@@ -253,6 +253,7 @@ fn describe(device: Device) -> (Icon, &'static str, &'static str) {
         Device::Board => (Icon::Board, "Mainboard", "tab:board"),
         Device::Cooling => (Icon::Fan, "Kühlung", "tab:cooling"),
         Device::Power => (Icon::Bolt, "Strom", "tab:power"),
+        Device::FrameRate => (Icon::FrameRate, "FPS", "tab:frameRate"),
     }
 }
 
@@ -420,7 +421,7 @@ fn tab_values(facts: &Facts, device: Device) -> Vec<Value> {
             }
             temperature.into_iter().chain([(number, unit, heat)]).collect()
         }
-        Device::Power | Device::Board => {
+        Device::Power | Device::Board | Device::FrameRate => {
             vec![value(&power(readings.power).1.map_or(MISSING.into(), |watts| formatter.watts(watts)))]
         }
     }
@@ -652,7 +653,7 @@ impl Chart {
                 let fan = fans::main(&readings.fans);
                 plain(fan.map(|fan| speeds(history, fan)).into_iter().collect(), None)
             }
-            Device::Power | Device::Board => {
+            Device::Power | Device::Board | Device::FrameRate => {
                 let scale = chart::power_scale(peak(history, |sample| sample.power));
                 // Earlier values may have had another meaning than the present one.
                 let series = Series::new("Leistung", history, |sample| sample.power, scale.top);
@@ -1128,7 +1129,7 @@ fn chart_detail(facts: &Facts, device: Device) -> String {
             (name, _) => name.into(),
         },
         Device::Cooling => "Temperatur und Drehzahl".into(),
-        Device::Cpu | Device::Board => String::new(),
+        Device::Cpu | Device::Board | Device::FrameRate => String::new(),
     }
 }
 
@@ -1189,7 +1190,7 @@ fn text_of(facts: &Facts, device: Device, name: &str, value: f64, gpu: Option<Id
         }
         (Device::Cpu | Device::Gpu | Device::Memory, _) => percent(value),
         (Device::Cooling, _) => formatter.speed(value),
-        (Device::Power | Device::Board, _) => formatter.watts(value),
+        (Device::Power | Device::Board | Device::FrameRate, _) => formatter.watts(value),
     })
 }
 
@@ -1214,7 +1215,7 @@ fn reading(facts: &Facts, device: Device, name: &str, sample: &Sample, gpu: Opti
         },
         // It has charts of its own.
         (Device::Cooling, _) => return None,
-        (Device::Power | Device::Board, _) => sample.power?,
+        (Device::Power | Device::Board | Device::FrameRate, _) => sample.power?,
     };
     text_of(facts, device, name, value, gpu)
 }
@@ -1239,7 +1240,7 @@ fn bounds_of(facts: &Facts, device: Device, name: &str, gpu: Option<Id>) -> Boun
             None => extremes.memory,
         },
         (Device::Cooling, _) => None,
-        (Device::Power | Device::Board, _) => extremes.power,
+        (Device::Power | Device::Board | Device::FrameRate, _) => extremes.power,
     }
 }
 
@@ -1527,7 +1528,7 @@ fn columns(b: &mut Builder, facts: &Facts, device: Device, top: f32, list: f32) 
         }
         // It has a page of its own.
         Device::Cooling => {}
-        Device::Power | Device::Board => {
+        Device::Power | Device::Board | Device::FrameRate => {
             let (name, watts) = power(readings.power);
             small_value(b, now, 0, 18.0, name, watts.map(|watts| value(&formatter.watts(watts))));
             b.title(DISPLAY, middle.left, middle.top);
@@ -1597,7 +1598,8 @@ fn value_row<'b>(b: &'b mut Builder, row: Area, unit_width: f32, name: &str, val
 
 /// Whether it is the only visible part of the display. It stays on, or there would be nothing left to click in the taskbar.
 fn is_last(facts: &Facts, section: Section) -> bool {
-    !Section::ALL.iter().any(|(other, ..)| *other != section && facts.look.shows(*other) && facts.readings.has(*other))
+    let is_visible = |other: Section| !other.is_for_overlay_only() && facts.look.shows(other) && facts.readings.has(other);
+    !Section::ALL.iter().any(|(other, ..)| *other != section && is_visible(*other))
 }
 
 fn section_switch(b: &mut Builder, facts: &Facts, row: Area, section: Section, title: &str) {
@@ -2125,6 +2127,7 @@ pub fn example(look: &Look) -> (Readings, Look) {
         has_gpu_temperature: false,
         sensors: None,
         power: None,
+        frame_rate: None,
         hidden_fans: Vec::new(),
         fans: Vec::new(),
         loads,

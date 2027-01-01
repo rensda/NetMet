@@ -370,7 +370,7 @@ impl Choice for VideoMemoryUnit {
         &[(Self::Gigabytes, "gigabytes", "GB"), (Self::Percent, "percent", "Prozent")];
 }
 
-/// What the taskbar shows.
+/// What the taskbar and the overlay show.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Section {
     Network,
@@ -385,10 +385,11 @@ pub enum Section {
     BoardTemperature,
     Fans,
     Power,
+    FrameRate,
 }
 
 impl Section {
-    pub const ALL: [(Self, &'static str, &'static str); 12] = [
+    pub const ALL: [(Self, &'static str, &'static str); 13] = [
         (Self::Network, "network", "Bandbreite"),
         (Self::Disk, "disk", "Festplatte"),
         (Self::Cpu, "cpu", "CPU"),
@@ -401,11 +402,17 @@ impl Section {
         (Self::BoardTemperature, "boardTemperature", "Mainboard-Temperatur"),
         (Self::Fans, "fans", "Lüfter"),
         (Self::Power, "power", "Strom in Watt"),
+        (Self::FrameRate, "frameRate", "FPS"),
     ];
 
     /// The others came later. They start switched off, so that an update does not suddenly fill the taskbar.
     fn is_on_by_default(self) -> bool {
         matches!(self, Self::Network | Self::Cpu | Self::Memory | Self::Power)
+    }
+
+    /// Whether the taskbar leaves it out. A program that fills the screen covers it, and only there the frame rate matters.
+    pub fn is_for_overlay_only(self) -> bool {
+        self == Self::FrameRate
     }
 }
 
@@ -458,6 +465,12 @@ impl Look {
 
     pub fn shows(&self, section: Section) -> bool {
         self.sections.contains(&section)
+    }
+
+    /// Without what only the overlay shows.
+    pub fn for_taskbar(&self) -> Self {
+        let sections = self.sections.iter().copied().filter(|section| !section.is_for_overlay_only()).collect();
+        Self { sections, ..self.clone() }
     }
 
     /// Hides or shows a section. `present` are the sections this device can show; at least
@@ -555,6 +568,12 @@ mod tests {
         assert_eq!(after("cpu", &["case"]), Some(ids(&["case", "cpu", "gone"])));
         assert_eq!(after("case", &["case", "cpu"]), Some(ids(&["cpu", "gone"])));
         assert_eq!(after("case", &["case"]), None, "the last one takes the section with it");
+    }
+
+    #[test]
+    fn the_taskbar_leaves_out_the_frame_rate() {
+        let look = crate::draw::tests::look(vec![Section::Cpu, Section::FrameRate, Section::Power]);
+        assert_eq!(look.for_taskbar().sections, [Section::Cpu, Section::Power]);
     }
 
     #[test]

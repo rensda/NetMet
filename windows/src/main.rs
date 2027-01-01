@@ -5,6 +5,7 @@ mod canvas;
 mod designs;
 mod draw;
 mod fans;
+mod frames;
 mod gpu;
 mod history;
 mod icons;
@@ -23,6 +24,7 @@ mod update;
 
 use draw::{Artist, Loads, Readings};
 use fans::{Fans, Kind};
+use frames::FrameMeter;
 use gpu::GpuReader;
 use history::{GpuSample, History, Sample};
 use icons::IconSet;
@@ -91,6 +93,7 @@ struct App {
     /// Whether the cores in Windows are threads, several for each real core.
     has_threads: bool,
     gpu_reader: GpuReader,
+    frame_meter: FrameMeter,
     fans: Fans,
     readings: Readings,
     /// The last hour of every device, also of those that the taskbar does not show.
@@ -208,6 +211,7 @@ fn main() -> Result<()> {
             core_meter: CoreMeter::default(),
             has_threads: sources::has_threads(),
             gpu_reader: GpuReader::default(),
+            frame_meter: FrameMeter::default(),
             fans: Fans::load(),
             readings: Readings {
                 history: RateHistory::new(refresh.seconds()),
@@ -219,6 +223,7 @@ fn main() -> Result<()> {
                 has_gpu_temperature: false,
                 sensors: None,
                 power: None,
+                frame_rate: None,
                 hidden_fans: Vec::new(),
                 fans: Vec::new(),
                 loads: Loads::default(),
@@ -416,6 +421,7 @@ impl App {
         let cores = sources::core_ticks().map_or(Vec::new(), |ticks| self.core_meter.update(&ticks));
         self.readings.memory = sources::memory();
         self.readings.power = sources::power();
+        self.readings.frame_rate = self.frame_meter.read(self.wants_frame_rate());
         let before = std::mem::replace(&mut self.readings.gpus, self.gpu_reader.read(time));
         if self.wants_gpu_sensors(time) {
             self.last_gpu_reading = time;
@@ -448,6 +454,11 @@ impl App {
     fn find_fans(&mut self) {
         let fans = self.fans.read(self.readings.sensors.as_ref(), &self.readings.gpus);
         (self.readings.hidden_fans, self.readings.fans) = fans.into_iter().partition(|fan| self.fans.hides(&fan.id));
+    }
+
+    /// Counting the frames takes a little of every program that draws, so it only happens while the overlay shows them.
+    fn wants_frame_rate(&self) -> bool {
+        self.overlay.is_on && self.look.shows(Section::FrameRate)
     }
 
     /// The graphics driver has to be asked for these, which can take a while and wakes up a card that sleeps. So while
@@ -514,8 +525,9 @@ impl App {
         }
         let Some(taskbar) = &self.taskbar else { return };
         let Some(scale) = taskbar.scale() else { return taskbar.hide() };
+        let look = self.look.for_taskbar();
         let mut display = |solid| {
-            let draw = |artist: &Artist| artist.display(&self.readings, &self.look, &self.formatter, scale, self.dark, solid);
+            let draw = |artist: &Artist| artist.display(&self.readings, &look, &self.formatter, scale, self.dark, solid);
             draw(&self.artist).or_else(|_| {
                 self.artist.renew()?;
                 draw(&self.artist)
@@ -591,9 +603,10 @@ impl App {
         }
     }
 
-    /// The sections this device can show.
+    /// The sections this device can show in the taskbar.
     fn present_sections(&self) -> Vec<Section> {
-        Section::ALL.iter().map(|section| section.0).filter(|section| self.readings.has(*section)).collect()
+        let is_present = |section: &Section| self.readings.has(*section) && !section.is_for_overlay_only();
+        Section::ALL.iter().map(|section| section.0).filter(is_present).collect()
     }
 
     fn perform(&mut self, action: Action) {

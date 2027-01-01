@@ -468,7 +468,8 @@ fn every_setting_can_be_reached() {
         .concat(),
     );
     choices.extend([all::<crate::icons::IconSet>("icons"), all::<TemperatureUnit>("temperature"), all::<VideoMemoryUnit>("vram")].concat());
-    choices.extend(Section::ALL.iter().filter(|section| section.0 != Section::Power).map(|section| format!("section:{}", section.1)));
+    let in_taskbar = Section::ALL.iter().filter(|section| section.0 != Section::Power && !section.0.is_for_overlay_only());
+    choices.extend(in_taskbar.map(|section| format!("section:{}", section.1)));
     for key in choices {
         assert!(found.contains(&key), "{key}");
     }
