@@ -16,7 +16,8 @@ struct PanelDrives {
 
     init(count: Int, in layout: PanelLayout = .standard) {
         let frame = PanelCores.frame(in: layout)
-        caption = NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: Self.captionHeight)
+        let caption = NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: Self.captionHeight)
+        self.caption = caption
         let space = frame.maxY - caption.maxY
         let height = min(max((space / CGFloat(max(1, count))).rounded(.down), Self.rowHeights.lowerBound), Self.rowHeights.upperBound)
         let places = (0..<min(count, Int(space / height))).map { NSRect(x: frame.minX, y: caption.maxY + height * CGFloat($0), width: frame.width, height: height) }
