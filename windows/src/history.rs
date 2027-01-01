@@ -29,6 +29,8 @@ pub struct Sample {
     /// Revolutions per minute, each at the `place` of its fan. NaN where nothing could be measured.
     pub fans: Vec<f32>,
     pub memory: Option<f64>,
+    /// One temperature per memory module, None for one without a sensor. Small for the same reason as the cores.
+    pub modules: Vec<Option<f32>>,
     pub gpus: Vec<GpuSample>,
     /// Watts out of or into the battery, never negative.
     pub power: Option<f64>,
@@ -72,6 +74,7 @@ impl Sample {
         });
         let core = |index: usize| mean(samples.iter().map(|sample| sample.cores.get(index).map(|load| f64::from(*load))));
         let count = samples.iter().map(|sample| sample.cores.len()).max().unwrap_or(0);
+        let module = |index: usize| mean(samples.iter().map(|sample| sample.module(index))).map(|celsius| celsius as f32);
         let fans = (0..samples.iter().map(|sample| sample.fans.len()).max().unwrap_or(0))
             .map(|place| mean(samples.iter().map(|sample| sample.fan(place))).map_or(f32::NAN, |speed| speed as f32));
         Sample {
@@ -84,10 +87,20 @@ impl Sample {
             board_temperature: of(|sample| sample.board_temperature),
             fans: fans.collect(),
             memory: of(|sample| sample.memory),
+            modules: (0..module_count(samples)).map(module).collect(),
             gpus: gpus.collect(),
             power: of(|sample| sample.power),
         }
     }
+
+    /// The temperature of this memory module.
+    pub fn module(&self, index: usize) -> Option<f64> {
+        self.modules.get(index).copied().flatten().map(f64::from)
+    }
+}
+
+fn module_count(samples: &[&Sample]) -> usize {
+    samples.iter().map(|sample| sample.modules.len()).max().unwrap_or(0)
 }
 
 /// The lowest and the highest one of some values.
@@ -112,6 +125,8 @@ pub struct Extremes {
     pub cpu: Bounds,
     pub cpu_temperature: Bounds,
     pub memory: Bounds,
+    /// Of the temperature of every memory module.
+    pub modules: Vec<Bounds>,
     pub gpus: Vec<GpuExtremes>,
     pub power: Bounds,
 }
@@ -153,6 +168,7 @@ impl Extremes {
             cpu: of(|sample| sample.cpu),
             cpu_temperature: of(|sample| sample.cpu_temperature),
             memory: of(|sample| sample.memory),
+            modules: (0..module_count(samples)).map(|index| bounds(samples.iter().map(|sample| sample.module(index)))).collect(),
             gpus: gpus.collect(),
             power: of(|sample| sample.power),
         }
@@ -279,6 +295,15 @@ mod tests {
                 assert_eq!((newest.time, newest.cpu), (8999.0 * interval, Some(8999.0 * interval)));
             }
         }
+    }
+
+    #[test]
+    fn every_memory_module_has_its_own_average() {
+        let sample = |time, modules: &[Option<f32>]| Sample { time, modules: modules.to_vec(), ..Default::default() };
+        let samples = [sample(0.0, &[Some(40.0), None]), sample(1.0, &[Some(42.0), None, Some(50.0)]), sample(2.0, &[])];
+        let samples: Vec<_> = samples.iter().collect();
+        assert_eq!(Sample::average(&samples).modules, [Some(41.0), None, Some(50.0)]);
+        assert_eq!(Extremes::new(&samples).modules, [Some((40.0, 42.0)), None, Some((50.0, 50.0))]);
     }
 
     #[test]

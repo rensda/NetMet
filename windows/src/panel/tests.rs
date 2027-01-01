@@ -74,6 +74,7 @@ impl Fixture {
                     .map(|speed| (speed * (1.0 + 0.01 * noise + if speed > 2000.0 { 0.0 } else { 0.35 * peak(28.0, 9.0) })) as f32)
                     .to_vec(),
                 memory: Some(0.43 + 0.01 * (x / 9.0).sin()),
+                modules: vec![Some((40.0 + 1.3 * x / 60.0) as f32), Some((41.4 + 1.2 * x / 60.0) as f32)],
                 gpus: vec![GpuSample {
                     id: GPU,
                     load: Some(0.02 + 0.015 * noise + 0.2 * peak(39.0, 3.0)),
@@ -140,6 +141,7 @@ impl Fixture {
                 board_temperature: Some(38.0),
                 fans: vec![2850.0, (900.0 + 500.0 * busy) as f32],
                 memory: Some(0.43 + 0.05 * (x / 500.0).sin()),
+                modules: vec![Some((40.0 + 3.0 * busy) as f32), Some((44.0 + 4.0 * busy) as f32)],
                 gpus: vec![GpuSample {
                     id: GPU,
                     load: Some(0.05 * noise + 0.3 * busy),
@@ -166,6 +168,16 @@ impl Fixture {
         }
         self.cpu_view = CpuView::Cores;
         self
+    }
+
+    /// Memory modules with these temperatures, which were a little lower before.
+    fn set_modules(&mut self, modules: &[Option<f64>]) {
+        for sample in &mut self.history.samples {
+            let before = |celsius: f64| (celsius - 4.0 + sample.time / 15.0) as f32;
+            sample.modules = modules.iter().map(|celsius| celsius.map(before)).collect();
+        }
+        self.history.extremes.modules = modules.iter().map(|celsius| celsius.map(|celsius| (celsius - 4.0, celsius))).collect();
+        self.readings.sensors = Some(Sensors { memory: modules.to_vec(), ..Default::default() });
     }
 
     fn facts(&self) -> Facts<'_> {
@@ -620,6 +632,57 @@ fn an_old_service_can_be_updated_from_the_fans() {
     fixture.service = Service::Missing;
     fixture.readings.sensors = None;
     assert!(has(&fixture.scene(&on(COOLING)), "sensors"));
+}
+
+#[test]
+fn every_memory_module_has_a_curve() {
+    let mut fixture = Fixture::new();
+    let page = on(Page::Device(Device::Memory));
+    let dotted = |scene: &Scene| {
+        let colors = scene.marks.iter().filter_map(|mark| match mark {
+            Mark::Curve { dash: crate::canvas::Dash::Dots(..), color, .. } => Some(*color),
+            _ => None,
+        });
+        colors.collect::<Vec<_>>()
+    };
+    let texts = |scene: &Scene| {
+        let texts = scene.marks.iter().filter_map(|mark| match mark {
+            Mark::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        });
+        texts.collect::<Vec<_>>()
+    };
+    // Of the scale on the right.
+    let unit = |scene: &Scene| {
+        let plot = scene.plot.unwrap();
+        let unit = scene.marks.iter().find_map(|mark| match mark {
+            Mark::Text { text, place, .. } if *place == (plot.right + 10.0, plot.top - 14.0) => Some(text.clone()),
+            _ => None,
+        });
+        unit.unwrap()
+    };
+    for count in [1, 2, 4, 8] {
+        fixture.set_modules(&vec![Some(40.0); count]);
+        let scene = fixture.scene(&page);
+        let mut colors = dotted(&scene);
+        assert_eq!(colors.len(), count);
+        colors.dedup();
+        assert_eq!(colors.len(), count, "neighbors look the same");
+        assert_eq!(unit(&scene), "°C");
+    }
+    let line = |fixture: &Fixture| fixture.scene(&page).find("extremes").unwrap().name.clone();
+    fixture.set_modules(&[Some(40.0), Some(50.0)]);
+    assert!(line(&fixture).ends_with("; Riegel 1: Minimum 36 °C, Maximum 40 °C; Riegel 2: Minimum 46 °C, Maximum 50 °C"));
+    fixture.set_modules(&[Some(40.0), None, Some(50.0), Some(60.0)]);
+    assert!(line(&fixture).ends_with("; Temperatur: Minimum 36 °C, Maximum 60 °C"));
+    // One without a sensor has no curve, and the others keep their names.
+    let scene = fixture.scene(&page);
+    assert_eq!(dotted(&scene).len(), 3);
+    let names = |name: &str| texts(&scene).iter().filter(|text| *text == name).count();
+    assert_eq!([names("Riegel 1"), names("Riegel 2"), names("Riegel 3")], [2, 1, 2], "in the chart and in the list");
+    fixture.set_modules(&[None, None]);
+    let scene = fixture.scene(&page);
+    assert!(dotted(&scene).is_empty() && unit(&scene) == "GB");
 }
 
 #[test]
@@ -1301,9 +1364,15 @@ fn every_page_can_be_drawn() {
     };
     scenes.push((Box::new(outdated), on(Page::Device(Device::Cpu))));
     let modules = |fixture: &mut Fixture| {
-        fixture.readings.sensors = Some(Sensors { memory: vec![Some(41.3), None, Some(42.6), Some(80.2)], ..Default::default() });
+        fixture.set_modules(&[Some(41.3), None, Some(42.6), Some(80.2)]);
     };
     scenes.push((Box::new(modules), on(Page::Device(Device::Memory))));
+    let warm = |fixture: &mut Fixture| fixture.set_modules(&[Some(41.3), Some(42.6), Some(44.1), Some(46.2)]);
+    scenes.push((Box::new(warm), State { mouse: Some((300.0, 300.0)), ..on(Page::Device(Device::Memory)) }));
+    let one = |fixture: &mut Fixture| fixture.set_modules(&[Some(52.0)]);
+    scenes.push((Box::new(one), on(Page::Device(Device::Memory))));
+    let eight = |fixture: &mut Fixture| fixture.set_modules(&(0..8).map(|index| Some(40.0 + 3.0 * f64::from(index))).collect::<Vec<_>>());
+    scenes.push((Box::new(eight), State { mouse: Some((300.0, 300.0)), ..on(Page::Device(Device::Memory)) }));
     let old_service = |fixture: &mut Fixture| {
         fixture.service = Service::Outdated;
         fixture.readings.sensors = Some(Sensors::default());
@@ -1507,10 +1576,11 @@ fn long_values_do_not_run_into_anything() {
         }
     }
     for count in [0, 1, 2, 4, 8] {
-        fixture.readings.sensors = Some(Sensors { memory: vec![Some(99.0); count], ..Default::default() });
+        fixture.set_modules(&vec![Some(99.0); count]);
         for service in [Service::Missing, Service::Outdated, Service::Current] {
             fixture.service = service;
             check(&fixture, &on(Page::Device(Device::Memory)));
+            check(&fixture, &State { mouse: Some((300.0, 300.0)), ..on(Page::Device(Device::Memory)) });
             check(&fixture, &on(Page::Device(Device::Cpu)));
         }
     }

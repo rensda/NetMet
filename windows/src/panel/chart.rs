@@ -88,13 +88,16 @@ pub struct Series {
     pub is_downwards: bool,
     /// Points further apart than this are not connected.
     pub gap: f64,
+    /// None for the color of the device.
+    pub color: Option<u32>,
 }
 
 impl Series {
     pub fn new(name: &'static str, history: &Excerpt, value: impl Fn(&Sample) -> Option<f64>, top: f64) -> Self {
         let now = history.now();
         let points = history.samples.iter().map(|sample| (now - sample.time, value(sample).map(|value| value / top))).collect();
-        Self { name, arrow: "", points, width: 1.75, dash: Dash::None, fill: Some(0.28), is_downwards: false, gap: history.gap }
+        let (arrow, dash, fill) = ("", Dash::None, Some(0.28));
+        Self { name, arrow, points, width: 1.75, dash, fill, is_downwards: false, gap: history.gap, color: None }
     }
 
     pub fn has_values(&self) -> bool {

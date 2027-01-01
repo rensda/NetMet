@@ -224,6 +224,22 @@ fn device_color(device: Device, colors: &Palette) -> u32 {
     device.color(Colors::Automatic, colors.dark).unwrap_or(colors.dim)
 }
 
+/// The curves of memory modules in the order of Windows. More than these are not drawn.
+const MODULES: [&str; 8] = ["Riegel 1", "Riegel 2", "Riegel 3", "Riegel 4", "Riegel 5", "Riegel 6", "Riegel 7", "Riegel 8"];
+/// The names of more curves than this would cover each other.
+const MOST_NAMED_MODULES: usize = 4;
+
+/// Modules are often about as warm as each other, so each curve has a color of its own.
+fn module_color(index: usize, dark: bool) -> Option<u32> {
+    const COLORS: [Device; 4] = [Device::Cpu, Device::Disk, Device::Gpu, Device::Network];
+    COLORS[index % COLORS.len()].color(Colors::Automatic, dark)
+}
+
+/// The number of the module that a curve belongs to. A single one is just called "Temperatur".
+fn module_of(name: &str) -> Option<usize> {
+    if name == "Temperatur" { Some(0) } else { MODULES.iter().position(|module| *module == name) }
+}
+
 /// Icon, title and key.
 fn describe(device: Device) -> (Icon, &'static str, &'static str) {
     match device {
@@ -619,7 +635,16 @@ impl Chart {
                     let label = |share: f64| chart::number((total * share * 10.0).round() / 10.0, formatter);
                     ([1.0, 0.75, 0.5, 0.25, 0.0].map(label), "GB")
                 });
-                plain(vec![share(|sample| sample.memory, "Belegt")], right)
+                let count = readings.sensors.as_ref().map_or(0, |sensors| sensors.memory.len());
+                let names = if count == 1 { &["Temperatur"][..] } else { &MODULES[..count.min(MODULES.len())] };
+                let modules = names.iter().enumerate().map(|(index, name)| Series {
+                    color: module_color(index, facts.dark),
+                    ..temperature(Series::new(name, history, |sample| sample.module(index), 100.0))
+                });
+                // Not every module has a sensor.
+                let modules: Vec<_> = modules.filter(Series::has_values).collect();
+                let right = if modules.is_empty() { right } else { Some(degrees()) };
+                plain([vec![share(|sample| sample.memory, "Belegt")], modules].concat(), right)
             }
             Device::Cooling => {
                 let fan = fans::main(&readings.fans);
@@ -691,7 +716,7 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32, extr
     extremes(b, facts, device, &plot, &chart, gpu);
 
     for series in &chart.series {
-        curve(b, &plot, series, color, plot.zero());
+        curve(b, &plot, series, series.color.unwrap_or(color), plot.zero());
     }
     let names: Vec<_> = chart.series.iter().map(|series| format!("{}{}", series.arrow, series.name)).collect();
     let left = raster.left + 10.0;
@@ -701,14 +726,16 @@ fn device_page(b: &mut Builder, facts: &Facts, device: Device, scroll: f32, extr
         let widths: Vec<_> = names.iter().map(|name| b.width(name, SMALL, false)).collect();
         chart::name_places(&plot, &chart.series, &widths, left)
     };
+    let is_crowded = device == Device::Memory && chart.series.len() > 1 + MOST_NAMED_MODULES;
     for ((name, series), place) in names.iter().zip(&chart.series).zip(places) {
-        if series.has_values() {
-            b.halo_text(name, SMALL, false, (left, place), colors.text, Some(colors.well));
+        if series.has_values() && !(is_crowded && series.color.is_some()) {
+            b.halo_text(name, SMALL, false, (left, place), series.color.unwrap_or(colors.text), Some(colors.well));
         }
     }
     for series in &chart.series {
         if let Some((_, Some(share))) = series.points.last() {
-            b.dot((raster.right, plot.y(*share, series.is_downwards)), 3.0, color, Some((2.0, colors.well)));
+            let place = (raster.right, plot.y(*share, series.is_downwards));
+            b.dot(place, 3.0, series.color.unwrap_or(color), Some((2.0, colors.well)));
         }
     }
     if let Some(mouse) = mouse {
@@ -1052,6 +1079,7 @@ fn text_of(facts: &Facts, device: Device, name: &str, value: f64, gpu: Option<Id
         (Device::Network, _) => formatter.rate(value, value, look.bandwidth),
         (Device::Disk, _) => formatter.disk_rate(value, value),
         (Device::Cpu | Device::Gpu, "Temperatur") => formatter.temperature(value, look.temperature),
+        (Device::Memory, name) if module_of(name).is_some() => formatter.temperature(value, look.temperature),
         (Device::Gpu, "VRAM") if look.video_memory == VideoMemoryUnit::Gigabytes => {
             let total = readings.gpus.iter().find(|other| Some(other.id) == gpu)?.memory?.total;
             formatter.gigabytes((value * total as f64) as u64)
@@ -1077,7 +1105,10 @@ fn reading(facts: &Facts, device: Device, name: &str, sample: &Sample, gpu: Opti
         (Device::Cpu, _) => sample.cpu?,
         (Device::Gpu, "VRAM") => gpu_sample?.memory?,
         (Device::Gpu, _) => gpu_sample?.load?,
-        (Device::Memory, _) => sample.memory?,
+        (Device::Memory, name) => match module_of(name) {
+            Some(index) => return sample.module(index).map(|celsius| facts.short_degrees(celsius)),
+            None => sample.memory?,
+        },
         // It has charts of its own.
         (Device::Cooling, _) => return None,
         (Device::Power | Device::Board, _) => sample.power?,
@@ -1100,7 +1131,10 @@ fn bounds_of(facts: &Facts, device: Device, name: &str, gpu: Option<Id>) -> Boun
         (Device::Gpu, "Temperatur") => card?.temperature,
         (Device::Gpu, "VRAM") => card?.memory,
         (Device::Gpu, _) => card?.load,
-        (Device::Memory, _) => extremes.memory,
+        (Device::Memory, name) => match module_of(name) {
+            Some(index) => *extremes.modules.get(index)?,
+            None => extremes.memory,
+        },
         (Device::Cooling, _) => None,
         (Device::Power | Device::Board, _) => extremes.power,
     }
@@ -1113,12 +1147,17 @@ fn extremes(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, chart: 
     // The space in front of a text, the text, whether it is bold, and its color.
     let mut texts: Vec<(f32, String, bool, u32)> = Vec::new();
     let mut spoken = Vec::new();
-    for series in &chart.series {
-        let name = series.name;
-        let Some((lowest, highest)) = bounds_of(facts, device, name, gpu) else { continue };
+    let mut lines: Vec<_> = chart.series.iter().map(|series| (series.name, bounds_of(facts, device, series.name, gpu))).collect();
+    // The line has no room for more than two modules, so they share one entry.
+    if device == Device::Memory && lines.len() > 3 {
+        let all = lines.split_off(1).into_iter().filter_map(|line| line.1);
+        lines.push(("Temperatur", all.reduce(|one, other| (one.0.min(other.0), one.1.max(other.1)))));
+    }
+    for (name, bounds) in lines {
+        let Some((lowest, highest)) = bounds else { continue };
         let text = |value| text_of(facts, device, name, value, gpu);
         let (Some(low), Some(high)) = (text(lowest), text(highest)) else { continue };
-        let color = |value| colors.heat(if name == "Temperatur" { Heat::new(value) } else { Heat::Normal });
+        let color = |value| colors.heat(if module_of(name).is_some() { Heat::new(value) } else { Heat::Normal });
         spoken.push(format!("{name}: Minimum {low}, Maximum {high}"));
         texts.push((if texts.is_empty() { 0.0 } else { BETWEEN_CURVES }, name.into(), false, colors.dim));
         texts.push((8.0, "Min".into(), false, colors.dim));
@@ -1164,7 +1203,8 @@ fn reading_mark(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, cha
     b.scene.marks.push(Mark::Block { area: line, radius: 0.0, color: colors.text, alpha: 0.7 });
     for series in &chart.series {
         if let Some((_, Some(share))) = series.points.iter().find(|point| point.0 == age) {
-            b.dot((x.round() + 0.5, plot.y(*share, series.is_downwards)), 3.5, color, Some((2.0, 0xFFFFFF)));
+            let place = (x.round() + 0.5, plot.y(*share, series.is_downwards));
+            b.dot(place, 3.5, series.color.unwrap_or(color), Some((2.0, 0xFFFFFF)));
         }
     }
 
@@ -1198,7 +1238,7 @@ fn reading_mark(b: &mut Builder, facts: &Facts, device: Device, plot: &Plot, cha
             Dash::Lines(..) => Dash::Lines(5.0, 3.0),
             Dash::Dots(..) => Dash::Dots(1.5, 3.5),
         };
-        b.curve(vec![(left + 1.0, top + 10.0), (left + 15.0, top + 10.0)], 2.0, dash, color);
+        b.curve(vec![(left + 1.0, top + 10.0), (left + 15.0, top + 10.0)], 2.0, dash, series.color.unwrap_or(color));
         b.text(series.name, NORMAL, false, (left + NAMES, line), colors.text);
         let (number, unit) = split(&value);
         let end = if unit.is_empty() { right } else { b.text_to(unit, SMALL, false, (right, line), colors.dim) - 3.0 };
@@ -1363,7 +1403,10 @@ fn columns(b: &mut Builder, facts: &Facts, device: Device, top: f32, list: f32) 
             let modules = readings.sensors.as_ref().map_or(&[][..], |sensors| &sensors.memory);
             if !modules.is_empty() {
                 b.title("Temperatur", middle.left, middle.top);
-                memory_modules(b, middle, modules.iter().map(|celsius| degrees(*celsius)).collect());
+                let has_curve =
+                    |index: usize| index < MODULES.len() && facts.history.samples.iter().any(|sample| sample.module(index).is_some());
+                let curves = (0..modules.len()).map(|index| module_color(index, facts.dark).filter(|_| has_curve(index))).collect();
+                memory_modules(b, middle, modules.iter().map(|celsius| degrees(*celsius)).collect(), curves);
             } else if facts.service == Service::Current {
                 b.title("Temperatur", middle.left, middle.top);
                 let (text, row) = ("Kein Riegel erkannt", row(middle, 0));
@@ -1442,20 +1485,27 @@ fn large_value(b: &mut Builder, column: Area, index: usize, name: &str, text: &s
 }
 
 /// The temperature of every memory module. Four move closer together, so that all of them can be seen at once.
-fn memory_modules(b: &mut Builder, column: Area, values: Vec<Option<Value>>) {
+/// A dot in the color of its curve stands in front of each, if it has one.
+fn memory_modules(b: &mut Builder, column: Area, values: Vec<Option<Value>>, curves: Vec<Option<u32>>) {
     const UNIT: f32 = 18.0;
     let count = values.len();
     let name = |index: usize| if count == 1 { "Riegel".into() } else { format!("Riegel {}", index + 1) };
+    let show = |b: &mut Builder, index: usize, row: Area| {
+        const DOT: f32 = 14.0;
+        if let Some(color) = curves[index] {
+            b.dot((row.left + 4.0, row.middle().1), 4.0, color, None);
+        }
+        // All names start at the same place, also without a curve.
+        let indent = if curves.iter().any(Option::is_some) { DOT } else { 0.0 };
+        value_row(b, Area { left: row.left + indent, ..row }, UNIT, &name(index), values[index].clone());
+    };
     if count == 4 {
         let height = COLUMN / 4.0;
-        for (index, value) in values.into_iter().enumerate() {
-            let row = Area::new(column.left, column.top + 24.0 + height * index as f32, column.width(), height);
-            value_row(b, row, UNIT, &name(index), value);
+        for index in 0..count {
+            show(b, index, Area::new(column.left, column.top + 24.0 + height * index as f32, column.width(), height));
         }
     } else {
-        rows(b, column, count, |b, index, row| {
-            value_row(b, row, UNIT, &name(index), values[index].clone());
-        });
+        rows(b, column, count, show);
     }
 }
 
