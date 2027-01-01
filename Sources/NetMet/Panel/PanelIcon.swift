@@ -2,7 +2,7 @@ import AppKit
 
 /// The icons of the panel's controls, from Lucide (ISC). See licenses/icons.txt. The two overlapping squares are drawn like those of Windows.
 enum PanelIcon: CaseIterable {
-    case palette, ruler, pictureInPicture, settings, power, history, timer, chevronDown, check, grip, maximize, restore, pencil, eye, eyeOff
+    case palette, ruler, pictureInPicture, settings, power, history, timer, chevronDown, check, grip, pin, maximize, restore, pencil, eye, eyeOff
 
     /// Lines on the same grid as in `Icon`.
     func path(in rect: NSRect, lineWidth: CGFloat) -> NSBezierPath {
@@ -23,6 +23,7 @@ enum PanelIcon: CaseIterable {
         case .chevronDown: "M6 9 L12 15 L18 9"
         case .check: "M20 6 L9 17 L4 12"
         case .pencil: "M21.17 6.81 C22.27 5.71 22.28 3.93 21.17 2.83 C20.07 1.72 18.29 1.72 17.19 2.83 L3.84 16.17 C3.61 16.41 3.44 16.69 3.34 17 L2.02 21.36 C1.97 21.53 2.02 21.72 2.15 21.85 C2.28 21.98 2.47 22.03 2.64 21.98 L7 20.66 C7.31 20.56 7.6 20.39 7.83 20.16 Z M15 5 L19 9"
+        case .pin: "M12 17 L12 22 M9 10.76 C9 11.52 8.57 12.21 7.89 12.55 L6.11 13.45 C5.43 13.79 5 14.48 5 15.24 L5 16 C5 16.55 5.45 17 6 17 L18 17 C18.55 17 19 16.55 19 16 L19 15.24 C19 14.48 18.57 13.79 17.89 13.45 L16.11 12.55 C15.43 12.21 15 11.52 15 10.76 L15 7 C15 6.45 15.45 6 16 6 C17.1 6 18 5.1 18 4 C18 2.9 17.1 2 16 2 L8 2 C6.9 2 6 2.9 6 4 C6 5.1 6.9 6 8 6 C8.55 6 9 6.45 9 7 Z"
         case .eye: "M2.06 12.35 C1.98 12.12 1.98 11.88 2.06 11.65 C3.72 7.63 7.65 5 12 5 C16.35 5 20.28 7.63 21.94 11.65 C22.02 11.88 22.02 12.12 21.94 12.35 C20.28 16.37 16.35 19 12 19 C7.65 19 3.72 16.37 2.06 12.35 M9 12 C9 10.34 10.34 9 12 9 C13.66 9 15 10.34 15 12 C15 13.66 13.66 15 12 15 C10.34 15 9 13.66 9 12 Z"
         case .eyeOff: "M10.73 5.08 C15.52 4.51 20.1 7.19 21.94 11.65 C22.02 11.88 22.02 12.12 21.94 12.35 C21.57 13.24 21.08 14.08 20.49 14.84 M14.08 14.16 C12.91 15.29 11.04 15.28 9.88 14.12 C8.72 12.96 8.71 11.09 9.84 9.92 M17.48 17.5 C14.79 19.09 11.55 19.43 8.59 18.45 C5.63 17.46 3.25 15.23 2.06 12.35 C1.98 12.12 1.98 11.88 2.06 11.65 C2.95 9.5 4.51 7.7 6.51 6.51 M2 2 L22 22"
         case .maximize: "M5 3 L19 3 C20.1 3 21 3.9 21 5 L21 19 C21 20.1 20.1 21 19 21 L5 21 C3.9 21 3 20.1 3 19 L3 5 C3 3.9 3.9 3 5 3 Z"

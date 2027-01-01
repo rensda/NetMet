@@ -33,6 +33,8 @@ Zu jeder neuen Version gibt es eine DMG und eine MSI. Alle Versionen stehen unte
 
 Ein Klick auf die Anzeige öffnet den Leistungsmonitor. Ein Klick daneben oder Esc schließt ihn wieder.
 
+**Anpinnen:** Der Knopf mit der Nadel unten rechts lässt das Fenster geöffnet, auch wenn woanders geklickt wird. Es bleibt dann vor den anderen Fenstern und lässt sich an jeder freien Stelle mit der Maus verschieben, zum Beispiel im Diagramm. Ein Klick auf die Anzeige oder Esc schließt es weiterhin, ein zweiter Klick auf die Nadel löst es. NetMet merkt sich die Nadel, öffnet das Fenster aber immer bei der Anzeige und nach einem Neustart nicht von selbst.
+
 **Größe ändern:** Das Fenster lässt sich an jeder Ecke und jedem Rand größer oder kleiner ziehen, zwei kurze Striche markieren die Ecke mit dem meisten Platz. Der Knopf neben „NetMet beenden“ maximiert es auf den ganzen Bildschirm, frei bleiben nur Taskleiste oder Menüleiste und Dock. Ein zweiter Klick stellt die vorige Größe wieder her. Den zusätzlichen Platz bekommt vor allem das Diagramm, die Schrift bleibt gleich groß. NetMet merkt sich Größe und Maximierung, auch nach einem Neustart. Die kleinste Größe ist 640 × 400 Punkte.
 
 ![Der Leistungsmonitor von NetMet auf dem Mac mit Beispieldaten, links hell mit der Bandbreite der letzten Minute, rechts dunkel mit CPU und Temperatur der letzten 60 Minuten, jeweils mit Min und Max über dem Diagramm](docs/panel.png)

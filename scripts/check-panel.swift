@@ -1,4 +1,4 @@
-// Takes pictures of all pages of NetMet's panel, which must be open, records a shortcut in it and changes its size. Usage: swift scripts/check-panel.swift <folder>
+// Takes pictures of all pages of NetMet's panel, which must be open, records a shortcut in it, changes its size and pins it. Usage: swift scripts/check-panel.swift <folder>
 import AppKit
 
 func fail(_ text: String) -> Never {
@@ -6,10 +6,12 @@ func fail(_ text: String) -> Never {
     exit(1)
 }
 
+/// A pinned panel is further back.
 func panel() -> CGRect? {
+    let levels = [CGWindowLevelForKey(.popUpMenuWindow), CGWindowLevelForKey(.floatingWindow)].map { Int($0) }
     let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
     return windows.first {
-        $0[kCGWindowOwnerName as String] as? String == "NetMet" && $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow))
+        $0[kCGWindowOwnerName as String] as? String == "NetMet" && levels.contains($0[kCGWindowLayer as String] as? Int ?? 0)
     }.flatMap { $0[kCGWindowBounds as String] as? NSDictionary }.flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
 }
 
@@ -149,7 +151,31 @@ maximize(room)
 expect(large, "restored")
 drag(from: grip(large), x: isLeft ? wider : -wider, y: -higher)
 expect(frame, "after dragging the corner back")
+
+// A pinned panel stays open when something else is clicked, here the wallpaper. With that click macOS also moves
+// the windows of all programs out of the way, and back with the next one.
+func clickElsewhere() {
+    click(CGPoint(x: isLeft ? room.minX + 25 : room.maxX - 25, y: frame.midY))
+    sleep(1)
+}
+func pin(_ frame: CGRect) { click(CGPoint(x: frame.maxX - 13 - quitWidth - 64, y: frame.maxY - 23)) }
+pin(frame)
+guard stored("panelPinned") as? Bool == true else { fail("the panel did not store that it is pinned") }
+clickElsewhere()
+expect(frame, "after a click elsewhere, pinned")
+clickElsewhere()
+expect(frame, "after another click elsewhere, pinned")
+// Between the title of the chart and its time range there is nothing to click.
+drag(from: CGPoint(x: frame.minX + 280, y: frame.minY + 128), x: isLeft ? -wider / 2 : wider / 2, y: 0)
+guard let moved = panel(), moved.size == frame.size, abs(moved.minX - frame.minX) >= wider / 4 else { fail("the mouse did not move the pinned panel: \(String(describing: panel()))") }
+print("The pinned panel moved to \(moved).")
+capture("pinned", moved)
+pin(moved)
+guard stored("panelPinned") as? Bool == false else { fail("the panel did not store that it is no longer pinned") }
+clickElsewhere()
+guard panel() == nil else { fail("a click elsewhere did not close the panel") }
+clickElsewhere()
 // The next steps start with the standard size.
-for key in ["panelWidth", "panelHeight", "panelMaximized"] { CFPreferencesSetAppValue(key as CFString, nil, domain) }
+for key in ["panelWidth", "panelHeight", "panelMaximized", "panelPinned"] { CFPreferencesSetAppValue(key as CFString, nil, domain) }
 CFPreferencesAppSynchronize(domain)
-print("The panel shows all pages, records a shortcut and changes its size.")
+print("The panel shows all pages, records a shortcut, changes its size and stays open when it is pinned.")

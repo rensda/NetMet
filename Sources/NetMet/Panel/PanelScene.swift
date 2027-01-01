@@ -503,8 +503,10 @@ struct PanelScene {
         let quit = "NetMet beenden"
         let width = 16 + 16 + 6 + PanelCanvas.width(quit, PanelFont.text)
         let right = NSRect(x: layout.width - 12 - width, y: top + 8, width: width, height: Self.rowHeight)
+        let beside = NSRect(x: right.minX - 8 - 32, y: right.minY, width: 32, height: right.height)
+        tool(id: "pin", .pin, "Immer geöffnet lassen", frame: beside.offsetBy(dx: -8 - 32, dy: 0), action: .togglePinned, isOn: state.isPinned, showsTitle: false)
         tool(id: "maximize", state.isMaximized ? .restore : .maximize, state.isMaximized ? "Wiederherstellen" : "Maximieren",
-             frame: NSRect(x: right.minX - 8 - 32, y: right.minY, width: 32, height: right.height), action: .toggleMaximized, isOn: false, showsTitle: false)
+             frame: beside, action: .toggleMaximized, isOn: false, showsTitle: false)
         tool(id: "quit", .power, quit, frame: right, action: .quit, isOn: false)
     }
 

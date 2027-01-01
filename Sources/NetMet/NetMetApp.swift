@@ -84,7 +84,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         panel.onClose = { [weak self] in self?.statusItem.button?.highlight(false) }
         overlay.onClick = { [weak self] isSecondary in
             guard let self else { return }
-            if panel.isOpen || !isSecondary { return panel.close() }
+            // The left button also moves the overlay, which is no reason to close a pinned panel.
+            if !isSecondary { return panel.turnAway() }
+            if panel.isOpen { return panel.close() }
             panel.open(at: overlay.panel.frame, on: overlay.panel.screen)
         }
 
@@ -408,7 +410,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             toggleLoginItem()
             updatePanel()
         case .update:
+            // A pinned panel would be in front of the window with the update.
+            panel.close()
             updater?.checkForUpdates(nil)
+        case .togglePinned:
+            panel.togglePinned()
         case .toggleMaximized:
             panel.toggleMaximized()
         case .quit:

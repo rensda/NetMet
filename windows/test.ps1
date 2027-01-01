@@ -599,6 +599,47 @@ try {
     Assert ((Bounds (Panel)) -eq $standard) 'The standard size is back'
     ClosePanel
 
+    Step 'Pinned panel'
+    # On the side without the panel.
+    $beside = $toLeft ? $free.Left + 20 : $free.Right - 20
+    $height = $free.Top + [int]($free.Height / 2)
+    function ClickElsewhere {
+        [Test.Native]::Click([Test.Native+Rect]@{ Left = $beside - 2; Right = $beside + 2; Top = $height - 2; Bottom = $height + 2 })
+        WaitFor 'Another window has the keyboard' 5 { [Test.Native]::GetForegroundWindow() -ne (Panel) }
+    }
+    OpenPanel tab:cpu
+    Assert (-not (IsOn (Item pin))) 'At first the panel is not pinned'
+    ClickElsewhere
+    WaitFor 'A click elsewhere closes it' 5 { -not (PanelIsOpen) }
+    OpenPanel
+    ClickItem pin
+    WaitFor 'NetMet remembers the pin' 5 { (Value $settings panelPinned) -eq 1 -and (IsOn (Item pin)) }
+    ClickElsewhere
+    Start-Sleep 2
+    Assert (PanelIsOpen) 'A click elsewhere leaves the pinned panel open'
+    Assert ((Bounds (Panel)) -eq $standard) 'It stays where it is'
+    PanelScreenshot panel-pinned
+    $aside = $toLeft ? -100 : 100
+    [Test.Native]::Drag($standard.Left + 320, $standard.Top + 250, $aside, -20)
+    $wanted = $standard
+    $wanted.Offset($aside, -20)
+    WaitFor 'The mouse moves it by an empty spot' 5 { (Bounds (Panel)) -eq $wanted }
+    ClosePanel
+    OpenPanel
+    Assert ((Bounds (Panel)) -eq $standard) 'It opens next to the display again'
+    Assert (IsOn (Item pin)) 'It is still pinned'
+    $place = Bounds (Display)
+    [Test.Native]::Click([Test.Native+Rect]@{ Left = $place.Left + 15; Right = $place.Left + 25; Top = $place.Top + 5; Bottom = $place.Top + 15 })
+    WaitFor 'A click on the display closes it' 5 { -not (PanelIsOpen) }
+    Start-Sleep 1
+    Assert (-not (PanelIsOpen)) 'It stays closed'
+    OpenPanel
+    ClickItem pin
+    WaitFor 'NetMet remembers that it is no longer pinned' 5 { (Value $settings panelPinned) -eq 0 }
+    ClickElsewhere
+    WaitFor 'A click elsewhere closes it again' 5 { -not (PanelIsOpen) }
+    Remove-ItemProperty $settings panelPinned
+
     Step 'Order of the segments'
     Assert ($null -eq (Value $settings segmentOrder)) 'The order is the standard one'
     $place = Bounds (Display)
@@ -739,7 +780,7 @@ try {
         function Measured { Set-ItemProperty $values Updated ([Environment]::TickCount64) -Type QWord }
         Measured
         OpenPanel tab:memory
-        WaitFor 'The panel shows every memory module' 10 { Measured; (Item 'value:Riegel 4').Current.Name -match '4[23] °C' }
+        WaitFor 'The panel shows every memory module' 10 { Measured; (Item 'value:Riegel 4') -and (Item 'value:Riegel 4').Current.Name -match '4[23] °C' }
         Assert ((Item 'value:Riegel 1').Current.Name -match '41 °C') 'The first memory module has its temperature'
         Assert ((Item 'value:Riegel 2').Current.Name -match 'kein Messwert') 'A memory module without a sensor has none'
         Measured
@@ -749,7 +790,7 @@ try {
         Measured
         WaitFor 'The fans get a tab' 10 { Measured; Item tab:cooling }
         ClickItem tab:cooling
-        WaitFor 'The panel shows the speed of every fan' 10 { Measured; (Item 'chart:/lpc/test/fan/0').Current.Name -match '2[.,]?850 U/min' }
+        WaitFor 'The panel shows the speed of every fan' 10 { Measured; (Item 'chart:/lpc/test/fan/0') -and (Item 'chart:/lpc/test/fan/0').Current.Name -match '2[.,]?850 U/min' }
         Assert ((Item 'chart:/lpc/test/fan/2').Current.Name -match '–$') 'A fan without a value has a dash'
         ClickItem 'fan:/lpc/test/fan/1'
         WaitFor 'A fan can be shown in the taskbar' 5 { Measured; @(Value $settings shownFans) -contains '/lpc/test/fan/1' }

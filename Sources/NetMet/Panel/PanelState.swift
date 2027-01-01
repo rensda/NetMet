@@ -149,7 +149,7 @@ enum PanelAction: Equatable {
     case toggleOverlay, setTransparency(Double), chooseShortcut, endRecording
     /// `isFinal` is false while the mouse still holds the tab.
     case setOrder(SegmentOrder, isFinal: Bool), resetOrder
-    case toggleLoginItem, update, toggleMaximized, quit
+    case toggleLoginItem, update, togglePinned, toggleMaximized, quit
 }
 
 /// The settings that the panel shows.
@@ -300,6 +300,8 @@ struct PanelState {
     var size = PanelScene.size
     /// Fills the screen. Then no edge can be dragged.
     var isMaximized = false
+    /// Stays open when the user turns to something else, and can be moved.
+    var isPinned = false
     /// The corner with the visible grip.
     var grip: PanelEdges = [.bottom, .right]
     var device = PanelDevice.network

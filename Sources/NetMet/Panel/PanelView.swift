@@ -13,6 +13,8 @@ final class PanelView: NSView {
     var onResize: (NSRect) -> Void = { _ in }
     /// The mouse has let go of them. Gets the size from before.
     var onResized: (NSSize) -> Void = { _ in }
+    /// The mouse has pressed an empty spot of the pinned panel, which moves the window.
+    var onMove: (NSEvent) -> Void = { _ in }
     /// On the screen. Unlike the place in an event, it does not depend on where the window is at that moment.
     var mouseLocation: @MainActor () -> NSPoint = { NSEvent.mouseLocation }
     /// While there is one, it gets all keys. A click ends it, and so does everything else that hides its row.
@@ -106,6 +108,18 @@ final class PanelView: NSView {
             state.sourceScroll = 0
             state.showsHiddenFans = false
         }
+    }
+
+    /// The user has turned to something else, but the panel stays open. What needs the keyboard ends.
+    func settle() {
+        recording = nil
+        finishRenaming()
+        update { state in
+            if state.list != nil { state.hovered = nil }
+            state.list = nil
+            state.showsFocus = false
+        }
+        updateToolTips()
     }
 
     var items: [PanelItem] {
@@ -258,7 +272,13 @@ final class PanelView: NSView {
             state.pressed = hit?.id
             if let hit, hit.role != .menuItem { state.focused = hit.id }
         }
-        guard let hit else { return }
+        guard let hit else {
+            if state.isPinned, !state.isMaximized {
+                hover(nil)
+                onMove(event)
+            }
+            return
+        }
         if hit.role == .slider { slide(to: point, in: hit.frame) }
         if case .show(let device)? = hit.action { grip = (device, point, hit.frame.minX - 1, state.order) }
     }

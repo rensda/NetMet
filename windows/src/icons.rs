@@ -67,6 +67,7 @@ pub enum Icon {
     Chevron,
     Check,
     Grip,
+    Pin,
     Maximize,
     Restore,
     Pencil,
@@ -144,6 +145,7 @@ impl Icon {
             (Self::Timer, _) => &[(Ink::Line(1.75), "M10 2 L14 2 M12 14 L15 11 M20 14 C20 15.4 19.63 16.78 18.93 18 C18.23 19.22 17.22 20.23 16 20.93 C14.78 21.63 13.4 22 12 22 C10.6 22 9.22 21.63 8 20.93 C6.78 20.23 5.77 19.22 5.07 18 C4.37 16.78 4 15.4 4 14 C4 12.6 4.37 11.22 5.07 10 C5.77 8.78 6.78 7.77 8 7.07 C9.22 6.37 10.6 6 12 6 C13.4 6 14.78 6.37 16 7.07 C17.22 7.77 18.23 8.78 18.93 10 C19.63 11.22 20 12.6 20 14 Z")],
             (Self::History, _) => &[(Ink::Line(1.75), "M3 12 C3 16.97 7.03 21 12 21 C16.97 21 21 16.97 21 12 C21 7.03 16.97 3 12 3 C9.48 3 7.08 3.99 5.26 5.74 L3 8 M3 3 L3 8 L8 8 M12 7 L12 12 L16 14")],
             (Self::Chevron, _) => &[(Ink::Line(1.75), "M6 9 L12 15 L18 9")],
+            (Self::Pin, _) => &[(Ink::Line(1.75), "M12 17 L12 22 M9 10.76 C9 11.52 8.57 12.21 7.89 12.55 L6.11 13.45 C5.43 13.79 5 14.48 5 15.24 L5 16 C5 16.55 5.45 17 6 17 L18 17 C18.55 17 19 16.55 19 16 L19 15.24 C19 14.48 18.57 13.79 17.89 13.45 L16.11 12.55 C15.43 12.21 15 11.52 15 10.76 L15 7 C15 6.45 15.45 6 16 6 C17.1 6 18 5.1 18 4 C18 2.9 17.1 2 16 2 L8 2 C6.9 2 6 2.9 6 4 C6 5.1 6.9 6 8 6 C8.55 6 9 6.45 9 7 Z")],
             (Self::Maximize, _) => &[(Ink::Line(1.75), "M7 4 L17 4 C18.66 4 20 5.34 20 7 L20 17 C20 18.66 18.66 20 17 20 L7 20 C5.34 20 4 18.66 4 17 L4 7 C4 5.34 5.34 4 7 4 Z")],
             (Self::Restore, _) => &[(Ink::Line(1.75), "M6 8 L14 8 C15.1 8 16 8.9 16 10 L16 18 C16 19.1 15.1 20 14 20 L6 20 C4.9 20 4 19.1 4 18 L4 10 C4 8.9 4.9 8 6 8 Z M8 4 L16 4 C18.21 4 20 5.79 20 8 L20 16")],
             (Self::Pencil, _) => &[(Ink::Line(1.75), "M21.17 6.81 C22.27 5.71 22.28 3.93 21.17 2.83 C20.07 1.72 18.29 1.72 17.19 2.83 L3.84 16.17 C3.61 16.41 3.44 16.69 3.34 17 L2.02 21.36 C1.97 21.53 2.02 21.72 2.15 21.85 C2.28 21.98 2.47 22.03 2.64 21.98 L7 20.66 C7.31 20.56 7.6 20.39 7.83 20.16 Z M15 5 L19 9")],
@@ -183,7 +185,7 @@ mod tests {
         for &(set, ..) in IconSet::ALL {
             let devices = [Up, Down, Both, Disk, Cpu, Gpu, Memory, Board, Net, Bolt, Plug, Fan, Pump];
             for icon in devices.into_iter().chain([
-                Palette, Ruler, Pictures, Gear, Power, Timer, History, Chevron, Check, Grip, Maximize, Restore, Pencil, Eye, EyeOff,
+                Palette, Ruler, Pictures, Gear, Power, Timer, History, Chevron, Check, Grip, Pin, Maximize, Restore, Pencil, Eye, EyeOff,
             ]) {
                 assert!(!icon.layers(set).is_empty());
                 for &(ink, path) in icon.layers(set) {

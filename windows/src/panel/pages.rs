@@ -329,7 +329,7 @@ pub fn scene(facts: &Facts, state: &State, frame: Frame, measure: Measure) -> Sc
         scroll_bar(b, "scroll:page", Scroller::Page, track, scroll, b.scene.page_overflow);
     }
 
-    tools(b, page, &frame);
+    tools(b, page, state.is_pinned, &frame);
     grip(b, &frame);
     lifted_tab(b, facts, &devices);
     list(b, facts, height);
@@ -1951,7 +1951,7 @@ fn system_page(b: &mut Builder, facts: &Facts) {
 
 // MARK: Buttons at the bottom
 
-fn tools(b: &mut Builder, page: Page, frame: &Frame) {
+fn tools(b: &mut Builder, page: Page, is_pinned: bool, frame: &Frame) {
     let top = frame.height - BORDER - TOOLS;
     b.block(Area { left: BORDER, top, right: frame.width - BORDER, bottom: top + 1.0 }, 0.0, b.colors.divider);
     let mut left = BORDER + 12.0;
@@ -1969,10 +1969,11 @@ fn tools(b: &mut Builder, page: Page, frame: &Frame) {
     let width = tool_width(b, QUIT);
     let area = Area::new(frame.width - BORDER - 12.0 - width, top + 9.0, width, 32.0);
     let (title, icon) = if frame.grip.is_some() { ("Maximieren", Icon::Maximize) } else { ("Wiederherstellen", Icon::Restore) };
-    let beside = Area { left: area.left - 8.0 - 32.0, right: area.left - 8.0, ..area };
-    b.hover("maximize", beside);
-    b.icon(icon, 16.0, (beside.left + 8.0, beside.middle().1), b.colors.dim);
-    b.element("maximize", title, Role::Button, beside, Act::Maximize).hint = Some(title.into());
+    // Close together, because there is little room at the smallest width.
+    let beside = Area { left: area.left - 4.0 - 32.0, right: area.left - 4.0, ..area };
+    small_tool(b, "maximize", title, icon, beside, Act::Maximize, false);
+    let beside = Area { left: beside.left - 2.0 - 32.0, right: beside.left - 2.0, ..beside };
+    small_tool(b, "pin", "Immer geöffnet lassen", Icon::Pin, beside, Act::Pin, is_pinned).role = Role::Switch;
     tool(b, "quit", QUIT, Icon::Power, area, Act::Perform(Action::Quit), false);
 }
 
@@ -1990,6 +1991,12 @@ fn tool_width(b: &Builder, title: &str) -> f32 {
 }
 
 fn tool(b: &mut Builder, key: &str, title: &str, icon: Icon, area: Area, act: Act, on: bool) {
+    small_tool(b, key, title, icon, area, act, on).hint = None;
+    b.text(title, NORMAL, false, (area.left + 32.0, baseline(area.top, 32.0, NORMAL)), b.colors.text);
+}
+
+/// Without its title, which shows when the mouse rests on it.
+fn small_tool<'a>(b: &'a mut Builder, key: &str, title: &str, icon: Icon, area: Area, act: Act, on: bool) -> &'a mut Element {
     let colors = b.colors;
     if on {
         b.block(area, 4.0, colors.active);
@@ -1998,8 +2005,9 @@ fn tool(b: &mut Builder, key: &str, title: &str, icon: Icon, area: Area, act: Ac
         b.hover(key, area);
     }
     b.icon(icon, 16.0, (area.left + 8.0, area.middle().1), if on { colors.text } else { colors.dim });
-    b.text(title, NORMAL, false, (area.left + 32.0, baseline(area.top, 32.0, NORMAL)), colors.text);
-    b.element(key, title, Role::Button, area, act).on = on;
+    let element = b.element(key, title, Role::Button, area, act);
+    (element.on, element.hint) = (on, Some(title.into()));
+    element
 }
 
 // MARK: On top

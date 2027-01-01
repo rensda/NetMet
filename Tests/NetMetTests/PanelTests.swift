@@ -353,6 +353,7 @@ final class PanelSceneTests: XCTestCase {
             state.size = NSSize(width: 1280, height: 800)
             state.sourceScroll = 0
             state.isMaximized = name == "gpu"
+            state.isPinned = name == "cooling"
             return [(name: "\(name)-\(state.isMaximized ? "maximized" : "large")", isDark: isDark, state: state)]
         }
     }
@@ -497,6 +498,23 @@ final class PanelSceneTests: XCTestCase {
         XCTAssertEqual(button()?.frame.size, NSSize(width: 32, height: 28))
         state.isMaximized = true
         XCTAssertEqual(button()?.label, "Wiederherstellen")
+    }
+
+    func testThePinShowsItsState() {
+        var state = Self.demo()
+        func items() -> [PanelItem] {
+            let canvas = PanelCanvas(context: nil)
+            PanelScene(state: state, canvas: canvas).draw()
+            return canvas.items
+        }
+        let pin = items().first { $0.id == "pin" }
+        XCTAssertEqual(pin?.label, "Immer geöffnet lassen")
+        XCTAssertEqual(pin?.help, "Immer geöffnet lassen")
+        XCTAssertEqual(pin?.isOn, false)
+        XCTAssertEqual(pin?.frame.size, NSSize(width: 32, height: 28))
+        XCTAssertEqual(pin?.frame.maxX, items().first { $0.id == "maximize" }.map { $0.frame.minX - 8 })
+        state.isPinned = true
+        XCTAssertEqual(items().first { $0.id == "pin" }?.isOn, true)
     }
 
     func testEverythingHasANameAndIsUnique() {
@@ -704,7 +722,7 @@ final class PanelViewTests: XCTestCase {
             if focused == "tab.cpu" { break }
             stops.append(focused)
         }
-        XCTAssertEqual(stops, ["cpuView.total", "list.timeRange", "list.refreshRate", "section.cpu", "section.cpuTemperature", "temperatureUnit.celsius", "page.look", "page.units", "page.overlay", "page.system", "maximize", "quit"])
+        XCTAssertEqual(stops, ["cpuView.total", "list.timeRange", "list.refreshRate", "section.cpu", "section.cpuTemperature", "temperatureUnit.celsius", "page.look", "page.units", "page.overlay", "page.system", "pin", "maximize", "quit"])
         view.keyDown(with: try key(kVK_Tab, .shift))
         XCTAssertEqual(view.state.focused, "quit")
         try press(kVK_Space)
@@ -755,6 +773,52 @@ final class PanelViewTests: XCTestCase {
         XCTAssertEqual(window.frame, large)
         XCTAssertEqual(sizes, [before.size])
         XCTAssertFalse(actions.contains(.quit))
+    }
+
+    func testOnlyAPinnedPanelMovesByItsEmptySpots() throws {
+        var moves = 0
+        view.onMove = { _ in moves += 1 }
+        let chart = NSPoint(x: 300, y: 300)
+        func press(_ point: NSPoint) throws {
+            view.mouseDown(with: try mouse(.leftMouseDown, point))
+            view.mouseUp(with: try mouse(.leftMouseUp, point))
+        }
+        try press(chart)
+        XCTAssertEqual(moves, 0)
+        try click("pin")
+        XCTAssertEqual(actions, [.togglePinned])
+        view.update { $0.isPinned = true }
+        try press(chart)
+        XCTAssertEqual(moves, 1)
+        // Buttons and edges do what they always do, and a click beside an open list closes it.
+        try click("page.system")
+        try click("page.system")
+        try press(NSPoint(x: 2, y: 300))
+        try click("list.refreshRate")
+        try press(chart)
+        XCTAssertNil(view.state.list)
+        XCTAssertEqual(moves, 1)
+        view.fit(PanelScene.size, isMaximized: true)
+        try press(chart)
+        XCTAssertEqual(moves, 1)
+    }
+
+    func testEndsWhatNeedsTheKeyboardWhenTheUserTurnsAway() throws {
+        let (shortcut, isRegistered) = try startRecording()
+        view.settle()
+        XCTAssertNil(view.state.recording)
+        XCTAssertEqual(shortcut.shortcut?.title, "⌃⌘K")
+        XCTAssertTrue(isRegistered())
+        try click("tab.network")
+        try press(kVK_Tab)
+        XCTAssertTrue(view.state.showsFocus)
+        view.settle()
+        XCTAssertFalse(view.state.showsFocus)
+        try click("list.refreshRate")
+        XCTAssertEqual(view.state.list, .refreshRate)
+        view.settle()
+        XCTAssertNil(view.state.list)
+        XCTAssertEqual(closed, 0)
     }
 
     func testAMaximizedPanelHasNoEdgesToDrag() throws {
@@ -1083,6 +1147,55 @@ final class PanelViewTests: XCTestCase {
 /// Opens the real window.
 @MainActor
 final class PanelWindowTests: XCTestCase {
+    func testAPinnedPanelStaysOpen() throws {
+        let screen = try XCTUnwrap(NSScreen.main)
+        let name = "PanelWindowTests.pin"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        defer { defaults.removePersistentDomain(forName: name) }
+        let panel = PanelWindow(defaults: defaults)
+        defer { panel.close() }
+
+        panel.open(at: nil, on: screen)
+        XCTAssertFalse(panel.isPinned)
+        panel.turnAway()
+        XCTAssertFalse(panel.isOpen)
+
+        panel.open(at: nil, on: screen)
+        panel.togglePinned()
+        XCTAssertTrue(defaults.bool(forKey: PanelWindow.pinnedKey))
+        panel.turnAway()
+        XCTAssertTrue(panel.isOpen)
+        // Escape still closes it, and it is pinned again the next time.
+        panel.view.onClose()
+        XCTAssertFalse(panel.isOpen)
+        panel.open(at: nil, on: screen)
+        XCTAssertTrue(panel.isPinned)
+        panel.turnAway()
+        XCTAssertTrue(panel.isOpen)
+
+        // It was moved to a place that no longer exists.
+        let usual = panel.frame
+        panel.view.onResize(usual.offsetBy(dx: 0, dy: -usual.height))
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        XCTAssertTrue(panel.isOpen)
+        XCTAssertEqual(panel.frame.size, usual.size)
+        XCTAssertTrue(screen.visibleFrame.contains(panel.frame))
+
+        panel.togglePinned()
+        XCTAssertFalse(defaults.bool(forKey: PanelWindow.pinnedKey))
+        panel.turnAway()
+        XCTAssertFalse(panel.isOpen)
+    }
+
+    func testMovesNoFurtherThanNecessary() {
+        let visible = NSRect(x: 0, y: 50, width: 1000, height: 700)
+        let inside = NSRect(x: 100, y: 60, width: 640, height: 600)
+        XCTAssertEqual(PanelWindow.frame(inside, inside: visible), inside)
+        XCTAssertEqual(PanelWindow.frame(NSRect(x: 900, y: 0, width: 640, height: 600), inside: visible), NSRect(x: 360, y: 50, width: 640, height: 600))
+        XCTAssertEqual(PanelWindow.frame(NSRect(x: -2000, y: 900, width: 1900, height: 1000), inside: visible), visible)
+    }
+
     func testRemembersItsSize() throws {
         let screen = try XCTUnwrap(NSScreen.main)
         let visible = screen.visibleFrame
