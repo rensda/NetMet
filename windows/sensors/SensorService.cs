@@ -40,6 +40,8 @@ sealed class SensorService : ServiceBase {
     protected override void OnStop() {
         stop.Set();
         foreach (var thread in threads) thread.Join(TimeSpan.FromSeconds(20));
+        // One of them may have written after the other had cleaned up.
+        RemoveValues();
     }
 
     static void Log(Exception error) =>

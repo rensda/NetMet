@@ -91,7 +91,8 @@ impl Fixture {
         let name = "NVIDIA GeForce RTX 4070".to_string();
         readings.gpus =
             vec![Gpu { id: GPU, name, load: Some(0.01), memory: Some(gigabytes(2.9, 12)), temperature: Some(45.0), fan: Some(0.0) }];
-        readings.sensors = Some(Sensors { cpu: Some(89.0), board: Some(38.0), memory: vec![Some(41.3), Some(42.6)], ..Default::default() });
+        let memory = vec![Some(41.3), Some(42.6)];
+        readings.sensors = Some(Sensors { cpu: Some(89.0), board: Some(38.0), memory, counts_frames: true, ..Default::default() });
         let adapter = |name: &str, description: &str, is_connected| Adapter {
             id: name.to_lowercase(),
             name: name.into(),
