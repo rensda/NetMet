@@ -1362,7 +1362,7 @@ fn every_page_can_be_drawn() {
     let unknown = |fixture: &mut Fixture| fixture.cpu_view = CpuView::Cores;
     scenes.push((Box::new(unknown), on(Page::Device(Device::Cpu))));
 
-    let at_fan = State { mouse: Some((420.0, 330.0)), ..on(COOLING) };
+    let at_fan = State { mouse: Some((420.0, 390.0)), ..on(COOLING) };
     scenes.push((Box::new(|_| {}), at_fan));
     scenes.push((Box::new(|_| {}), State { list: Some(List::Fans), hover: Some("rename:/fan/3".into()), ..on(COOLING) }));
     let rename = |name: &str, is_old| Some(Rename { id: "/fan/3".into(), name: name.into(), is_old });
@@ -1502,7 +1502,7 @@ fn long_values_do_not_run_into_anything() {
             let all = fixture.readings.fans.clone();
             fixture.readings.fans.drain(..6 - count);
             check(&fixture, &on(COOLING));
-            check(&fixture, &State { mouse: Some((420.0, 330.0)), ..on(COOLING) });
+            check(&fixture, &State { mouse: Some((420.0, 390.0)), ..on(COOLING) });
             fixture.readings.fans = all;
         }
     }
