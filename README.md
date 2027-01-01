@@ -118,6 +118,7 @@ Auf dem Mac startet NetMet künftig bei der Anmeldung automatisch mit, sobald es
 Unter „Overlay“ blendet „Immer im Vordergrund anzeigen“ die Anzeige ein zweites Mal ein: auf einer dunklen Fläche vor allen Fenstern, auch vor Videos und Programmen im Vollbild. Design, Farben und Schrift sind dieselben wie in der Menü- oder Taskleiste. Anfangs ist das Overlay aus.
 
 - **Werte:** Unter „Werte im Overlay“ hat jeder Wert einen eigenen Schalter, unabhängig von der Menü- oder Taskleiste. Bis zur ersten Änderung dort zeigt das Overlay dieselben Werte wie sie, und „Wie in der Menüleiste“ oder „Wie in der Taskleiste“ rechts daneben stellt das wieder her. Welche Lüfter erscheinen und die Reihenfolge gelten für beide gemeinsam.
+- **FPS (nur Windows):** Zeigt, wie viele Bilder pro Sekunde das Programm im Vordergrund zeichnet, zum Beispiel ein Spiel. Der Schalter erscheint, sobald der Dienst „NetMet Sensoren“ eingerichtet und aktuell ist, siehe [unten](#temperaturen-lüfter-und-fps-unter-windows). In der Taskleiste gibt es den Wert nicht. Ein Strich heißt, dass das Programm gerade nichts oder nur ab und zu etwas zeichnet. Auch bei Browsern steht oft ein Strich, weil bei ihnen ein anderer Prozess zeichnet als der, dem das Fenster gehört.
 - **Transparenz:** Ein Schieberegler stellt sie von 0 bis 90 % ein, voreingestellt sind 30 %. Sie gilt für Fläche und Werte gemeinsam.
 - **Position:** Anfangs oben in der Mitte des Hauptbildschirms. Mit der linken Maustaste lässt es sich verschieben, auch auf einen anderen Bildschirm; NetMet merkt sich die Stelle.
 - **Leistungsmonitor:** Ein Rechtsklick auf das Overlay öffnet ihn, auch im Vollbild.
@@ -127,13 +128,15 @@ Funktionstasten gelten auch allein, alle anderen Tasten nur zusammen mit ⌘ ode
 
 Spiele im exklusiven Vollbild geben den Bildschirm unter Windows nicht frei, dort ist das Overlay nicht zu sehen. Im randlosen Fenstermodus erscheint es.
 
-### Temperaturen und Lüfter unter Windows
+### Temperaturen, Lüfter und FPS unter Windows
 
-Die Temperatur von CPU und RAM und die Drehzahl der Lüfter am Mainboard gibt Windows nur an einen Treiber heraus. NetMet bringt dafür einen eigenen Dienst mit, der erst auf Wunsch eingerichtet wird: im Leistungsmonitor beim Reiter „CPU“ oder „RAM“ auf „Temperaturen messen …“ klicken. Windows fragt einmal nach Administratorrechten.
+Die Temperatur von CPU und RAM und die Drehzahl der Lüfter am Mainboard gibt Windows nur an einen Treiber heraus. NetMet bringt dafür einen eigenen Dienst mit, der erst auf Wunsch eingerichtet wird: im Leistungsmonitor beim Reiter „CPU“ oder „RAM“ auf „Temperaturen messen …“ klicken. Windows fragt einmal nach Administratorrechten. Derselbe Dienst zählt auch die FPS für das Overlay, denn die Ereignisse dafür zeigt Windows nur Administratoren und Diensten.
 
 Die Dateien von NetMet tragen keine von Windows anerkannte Signatur, und ihr Ordner gehört dem angemeldeten Benutzer. Wer Administratorrechte erteilt, sollte dem Benutzerkonto also trauen, denn Schadsoftware dort könnte die Datei vorher austauschen.
 
-Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt Temperaturen und Drehzahlen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Bringt ein Update einen neueren Dienst mit, bietet der Leistungsmonitor dort an, ihn zu aktualisieren; auch das braucht Administratorrechte. Wer den Dienst schon vor der RAM-Temperatur, den Lüftern oder den zwei CPU-Temperaturen eingerichtet hat, muss ihn dafür einmal aktualisieren. Er liest die Drehzahlen nur und steuert keine Lüfter. Das Netzwerk nutzt er nicht, und Eingaben von anderen Programmen nimmt er nicht an.
+Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt Temperaturen und Drehzahlen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Bringt ein Update einen neueren Dienst mit, bietet der Leistungsmonitor dort an, ihn zu aktualisieren; auch das braucht Administratorrechte. Wer den Dienst schon vor der RAM-Temperatur, den Lüftern, den zwei CPU-Temperaturen oder den FPS eingerichtet hat, muss ihn dafür einmal aktualisieren. Er liest die Drehzahlen nur und steuert keine Lüfter. Das Netzwerk nutzt er nicht. Von anderen Programmen nimmt er nur eines an: das Zeichen, dass ein Overlay FPS zeigt.
+
+Für die FPS hört der Dienst mit, was Windows selbst über neue Bilder meldet (Event Tracing for Windows), und schreibt jede Sekunde die Bildrate je Prozess in die Registry. Lesen kann sie dort jeder Benutzer des PCs. In Spiele greift NetMet nicht ein. Gezählt wird nur, solange ein Overlay die FPS zeigt.
 
 Entfernen lässt sich beides mit einem weiteren Klick auf dieselbe Stelle oder in den Windows-Einstellungen unter „NetMet Sensoren“. Hat NetMet den Treiber dabei selbst installiert, fragt es, ob auch er weg soll, denn andere Messprogramme können ihn ebenfalls nutzen. Sonst lässt er sich in den Windows-Einstellungen unter „PawnIO“ entfernen.
 
@@ -201,6 +204,7 @@ Unter Windows gilt abweichend:
 - **GPU-Temperatur:** Kommt vom Grafiktreiber. Meldet er keine, ist der Wert ausgeblendet.
 - **Temperatur von CPU und CPU Package:** Kommen vom Dienst „NetMet Sensoren“ und sind ohne ihn ausgeblendet. „CPU“ ist der Durchschnitt der Kerne: bei Intel „Core Average“, bei AMD Ryzen die Temperatur der Chiplets mit den Kernen (CCD, Tdie). „CPU Package“ ist der Wert für den ganzen Prozessor: bei Intel „CPU Package“, bei AMD Ryzen „Tctl/Tdie“. Das Package ist meist wärmer. Andere Programme und das BIOS können unter „CPU“ einen anderen Sensor meinen. Meldet der Prozessor nur eine Temperatur, zeigt NetMet nur diese, ohne Umschalter. In der Taskleiste steht sie bei „Nur Text“ hinter „CPU“ und das Package hinter „PKG“.
 - **RAM-Temperatur:** Kommt ebenfalls vom Dienst „NetMet Sensoren“, mit einem Wert je verbautem Riegel. Im Leistungsmonitor stehen die Werte beim Reiter „RAM“ in der Spalte „Temperatur“ als „Riegel 1“, „Riegel 2“ und so weiter, und das Diagramm zeigt für bis zu acht Riegel je eine gepunktete Linie in einer eigenen Farbe, ab dem fünften wiederholen sich die Farben. Die Skala rechts steht dann in Grad statt in GB. Der Reiter „Kühlung“ zeigt dieselben Werte als „RAM 1“, „RAM 2“ und so weiter. Die Nummern folgen der Reihenfolge, in der sich die Riegel melden, und müssen nicht zur Beschriftung auf dem Mainboard passen. Hat ein Riegel keinen Temperatursensor, was bei DDR4 häufig ist, steht dort ein Strich. Findet der Dienst keinen Riegel, etwa bei fest verlötetem Speicher in Notebooks, ist der Wert ausgeblendet.
+- **FPS:** Gezählt wird, was ein Programm über Direct3D ausgibt. Bei Programmen ohne Direct3D, etwa mit Vulkan oder OpenGL, zählt NetMet die Bilder, die der Grafikkern von Windows annimmt. Der Wert gilt für die letzte Sekunde und kommt ein bis zwei Sekunden verzögert an.
 - **Lüfter und Pumpe:** Was an den Lüfteranschlüssen des Mainboards steckt, liest der Dienst „NetMet Sensoren“, auch die Pumpe einer Wasserkühlung, deren Tachokabel dort angeschlossen ist. Über USB fragt NetMet keine Geräte ab. Ein Anschluss erscheint, sobald sich dort etwas gedreht hat. Die Namen richten sich nach dem Modell des Mainboards, zum Beispiel „CPU-Lüfter“ oder „AIO-Pumpe“. Ist das Modell nicht bekannt, sind die Anschlüsse nur nummeriert. Welcher Lüfter wirklich an einem Anschluss steckt, kann NetMet nicht erkennen. Den Lüfter der Grafikkarte meldet der Grafiktreiber, auch ohne den Dienst. Meldet er keinen, fehlt der Lüfter.
 - **Mehrere Grafikkarten:** In der Taskleiste steht die mit dem meisten eigenen Speicher, im Leistungsmonitor lassen sich alle auswählen.
 - **Strom:** Nur auf Geräten mit Akku. Im Akkubetrieb steht dort der Verbrauch des ganzen Geräts, am Netzteil die Ladeleistung. Den Verbrauch am Netzteil misst NetMet unter Windows nicht. Ohne Akku ist der Wert ausgeblendet.
@@ -210,7 +214,7 @@ Unter Windows gilt abweichend:
 
 [![Architektur von NetMet](docs/architecture.drawio.svg)](docs/architecture.drawio.svg)
 
-Oben steht die macOS-App, in der Mitte Bau und Auslieferung über GitHub, unten die Windows-App mit dem Dienst für Temperaturen und Lüfter.
+Oben steht die macOS-App, in der Mitte Bau und Auslieferung über GitHub, unten die Windows-App mit dem Dienst für Temperaturen, Lüfter und FPS.
 
 Das Bild lässt sich in [draw.io](https://app.diagrams.net) öffnen und bearbeiten. Es wird bei jeder Änderung am Aufbau mit aktualisiert: `docs/architecture.drawio` ändern, dann mit `docs/render.mjs` neu zeichnen (braucht `mxgraph@4.2.2` und Playwright).
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.ServiceProcess;
 using System.Threading;
 using LibreHardwareMonitor.Hardware;
@@ -10,13 +11,14 @@ using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
 /// Measures every two seconds and leaves the result in the registry. Everyone may read there, but only administrators may
-/// write, so the service takes no orders and has nothing to protect. The key is volatile: it stays in memory, not on the drive.
+/// write, so the service has nothing to protect. The key is volatile: it stays in memory, not on the drive. The only order that the
+/// service takes is to count frames, which anyone gives by creating an event without content.
 sealed class SensorService : ServiceBase {
     const string Parent = @"SOFTWARE\NetMet";
     const string Values = Parent + @"\Sensors";
 
     readonly ManualResetEvent stop = new(false);
-    Thread? thread;
+    Thread[] threads = [];
 
     public SensorService() {
         ServiceName = Setup.ServiceName;
@@ -26,14 +28,20 @@ sealed class SensorService : ServiceBase {
 
     protected override void OnStart(string[] arguments) {
         var uptime = Stopwatch.StartNew();
-        var endurance = new Endurance(() => new Source(), stop.WaitOne, () => uptime.Elapsed, Log);
-        thread = new Thread(endurance.Run) { IsBackground = true };
-        thread.Start();
+        // Apart from each other, because some sensors take their time and frames are counted every second.
+        Endurance[] endurances = [
+            new(() => new Source(), stop.WaitOne, () => uptime.Elapsed, Log),
+            new(() => new Frames(), stop.WaitOne, () => uptime.Elapsed, Log, TimeSpan.FromSeconds(1)),
+        ];
+        threads = Array.ConvertAll(endurances, endurance => new Thread(endurance.Run) { IsBackground = true });
+        foreach (var thread in threads) thread.Start();
     }
 
     protected override void OnStop() {
         stop.Set();
-        thread?.Join(TimeSpan.FromSeconds(20));
+        foreach (var thread in threads) thread.Join(TimeSpan.FromSeconds(20));
+        // One of them may have written after the other had cleaned up.
+        RemoveValues();
     }
 
     static void Log(Exception error) =>
@@ -88,6 +96,44 @@ sealed class SensorService : ServiceBase {
             } finally {
                 key.Dispose();
                 computer.Close();
+            }
+        }
+    }
+
+    /// Counts frames, but only while a NetMet shows them.
+    sealed class Frames : ISource {
+        const string Wish = @"Global\NetMetFrameRate";
+        readonly FrameCounter counter = new();
+        FrameTrace? trace;
+
+        public bool IsOutdated => trace is { IsRunning: false };
+
+        public void Measure() {
+            if (!IsWanted) {
+                Dispose();
+                return;
+            }
+            trace ??= new FrameTrace(counter);
+            // Opened each time, because the other source removes the key when it starts again.
+            using var key = Registry.LocalMachine.CreateSubKey(Values, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryOptions.Volatile);
+            key.SetValue("FrameRates", counter.Rates(DateTime.UtcNow.ToFileTimeUtc()), RegistryValueKind.MultiString);
+            key.SetValue("FrameRatesUpdated", (long)GetTickCount64(), RegistryValueKind.QWord);
+        }
+
+        public void Dispose() {
+            if (trace == null) return;
+            trace.Dispose();
+            trace = null;
+            using var key = Registry.LocalMachine.OpenSubKey(Values, writable: true);
+            key?.DeleteValue("FrameRates", throwOnMissingValue: false);
+            key?.DeleteValue("FrameRatesUpdated", throwOnMissingValue: false);
+        }
+
+        static bool IsWanted {
+            get {
+                if (!EventWaitHandle.TryOpenExisting(Wish, EventWaitHandleRights.Synchronize, out var wish)) return false;
+                wish.Dispose();
+                return true;
             }
         }
     }

@@ -2,8 +2,11 @@
 
 use crate::fans::{self, Fan, Kind};
 use crate::gpu::Gpu;
+use crate::icons::{Icon, IconSet};
 use crate::look::{Design, Font, Graph, Layout, Look, Section, VideoMemoryUnit, Weight};
-use crate::measure::{BandwidthUnit, Battery, Formatter, LoadHistory, Memory, Power, Rate, RateHistory, TemperatureUnit, percent};
+use crate::measure::{
+    BandwidthUnit, Battery, Formatter, LoadHistory, Memory, Power, Rate, RateHistory, TemperatureUnit, frame_rate, percent,
+};
 use crate::segments::{Segment, Slot};
 use crate::sensors::Sensors;
 use windows::Win32::Foundation::RECT;
@@ -34,6 +37,8 @@ pub struct Readings {
     pub power: Option<Power>,
     /// Likewise.
     pub battery: Option<Battery>,
+    /// Of the program in front. None while it draws nothing or the overlay does not show it.
+    pub frame_rate: Option<f64>,
     /// From the pump to those of the case. Empty if none has been found.
     pub fans: Vec<Fan>,
     /// Those that the user has hidden. Only the panel can show them, to bring them back.
@@ -87,6 +92,7 @@ impl Readings {
             Section::GpuTemperature => self.has_gpu_temperature,
             Section::CpuTemperature => self.sensors.is_some(),
             Section::PackageTemperature => self.sensors.as_ref().is_some_and(|sensors| sensors.has_package),
+            Section::FrameRate => self.sensors.as_ref().is_some_and(|sensors| sensors.counts_frames),
             Section::MemoryTemperature => self.sensors.as_ref().is_some_and(|sensors| !sensors.memory.is_empty()),
             Section::Fans => !self.fans.is_empty(),
             Section::Power => self.power.is_some(),
@@ -116,6 +122,7 @@ enum Label {
     Text(&'static str),
     Bolt,
     Plug,
+    Gauge,
 }
 
 struct Line {
@@ -137,6 +144,9 @@ const CELSIUS_SAMPLES: &[&str] = &["100 °C", "111 °C", "122 °C", "133 °C", "
 const FAHRENHEIT_SAMPLES: &[&str] = &["200 °F", "211 °F", "222 °F", "233 °F", "244 °F", "255 °F", "266 °F", "277 °F", "288 °F", "299 °F"];
 /// Negative while the battery helps out a power supply that is too weak.
 const WATT_SAMPLES: &[&str] = &["-11,1 W", "-22,2 W", "-33,3 W", "-44,4 W", "-55,5 W", "-66,6 W", "-77,7 W", "-88,8 W", "-99,9 W"];
+
+/// As wide as any rate below 1,000.
+const FRAME_SAMPLES: &[&str] = &["111 FPS", "222 FPS", "333 FPS", "444 FPS", "555 FPS", "666 FPS", "777 FPS", "888 FPS", "999 FPS"];
 
 /// As wide as any speed below 10,000.
 const SPEED_SAMPLES: &[&str] = &[
@@ -425,7 +435,7 @@ impl Artist {
         for line in &column.lines {
             label = label.max(match line.label {
                 Label::Text(text) => self.text_layout(text, style, column.size)?.1,
-                Label::Bolt | Label::Plug => style.symbol,
+                Label::Bolt | Label::Plug | Label::Gauge => style.symbol,
             });
             text = text.max(self.text_layout(&line.text, style, column.size)?.1);
         }
@@ -463,6 +473,7 @@ impl Artist {
                 }
                 self.polygon(&place(&[(0.14, 0.28), (0.86, 0.28), (0.86, 0.5), (0.68, 0.7), (0.32, 0.7), (0.14, 0.5)]), &brush)
             }
+            Label::Gauge => self.icon(Icon::FrameRate.layers(IconSet::PhosphorFill), symbol, (left, middle), line.color, 1.0),
         }
     }
 
@@ -708,6 +719,11 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
         let text = watts.map_or("– W".into(), |watts| formatter.watts(watts));
         columns.push(column(&[Segment::Power], vec![Line { label, text, color }], WATT_SAMPLES));
     }
+
+    if shows(Section::FrameRate) {
+        let text = readings.frame_rate.map_or("– FPS".into(), frame_rate);
+        columns.push(column(&[Segment::FrameRate], vec![Line { label: Label::Gauge, text, color: primary }], FRAME_SAMPLES));
+    }
     look.order.sort(&mut columns, |column| &column.segments);
     columns
 }
@@ -715,7 +731,6 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::icons::IconSet;
     use crate::look::{Choice, Colors, Size};
     use crate::segments::Order;
 
@@ -745,8 +760,14 @@ pub mod tests {
             loads.fans.iter_mut().for_each(|fan| fan.push(Some(1180.0 + 150.0 * (x / 8.0).sin())));
         }
         let gpu = Gpu { load: Some(0.34), memory: memory(3, 16), temperature: Some(48.2), ..Default::default() };
-        let sensors =
-            Sensors { cpu: Some(61.5), package: Some(68.0), has_package: true, memory: vec![Some(41.3), Some(42.6)], fans: Vec::new() };
+        let sensors = Sensors {
+            cpu: Some(61.5),
+            package: Some(68.0),
+            has_package: true,
+            memory: vec![Some(41.3), Some(42.6)],
+            fans: Vec::new(),
+            counts_frames: true,
+        };
         Readings {
             history,
             disk,
@@ -758,6 +779,7 @@ pub mod tests {
             sensors: Some(sensors),
             power,
             battery: None,
+            frame_rate: Some(144.0),
             hidden_fans: Vec::new(),
             fans: crate::fans::tests::example(),
             loads,
@@ -804,6 +826,17 @@ pub mod tests {
         );
         let fahrenheit = Look { temperature: TemperatureUnit::Fahrenheit, ..look(vec![GpuTemperature]) };
         assert_eq!(texts(&readings, &fahrenheit), [["119 °F"]]);
+    }
+
+    #[test]
+    fn the_frame_rate_has_a_column_of_its_own() {
+        let mut readings = readings(None);
+        let look = look(vec![Section::Cpu, Section::FrameRate]);
+        assert_eq!(texts(&readings, &look), [["12 %"], ["144 FPS"]]);
+        readings.frame_rate = None;
+        assert_eq!(texts(&readings, &look), [["12 %"], ["– FPS"]]);
+        readings.sensors = Some(Sensors::default());
+        assert_eq!(texts(&readings, &look), [["12 %"]], "an older service does not count frames");
     }
 
     #[test]
@@ -1053,9 +1086,10 @@ pub mod tests {
         let mut idle = readings(None);
         (idle.history, idle.disk) = (RateHistory::new(1.0), RateHistory::new(1.0));
         // The number of memory modules and of temperatures of the CPU stays known, see `sensors::read`.
-        let sensors = Sensors { has_package: true, memory: vec![None; 2], ..Default::default() };
+        let sensors = Sensors { has_package: true, memory: vec![None; 2], counts_frames: true, ..Default::default() };
         (idle.cpu, idle.memory, idle.sensors) = (None, None, Some(sensors));
         idle.gpus = vec![Gpu::default()];
+        idle.frame_rate = None;
         idle.fans.iter_mut().for_each(|fan| fan.speed = None);
         for (font, _, title) in Font::ALL {
             for (temperature, _, _) in TemperatureUnit::ALL {

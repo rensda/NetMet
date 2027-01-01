@@ -281,6 +281,7 @@ fn describe(device: Device) -> (Icon, &'static str, &'static str) {
         Device::Memory => (Icon::Memory, "RAM", "tab:memory"),
         Device::Cooling => (Icon::Fan, "Kühlung", "tab:cooling"),
         Device::Power => (Icon::Bolt, "Strom", "tab:power"),
+        Device::FrameRate => (Icon::FrameRate, "FPS", "tab:frameRate"),
     }
 }
 
@@ -448,7 +449,7 @@ fn tab_values(facts: &Facts, device: Device) -> Vec<Value> {
             }
             temperature.into_iter().chain([(number, unit, heat)]).collect()
         }
-        Device::Power => {
+        Device::Power | Device::FrameRate => {
             vec![value(&power(readings.power).1.map_or(MISSING.into(), |watts| formatter.watts(watts)))]
         }
     }
@@ -684,7 +685,7 @@ impl Chart {
                 let fan = fans::main(&readings.fans);
                 plain(fan.map(|fan| speeds(history, fan)).into_iter().collect(), None)
             }
-            Device::Power => {
+            Device::Power | Device::FrameRate => {
                 let scale = chart::power_scale(peak(history, |sample| sample.power));
                 // Earlier values may have had another meaning than the present one.
                 let series = Series::new("Leistung", history, |sample| sample.power, scale.top);
@@ -1403,7 +1404,7 @@ fn chart_detail(facts: &Facts, device: Device) -> String {
             (name, _) => name.into(),
         },
         Device::Cooling => "Temperatur und Drehzahl".into(),
-        Device::Cpu => String::new(),
+        Device::Cpu | Device::FrameRate => String::new(),
     }
 }
 
@@ -1463,7 +1464,7 @@ fn text_of(facts: &Facts, device: Device, name: &str, value: f64, gpu: Option<Id
         }
         (Device::Cpu | Device::Gpu | Device::Memory, _) => percent(value),
         (Device::Cooling, _) => formatter.speed(value),
-        (Device::Power, _) => formatter.watts(value),
+        (Device::Power | Device::FrameRate, _) => formatter.watts(value),
     })
 }
 
@@ -1489,7 +1490,7 @@ fn reading(facts: &Facts, device: Device, name: &str, sample: &Sample, gpu: Opti
         },
         // It has charts of its own.
         (Device::Cooling, _) => return None,
-        (Device::Power, _) => sample.power?,
+        (Device::Power | Device::FrameRate, _) => sample.power?,
     };
     text_of(facts, device, name, value, gpu)
 }
@@ -1515,7 +1516,7 @@ fn bounds_of(facts: &Facts, device: Device, name: &str, gpu: Option<Id>) -> Boun
             None => extremes.memory,
         },
         (Device::Cooling, _) => None,
-        (Device::Power, _) => extremes.power,
+        (Device::Power | Device::FrameRate, _) => extremes.power,
     }
 }
 
@@ -1804,7 +1805,7 @@ fn columns(b: &mut Builder, facts: &Facts, device: Device, top: f32, list: f32) 
         }
         // It has a page of its own.
         Device::Cooling => {}
-        Device::Power => {
+        Device::Power | Device::FrameRate => {
             let (name, watts) = power(readings.power);
             small_value(b, now, 0, 18.0, name, watts.map(|watts| value(&formatter.watts(watts))));
             let display = if let Some(battery) = readings.battery {
@@ -2222,13 +2223,13 @@ fn overlay_sections(b: &mut Builder, facts: &Facts, top: f32) -> f32 {
     }
 
     let columns = [
-        [Network, Disk, Memory, MemoryTemperature],
-        [Cpu, CpuTemperature, PackageTemperature, Fans],
-        [Gpu, GpuTemperature, VideoMemory, Power],
+        &[Network, Disk, Memory, MemoryTemperature][..],
+        &[Cpu, CpuTemperature, PackageTemperature, Fans],
+        &[Gpu, GpuTemperature, VideoMemory, FrameRate, Power],
     ];
     // Long names get more space than short ones.
-    let widths = columns
-        .map(|sections| sections.map(|section| b.width(section_title(section), NORMAL, false)).into_iter().fold(0.0, f32::max) + SWITCH);
+    let widths =
+        columns.map(|sections| sections.iter().map(|section| b.width(section_title(*section), NORMAL, false)).fold(0.0, f32::max) + SWITCH);
     let rest = (b.right - b.left - 2.0 * GAP - widths.iter().sum::<f32>()) / 3.0;
     let (mut left, mut count) = (b.left, 0);
     for (sections, width) in columns.iter().zip(widths) {
@@ -2468,6 +2469,7 @@ pub fn example(look: &Look) -> (Readings, Look) {
         sensors: None,
         power: None,
         battery: None,
+        frame_rate: None,
         hidden_fans: Vec::new(),
         fans: Vec::new(),
         loads,

@@ -408,7 +408,7 @@ impl Choice for VideoMemoryUnit {
         &[(Self::Gigabytes, "gigabytes", "GB"), (Self::Percent, "percent", "Prozent")];
 }
 
-/// What the taskbar shows.
+/// What the taskbar and the overlay show.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Section {
     Network,
@@ -423,10 +423,11 @@ pub enum Section {
     MemoryTemperature,
     Fans,
     Power,
+    FrameRate,
 }
 
 impl Section {
-    pub const ALL: [(Self, &'static str, &'static str); 12] = [
+    pub const ALL: [(Self, &'static str, &'static str); 13] = [
         (Self::Network, "network", "Bandbreite"),
         (Self::Disk, "disk", "Festplatte"),
         (Self::Cpu, "cpu", "CPU"),
@@ -439,11 +440,17 @@ impl Section {
         (Self::MemoryTemperature, "memoryTemperature", "RAM-Temperatur"),
         (Self::Fans, "fans", "Lüfter"),
         (Self::Power, "power", "Strom in Watt"),
+        (Self::FrameRate, "frameRate", "FPS"),
     ];
 
     /// The others came later. They start switched off, so that an update does not suddenly fill the taskbar.
     fn is_on_by_default(self) -> bool {
         matches!(self, Self::Network | Self::Cpu | Self::Memory | Self::Power)
+    }
+
+    /// Whether the taskbar leaves it out. A program that fills the screen covers it, and only there the frame rate matters.
+    pub fn is_for_overlay_only(self) -> bool {
+        self == Self::FrameRate
     }
 }
 
@@ -472,7 +479,8 @@ impl Look {
         // Only what differs from the default is stored.
         let (hidden, shown) = (List::load(HIDDEN_SECTIONS), List::load(SHOWN_SECTIONS));
         let is_on = |section: Section, name| if section.is_on_by_default() { !hidden.contains(name) } else { shown.contains(name) };
-        let mut sections: Vec<_> = Section::ALL.iter().filter(|section| is_on(section.0, section.1)).map(|section| section.0).collect();
+        let in_taskbar = Section::ALL.iter().filter(|section| !section.0.is_for_overlay_only());
+        let mut sections: Vec<_> = in_taskbar.filter(|section| is_on(section.0, section.1)).map(|section| section.0).collect();
         if sections.is_empty() {
             sections.push(Section::Network);
         }

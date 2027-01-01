@@ -110,6 +110,7 @@ impl Fixture {
             has_package: true,
             memory: vec![Some(41.3), Some(42.6)],
             fans: Vec::new(),
+            counts_frames: true,
         });
         let adapter = |name: &str, description: &str, is_connected| Adapter {
             id: name.to_lowercase(),
@@ -539,7 +540,8 @@ fn every_setting_can_be_reached() {
         .concat(),
     );
     choices.extend([all::<crate::icons::IconSet>("icons"), all::<TemperatureUnit>("temperature"), all::<VideoMemoryUnit>("vram")].concat());
-    choices.extend(Section::ALL.iter().filter(|section| section.0 != Section::Power).map(|section| format!("section:{}", section.1)));
+    let in_taskbar = Section::ALL.iter().filter(|section| section.0 != Section::Power && !section.0.is_for_overlay_only());
+    choices.extend(in_taskbar.map(|section| format!("section:{}", section.1)));
     choices
         .extend(Section::ALL.iter().filter(|section| section.0 != Section::Power).map(|section| format!("overlay-section:{}", section.1)));
     for key in choices {

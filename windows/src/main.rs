@@ -5,6 +5,7 @@ mod canvas;
 mod designs;
 mod draw;
 mod fans;
+mod frames;
 mod gpu;
 mod health;
 mod history;
@@ -25,6 +26,7 @@ mod update;
 
 use draw::{Artist, Loads, Readings};
 use fans::{Fans, Kind};
+use frames::FrameMeter;
 use gpu::GpuReader;
 use health::Drives;
 use history::{GpuSample, History, Sample};
@@ -109,6 +111,7 @@ struct App {
     /// Whether the cores in Windows are threads, several for each real core.
     has_threads: bool,
     gpu_reader: GpuReader,
+    frame_meter: FrameMeter,
     fans: Fans,
     readings: Readings,
     /// The last hour of every device, also of those that the taskbar does not show.
@@ -243,6 +246,7 @@ fn main() -> Result<()> {
             core_meter: CoreMeter::default(),
             has_threads: sources::has_threads(),
             gpu_reader: GpuReader::default(),
+            frame_meter: FrameMeter::default(),
             fans: Fans::load(),
             readings: Readings {
                 history: RateHistory::new(refresh.seconds()),
@@ -255,6 +259,7 @@ fn main() -> Result<()> {
                 sensors: None,
                 power: None,
                 battery: None,
+                frame_rate: None,
                 hidden_fans: Vec::new(),
                 fans: Vec::new(),
                 loads: Loads::default(),
@@ -464,6 +469,7 @@ impl App {
             self.packs = sources::battery_packs();
         }
         self.read_power();
+        self.readings.frame_rate = self.frame_meter.read(self.wants_frame_rate());
         let before = std::mem::replace(&mut self.readings.gpus, self.gpu_reader.read(time));
         if self.wants_gpu_sensors(time) {
             self.last_gpu_reading = time;
@@ -513,6 +519,11 @@ impl App {
     fn find_fans(&mut self) {
         let fans = self.fans.read(self.readings.sensors.as_ref(), &self.readings.gpus);
         (self.readings.hidden_fans, self.readings.fans) = fans.into_iter().partition(|fan| self.fans.hides(&fan.id));
+    }
+
+    /// Counting the frames takes a little of every program that draws, so it only happens while the overlay shows them.
+    fn wants_frame_rate(&self) -> bool {
+        self.overlay.is_on && self.overlay.look(&self.look, &self.readings).shows(Section::FrameRate)
     }
 
     /// The graphics driver has to be asked for these, which can take a while and wakes up a card that sleeps. So while

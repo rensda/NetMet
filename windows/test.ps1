@@ -871,6 +871,32 @@ try {
         Start-Service NetMetSensors
         # The service knows no fan. Without the wait, the display can move away from under the next click.
         WaitFor 'The display gets narrower without the fan' 20 { $width = (Bounds (Display)).Width; $width -gt 0 -and $width -lt $wide }
+        # A program in front that draws 50 frames per second.
+        . "$PSScriptRoot\frames.ps1"
+        Assert ($null -eq (Value $values FrameRatesUpdated)) 'The sensor service counts no frames without being asked'
+        OpenPanel page:overlay
+        ClickItem overlay
+        WaitFor 'The overlay offers the frame rate' 10 { Item overlay-section:frameRate }
+        ClickItem overlay-section:frameRate
+        WaitFor 'The overlay has the frame rate' 5 { @(Value $settings overlaySections) -contains 'frameRate' -and (IsOn (Item overlay-section:frameRate)) }
+        PanelScreenshot panel-overlay-frame-rate
+        ClosePanel
+        $window = [Test.Drawing]::Start()
+        Assert ($window -ne [IntPtr]::Zero -and -not [Test.Drawing]::Error) "A program draws $([Test.Drawing]::Error)"
+        function FrameRate { foreach ($line in Value $values FrameRates) { if ($line -match "^$PID`t(\d+)$") { $Matches[1] / 10 } } }
+        WaitFor 'The sensor service counts the frames of that program' 15 { [Math]::Abs((FrameRate) - 50) -lt 5 }
+        WaitFor 'That program is in front' 5 { [Test.Native]::GetForegroundWindow() -eq $window }
+        Start-Sleep 2
+        Write-Host "Frame rates: $(@(Value $values FrameRates) -join ', ')"
+        Screenshot overlay-frame-rate
+        [Test.Drawing]::Stop()
+        OpenPanel page:overlay
+        ClickItem follow-taskbar
+        WaitFor 'The sensor service stops counting' 10 { $null -eq (Value $values FrameRatesUpdated) }
+        Assert (-not (& logman.exe query -ets | Select-String NetMetFrameRate)) 'Windows no longer reports frames'
+        ClickItem overlay
+        WaitFor 'The overlay is off again' 5 { (Value $settings overlay) -eq 0 }
+        ClosePanel
         $version = Value $sensorEntry DisplayVersion
         Set-ItemProperty $sensorEntry DisplayVersion 0.9.0
         OpenPanel
