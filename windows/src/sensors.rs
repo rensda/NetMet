@@ -1,4 +1,4 @@
-//! CPU and mainboard temperature. Windows only hands them to a driver, so they come from a service with admin rights,
+//! Temperature of CPU, mainboard and memory. Windows only hands them to a driver, so they come from a service with admin rights,
 //! windows/sensors, which the user sets up from the menu. The service writes to the registry, where NetMet reads.
 
 use std::os::windows::ffi::OsStrExt;
@@ -26,12 +26,30 @@ pub struct Sensors {
     pub board: Option<f64>,
     /// Set if the mainboard does not say which of its sensors is the right one.
     pub board_sensor: Option<String>,
+    /// One for each memory module. None for a module without a sensor.
+    pub memory: Vec<Option<f64>>,
 }
 
 /// None if the service is not set up. Without a recent reading, the values are missing.
-pub fn read() -> Option<Sensors> {
+pub fn read(before: Option<&Sensors>) -> Option<Sensors> {
     LOCAL_MACHINE.open(INSTALLED).ok()?;
-    Some(values().unwrap_or_default())
+    Some(values().unwrap_or_default().with_modules_of(before))
+}
+
+impl Sensors {
+    /// Nobody swaps memory while the PC runs, so the modules keep their place while the service starts again.
+    fn with_modules_of(mut self, before: Option<&Self>) -> Self {
+        let modules = before.map_or(0, |before| before.memory.len());
+        if self.memory.len() < modules {
+            self.memory.resize(modules, None);
+        }
+        self
+    }
+}
+
+/// From tenths of a degree, or a dash.
+fn modules(texts: &[String]) -> Vec<Option<f64>> {
+    texts.iter().map(|text| text.parse().ok().map(|value: i32| f64::from(value) / 10.0)).collect()
 }
 
 fn values() -> Option<Sensors> {
@@ -43,7 +61,13 @@ fn values() -> Option<Sensors> {
     }
     // In tenths of a degree.
     let degrees = |name| key.get_u32(name).ok().map(|value| f64::from(value) / 10.0);
-    Some(Sensors { cpu: degrees("Cpu"), board: degrees("Mainboard"), board_sensor: key.get_string("MainboardSensor").ok() })
+    Some(Sensors {
+        cpu: degrees("Cpu"),
+        board: degrees("Mainboard"),
+        board_sensor: key.get_string("MainboardSensor").ok(),
+        // An older service does not write it.
+        memory: key.get_multi_string("Memory").map(|texts| modules(&texts)).unwrap_or_default(),
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,7 +107,8 @@ fn setup() -> PathBuf {
 
 /// Asks first, then hands over to NetMetSensors.exe, for which Windows asks for admin rights.
 pub fn set_up(window: HWND) {
-    let text = w!("Die Temperatur von CPU und Mainboard gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein:\n\n\
+    let text =
+        w!("Die Temperatur von CPU, Mainboard und RAM gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein:\n\n\
          • den Treiber PawnIO (Open Source)\n\
          • den Dienst „NetMet Sensoren“, der mit Systemrechten läuft\n\n\
          Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit wieder.");
@@ -109,6 +134,15 @@ fn run(window: HWND, program: &Path, argument: PCWSTR) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_memory_module_keeps_its_place() {
+        let sensors = Sensors { memory: modules(&["413", "-", "380"].map(String::from)), ..Default::default() };
+        assert_eq!(sensors.memory, [Some(41.3), None, Some(38.0)]);
+        assert_eq!(Sensors::default().with_modules_of(Some(&sensors)).memory, [None; 3]);
+        assert_eq!(sensors.clone().with_modules_of(Some(&Sensors::default())), sensors);
+        assert!(Sensors::default().with_modules_of(None).memory.is_empty());
+    }
 
     #[test]
     fn versions_are_compared_as_numbers() {

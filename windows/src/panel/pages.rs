@@ -1164,8 +1164,25 @@ fn columns(b: &mut Builder, facts: &Facts, device: Device, top: f32, list: f32) 
             small_value(b, now, 1, 64.0, "Belegt", memory.map(used_of));
             let free = memory.map(|memory| value(&formatter.gigabytes(memory.total - memory.used)));
             small_value(b, now, 2, 64.0, "Frei", free);
-            b.title(DISPLAY, middle.left, middle.top);
-            section_switch(b, facts, row(middle, 0), Section::Memory, "In der Taskleiste");
+            let modules = readings.sensors.as_ref().map_or(&[][..], |sensors| &sensors.memory);
+            if !modules.is_empty() {
+                b.title("Temperatur", middle.left, middle.top);
+                memory_modules(b, middle, modules.iter().map(|celsius| degrees(*celsius)).collect());
+            } else if facts.service == Service::Current {
+                b.title("Temperatur", middle.left, middle.top);
+                let (text, row) = ("Kein Riegel erkannt", row(middle, 0));
+                b.text(text, NORMAL, false, (row.left, baseline(row.top, ROW, NORMAL)), b.colors.dim);
+                b.info("no-modules", text, row);
+            } else if facts.service != Service::Unavailable {
+                b.title("Temperatur", middle.left, middle.top);
+                service_link(b, facts, middle, 0);
+            }
+            let sections = [Section::Memory, Section::MemoryTemperature];
+            let present: Vec<_> = sections.into_iter().filter(|section| readings.has(*section)).collect();
+            section_switches(b, facts, last, &present);
+            if !modules.is_empty() {
+                b.group_row(row(last, present.len()), "Temperatur", "temperature", temperature);
+            }
         }
         Device::Power | Device::Board => {
             let (name, watts) = power(readings.power);
@@ -1187,10 +1204,31 @@ fn large_value(b: &mut Builder, column: Area, index: usize, name: &str, text: &s
     b.info(&format!("value:{name}"), &format!("{name}: {text}"), Area::new(column.left, top, column.width(), 48.0));
 }
 
-/// The name on the left. The numbers end where the units start, which are `unit_width` wide.
+/// The temperature of every memory module. Four move closer together, so that all of them can be seen at once.
+fn memory_modules(b: &mut Builder, column: Area, values: Vec<Option<Value>>) {
+    const UNIT: f32 = 18.0;
+    let count = values.len();
+    let name = |index: usize| if count == 1 { "Riegel".into() } else { format!("Riegel {}", index + 1) };
+    if count == 4 {
+        let height = COLUMN / 4.0;
+        for (index, value) in values.into_iter().enumerate() {
+            let row = Area::new(column.left, column.top + 24.0 + height * index as f32, column.width(), height);
+            value_row(b, row, UNIT, &name(index), value);
+        }
+    } else {
+        rows(b, column, count, |b, index, row| {
+            value_row(b, row, UNIT, &name(index), values[index].clone());
+        });
+    }
+}
+
 fn small_value<'b>(b: &'b mut Builder, column: Area, index: usize, unit_width: f32, name: &str, value: Option<Value>) -> &'b mut Element {
-    let row = row(column, index);
-    let line = baseline(row.top, ROW, NORMAL);
+    value_row(b, row(column, index), unit_width, name, value)
+}
+
+/// The name on the left. The numbers end where the units start, which are `unit_width` wide.
+fn value_row<'b>(b: &'b mut Builder, row: Area, unit_width: f32, name: &str, value: Option<Value>) -> &'b mut Element {
+    let line = baseline(row.top, row.height(), NORMAL);
     let end = row.right - unit_width;
     b.text(name, NORMAL, false, (row.left, line), b.colors.dim);
     let spoken = match value {
@@ -1250,9 +1288,9 @@ fn rows(b: &mut Builder, column: Area, count: usize, mut content: impl FnMut(&mu
     scroll_bar(b, "scroll:column", Scroller::Column, track, scroll, overflow);
 }
 
-/// Sets up, updates or removes the service that measures CPU and mainboard.
+/// Sets up, updates or removes the service that measures CPU, mainboard and memory.
 fn service_link(b: &mut Builder, facts: &Facts, column: Area, index: usize) {
-    const MEASURE: &str = "CPU und Mainboard messen …";
+    const MEASURE: &str = "Temperaturen messen …";
     let colors = b.colors;
     let first = row(column, index);
     let area = Area { left: column.left - 8.0, right: column.right + 8.0, ..first };
@@ -1275,10 +1313,10 @@ fn service_link(b: &mut Builder, facts: &Facts, column: Area, index: usize) {
             let area = Area { top: area.top + 6.0, bottom: area.top + 2.0 * ROW - 6.0, ..area };
             b.hover("sensors-update", area);
             b.dot((column.left + 3.0, area.top + 16.0), 3.0, colors.warm, None);
-            for (text, top) in [("Dienst für CPU und Mainboard", 6.0), ("aktualisieren …", 26.0)] {
+            for (text, top) in [("Dienst für Temperaturen", 6.0), ("aktualisieren …", 26.0)] {
                 b.text(text, NORMAL, false, (column.left + 12.0, baseline(area.top + top, 20.0, NORMAL)), colors.text);
             }
-            let name = "Dienst für CPU und Mainboard aktualisieren …";
+            let name = "Dienst für Temperaturen aktualisieren …";
             b.element("sensors-update", name, Role::Button, area, Act::Perform(Action::Ask(sensors::set_up)));
         }
     }
@@ -1548,11 +1586,11 @@ fn system_page(b: &mut Builder, facts: &Facts) {
     let width = (b.right - b.left - COLUMN_GAP) / 2.0;
     use Section::*;
     for (left, sections) in [
-        (b.left, [Network, Disk, Cpu, CpuTemperature, BoardTemperature]),
-        (b.left + width + COLUMN_GAP, [Gpu, GpuTemperature, VideoMemory, Memory, Power]),
+        (b.left, &[Network, Disk, Cpu, CpuTemperature, BoardTemperature][..]),
+        (b.left + width + COLUMN_GAP, &[Gpu, GpuTemperature, VideoMemory, Memory, MemoryTemperature, Power]),
     ] {
-        for (index, section) in sections.into_iter().filter(|section| facts.readings.has(*section)).enumerate() {
-            section_switch(b, facts, Area::new(left, top + ROW * index as f32, width, ROW), section, section_title(section));
+        for (index, section) in sections.iter().filter(|section| facts.readings.has(**section)).enumerate() {
+            section_switch(b, facts, Area::new(left, top + ROW * index as f32, width, ROW), *section, section_title(*section));
         }
     }
 }

@@ -206,7 +206,7 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Copyright (C) 2026 namazso
 
-The driver that hands out the temperature of CPU and mainboard. It is only installed if the user asks for it. The source
+The driver that hands out the temperature of CPU, mainboard and memory. It is only installed if the user asks for it. The source
 code is at https://github.com/namazso/PawnIO/tree/2.2.0, the license in LICENSE.txt (version 3) and at
 https://www.gnu.org/licenses/old-licenses/gpl-2.0.html (version 2).
 
@@ -215,7 +215,7 @@ separate program that NetMet only starts. That repository does not contain its s
 "All rights reserved. This installer can be redistributed unmodified."
 
 
-The next five parts are inside NetMetSensors.exe, which measures the temperature of CPU and mainboard.
+The next five parts are inside NetMetSensors.exe, which measures the temperature of CPU, mainboard and memory.
 
 
 ==== LibreHardwareMonitorLib, https://github.com/LibreHardwareMonitor/LibreHardwareMonitor (MPL 2.0) ====

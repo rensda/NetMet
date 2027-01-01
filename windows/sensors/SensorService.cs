@@ -54,6 +54,7 @@ sealed class SensorService : ServiceBase {
                 computer.Open();
                 computer.IsMotherboardEnabled = true;
                 computer.IsCpuEnabled = true;
+                computer.IsMemoryEnabled = true;
                 key = Registry.LocalMachine.CreateSubKey(Values, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryOptions.Volatile);
             } catch {
                 computer.Close();
@@ -70,6 +71,10 @@ sealed class SensorService : ServiceBase {
             Write(key, "Mainboard", choice?.Celsius);
             if (choice is { IsCertain: false }) key.SetValue("MainboardSensor", choice.Name);
             else key.DeleteValue("MainboardSensor", throwOnMissingValue: false);
+            var modules = Choice.Memory(computer.Hardware.Where(IsMemoryModule).Select(Temperatures));
+            // A module without a value is there all the same, so the value says how many there are.
+            if (modules.Length > 0) key.SetValue("Memory", modules, RegistryValueKind.MultiString);
+            else key.DeleteValue("Memory", throwOnMissingValue: false);
             // Last, so that an error leaves the old time. NetMet then soon ignores the values.
             key.SetValue("Updated", (long)GetTickCount64(), RegistryValueKind.QWord);
         }
@@ -90,10 +95,16 @@ sealed class SensorService : ServiceBase {
     }
 
     static List<Reading> Temperatures(Computer computer, HardwareType type) =>
-        computer.Hardware.Where(hardware => hardware.HardwareType == type)
-            .SelectMany(hardware => hardware.Sensors.Concat(hardware.SubHardware.SelectMany(part => part.Sensors)))
+        computer.Hardware.Where(hardware => hardware.HardwareType == type).SelectMany(Temperatures).ToList();
+
+    static List<Reading> Temperatures(IHardware hardware) =>
+        hardware.Sensors.Concat(hardware.SubHardware.SelectMany(part => part.Sensors))
             .Where(sensor => sensor.SensorType == SensorType.Temperature && sensor.Value.HasValue)
             .Select(sensor => new Reading(sensor.Name, sensor.Value!.Value)).ToList();
+
+    /// The library also lists the memory as a whole, as physical and as virtual memory.
+    static bool IsMemoryModule(IHardware hardware) =>
+        hardware.HardwareType == HardwareType.Memory && hardware.Identifier.ToString().StartsWith("/memory/dimm/", StringComparison.Ordinal);
 
     /// In tenths of a degree.
     static void Write(RegistryKey key, string name, double? celsius) {

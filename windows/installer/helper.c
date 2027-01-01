@@ -1,6 +1,6 @@
 // Runs inside NetMet.msi, as the user who installs or removes NetMet.
 //   helper stop      closes a running NetMet
-//   helper cleanup <UILevel>   removes what NetMet itself wrote to the registry, and the service for CPU and mainboard temperature
+//   helper cleanup <UILevel>   removes what NetMet itself wrote to the registry, and the service for the temperature of CPU, mainboard and memory
 #include <windows.h>
 #include <shellapi.h>
 #include <shlwapi.h>

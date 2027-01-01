@@ -416,7 +416,7 @@ impl App {
             }
         }
         self.readings.remember_loads();
-        self.readings.sensors = sensors::read();
+        self.readings.sensors = sensors::read(self.readings.sensors.as_ref());
         self.remember(time, cores);
         self.draw();
         self.look_for_panel();

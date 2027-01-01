@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 /// A temperature sensor. If `IsCertain` is false, its name does not say what it measures.
@@ -23,6 +24,13 @@ static class Choice {
         var numbered = board.FirstOrDefault(reading => reading.Name.StartsWith("Temperature #", StringComparison.Ordinal) && IsPlausible(reading));
         return numbered == null ? null : numbered with { IsCertain = false };
     }
+
+    /// One text per memory module, in tenths of a degree. "-" stands for a module without a sensor, which DDR4 often lacks.
+    public static string[] Memory(IEnumerable<IReadOnlyList<Reading>> modules) => modules.Select(readings => {
+        // The others are limits and the resolution.
+        var reading = readings.FirstOrDefault(reading => reading.Name.StartsWith("DIMM #", StringComparison.Ordinal) && IsPlausible(reading));
+        return reading == null ? "-" : Math.Round(reading.Celsius * 10).ToString(CultureInfo.InvariantCulture);
+    }).ToArray();
 
     static Reading? First(IReadOnlyList<Reading> readings, string[] names) =>
         names.Select(name => readings.FirstOrDefault(reading => reading.Name == name && IsPlausible(reading))).FirstOrDefault(reading => reading != null);

@@ -58,6 +58,7 @@ Unter „System“ lässt sich jeder Wert der Anzeige einzeln ein- und ausschalt
 | GPU | Grafikkarten-Icon, Prozent | aus |
 | VRAM | beim Grafikkarten-Icon, GB oder Prozent | aus |
 | Temperatur von CPU und GPU | beim Icon des Geräts, Grad | aus |
+| Temperatur des RAM (nur Windows) | beim Speicher-Icon, Grad je Riegel | aus |
 | Temperatur des Mainboards (nur Windows) | Platinen-Icon, Grad | aus |
 | Strom | Blitz oder Stecker, Watt | an |
 
@@ -116,13 +117,13 @@ Funktionstasten gelten auch allein, alle anderen Tasten nur zusammen mit ⌘ ode
 
 Spiele im exklusiven Vollbild geben den Bildschirm unter Windows nicht frei, dort ist das Overlay nicht zu sehen. Im randlosen Fenstermodus erscheint es.
 
-### CPU- und Mainboard-Temperatur unter Windows
+### Temperatur von CPU, RAM und Mainboard unter Windows
 
-Diese beiden Temperaturen gibt Windows nur an einen Treiber heraus. NetMet bringt dafür einen eigenen Dienst mit, der erst auf Wunsch eingerichtet wird: im Leistungsmonitor beim Reiter „CPU“ auf „CPU und Mainboard messen …“ klicken. Windows fragt einmal nach Administratorrechten.
+Diese Temperaturen gibt Windows nur an einen Treiber heraus. NetMet bringt dafür einen eigenen Dienst mit, der erst auf Wunsch eingerichtet wird: im Leistungsmonitor beim Reiter „CPU“ oder „RAM“ auf „Temperaturen messen …“ klicken. Windows fragt einmal nach Administratorrechten.
 
 Die Dateien von NetMet tragen keine von Windows anerkannte Signatur, und ihr Ordner gehört dem angemeldeten Benutzer. Wer Administratorrechte erteilt, sollte dem Benutzerkonto also trauen, denn Schadsoftware dort könnte die Datei vorher austauschen.
 
-Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt die Temperaturen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Bringt ein Update einen neueren Dienst mit, bietet der Leistungsmonitor dort an, ihn zu aktualisieren; auch das braucht Administratorrechte. Das Netzwerk nutzt er nicht, und Eingaben von anderen Programmen nimmt er nicht an.
+Eingerichtet werden der Dienst „NetMet Sensoren“, der mit Systemrechten läuft, und der Open-Source-Treiber [PawnIO](https://github.com/namazso/PawnIO). Der Dienst schreibt die Temperaturen alle zwei Sekunden in die Registry, NetMet liest sie dort nur. Bringt ein Update einen neueren Dienst mit, bietet der Leistungsmonitor dort an, ihn zu aktualisieren; auch das braucht Administratorrechte. Wer den Dienst schon vor der RAM-Temperatur eingerichtet hat, muss ihn dafür einmal aktualisieren. Das Netzwerk nutzt er nicht, und Eingaben von anderen Programmen nimmt er nicht an.
 
 Entfernen lässt sich beides mit einem weiteren Klick auf dieselbe Stelle oder in den Windows-Einstellungen unter „NetMet Sensoren“. Hat NetMet den Treiber dabei selbst installiert, fragt es, ob auch er weg soll, denn andere Messprogramme können ihn ebenfalls nutzen. Sonst lässt er sich in den Windows-Einstellungen unter „PawnIO“ entfernen.
 
@@ -158,7 +159,7 @@ Unter Windows übernimmt das [WinSparkle](https://winsparkle.org), ebenfalls tä
 
 **VRAM:** Macs mit Apple Silicon haben keinen eigenen Grafikspeicher. NetMet zeigt deshalb, wie viel vom gemeinsamen Speicher die GPU gerade belegt.
 
-**Temperatur:** Der Durchschnitt der Sensoren in den CPU-Kernen und in der GPU. Einen Wert für das Mainboard gibt es auf dem Mac nicht: Dafür ist kein Sensor bekannt, der sich sicher zuordnen lässt.
+**Temperatur:** Der Durchschnitt der Sensoren in den CPU-Kernen und in der GPU. Einen Wert für das Mainboard gibt es auf dem Mac nicht: Dafür ist kein Sensor bekannt, der sich sicher zuordnen lässt. Auch eine RAM-Temperatur gibt es dort nicht: Der Speicher ist fest auf dem Chipgehäuse verlötet, Riegel gibt es keine, und ein dokumentierter Sensor ist nicht bekannt.
 
 **Strom:** Der Blitz zeigt, was der ganze Mac gerade verbraucht. Der Stecker erscheint, sobald ein Netzteil angeschlossen ist, und zeigt, wie viel Watt über das Kabel ankommen. Davon versorgt ein Teil den Mac, der Rest lädt den Akku; diese Ladeleistung steht beim Reiter „Strom“.
 
@@ -172,7 +173,8 @@ Unter Windows gilt abweichend:
 - **GPU:** Die Auslastung des am stärksten beschäftigten Teils der Grafikkarte.
 - **VRAM:** Der belegte Speicher der Grafikkarte. Hat sie weniger als 1 GB eigenen, wie bei Grafik im Prozessor, zählt der gemeinsam genutzte Speicher mit.
 - **GPU-Temperatur:** Kommt vom Grafiktreiber. Meldet er keine, ist der Wert ausgeblendet.
-- **CPU- und Mainboard-Temperatur:** Kommen vom Dienst „NetMet Sensoren“ und sind ohne ihn ausgeblendet. Nicht jedes Mainboard verrät, welcher Sensor der richtige ist. NetMet nimmt dann den ersten mit einem glaubwürdigen Wert und nennt im Leistungsmonitor seinen Namen.
+- **Temperatur von CPU und Mainboard:** Kommen vom Dienst „NetMet Sensoren“ und sind ohne ihn ausgeblendet. Nicht jedes Mainboard verrät, welcher Sensor der richtige ist. NetMet nimmt dann den ersten mit einem glaubwürdigen Wert und nennt im Leistungsmonitor seinen Namen.
+- **RAM-Temperatur:** Kommt ebenfalls vom Dienst „NetMet Sensoren“, mit einem Wert je verbautem Riegel. Im Leistungsmonitor stehen die Werte beim Reiter „RAM“ in der Spalte „Temperatur“ als „Riegel 1“, „Riegel 2“ und so weiter. Die Nummern folgen der Reihenfolge, in der sich die Riegel melden, und müssen nicht zur Beschriftung auf dem Mainboard passen. Hat ein Riegel keinen Temperatursensor, was bei DDR4 häufig ist, steht dort ein Strich. Findet der Dienst keinen Riegel, etwa bei fest verlötetem Speicher in Notebooks, ist der Wert ausgeblendet.
 - **Mehrere Grafikkarten:** In der Taskleiste steht die mit dem meisten eigenen Speicher, im Leistungsmonitor lassen sich alle auswählen.
 - **Strom:** Nur auf Geräten mit Akku. Im Akkubetrieb steht dort der Verbrauch des ganzen Geräts, am Netzteil die Ladeleistung. Den Verbrauch am Netzteil misst NetMet unter Windows nicht. Ohne Akku ist der Wert ausgeblendet.
 
@@ -180,7 +182,7 @@ Unter Windows gilt abweichend:
 
 [![Architektur von NetMet](docs/architecture.drawio.svg)](docs/architecture.drawio.svg)
 
-Oben steht die macOS-App, in der Mitte Bau und Auslieferung über GitHub, unten die Windows-App mit dem Dienst für CPU- und Mainboard-Temperatur.
+Oben steht die macOS-App, in der Mitte Bau und Auslieferung über GitHub, unten die Windows-App mit dem Dienst für die Temperatur von CPU, RAM und Mainboard.
 
 Das Bild lässt sich in [draw.io](https://app.diagrams.net) öffnen und bearbeiten. Es wird bei jeder Änderung am Aufbau mit aktualisiert: `docs/architecture.drawio` ändern, dann mit `docs/render.mjs` neu zeichnen (braucht `mxgraph@4.2.2` und Playwright).
 
@@ -239,7 +241,7 @@ Copyright © 2026 Rene Leitner. NetMet ist Open Source unter der [GNU General Pu
 
 Für Updates nutzt NetMet [Sparkle](https://github.com/sparkle-project/Sparkle), ebenfalls Open Source ([Lizenz](https://github.com/sparkle-project/Sparkle/blob/2.x/LICENSE)). Beide Lizenztexte liegen der App bei.
 
-Die Windows-Version nutzt [WinSparkle](https://github.com/vslavik/winsparkle) (MIT) und [windows-rs](https://github.com/microsoft/windows-rs) (MIT oder Apache 2.0). Der Dienst für CPU- und Mainboard-Temperatur nutzt [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL 2.0) und den Treiber [PawnIO](https://github.com/namazso/PawnIO) (GPL 2 oder neuer), dessen Installationsprogramm NetMet als eigene Datei unverändert mitliefert. Der Treiber ist Open Source. Zum Installationsprogramm liegt in [seinem Repository](https://github.com/namazso/PawnIO.Setup) kein Quellcode, weitergeben darf man es unverändert. Die Lizenzhinweise liegen der MSI bei.
+Die Windows-Version nutzt [WinSparkle](https://github.com/vslavik/winsparkle) (MIT) und [windows-rs](https://github.com/microsoft/windows-rs) (MIT oder Apache 2.0). Der Dienst für die Temperatur von CPU, RAM und Mainboard nutzt [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL 2.0) und den Treiber [PawnIO](https://github.com/namazso/PawnIO) (GPL 2 oder neuer), dessen Installationsprogramm NetMet als eigene Datei unverändert mitliefert. Der Treiber ist Open Source. Zum Installationsprogramm liegt in [seinem Repository](https://github.com/namazso/PawnIO.Setup) kein Quellcode, weitergeben darf man es unverändert. Die Lizenzhinweise liegen der MSI bei.
 
 Die Icons stammen von [Lucide](https://github.com/lucide-icons/lucide) (ISC), [Tabler Icons](https://github.com/tabler/tabler-icons) (MIT), [Phosphor](https://github.com/phosphor-icons/core) (MIT) und [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0). Die Pfeile, die SSD und die Gerätesymbole der Sätze „Gefüllt“ und „Zweifarbig“ sind selbst gezeichnet. Die Lizenztexte liegen beiden Apps bei.
 

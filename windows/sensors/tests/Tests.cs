@@ -20,11 +20,21 @@ static class Tests {
         // Only numbers: a guess, marked as one. Inputs without a sensor do not count.
         Expect(new("Temperature #2", 35, IsCertain: false), Choice.Board([new("CPU Core", 50), new("Temperature #1", -55), new("Temperature #2", 35)]));
         Expect(null, Choice.Board([new("Chipset", 55)]));
+        // One text per memory module: a limit is not its temperature, and one without a sensor still counts.
+        Reading limit = new("Thermal Sensor High Limit", 55);
+        ExpectMemory("", []);
+        ExpectMemory("413", [new("DIMM #1", 41.3125), limit]);
+        ExpectMemory("380 - - 425", [new("DIMM #0", 38), limit], None, [limit, new("DIMM #2", 0)], [new("DIMM #3", 42.5)]);
         Errors();
         Console.WriteLine("All checks passed.");
     }
 
     static void Expect(Reading? expected, Reading? actual) {
+        if (expected != actual) throw new Exception($"Expected {expected}, got {actual}");
+    }
+
+    static void ExpectMemory(string expected, params Reading[][] modules) {
+        var actual = string.Join(" ", Choice.Memory(modules));
         if (expected != actual) throw new Exception($"Expected {expected}, got {actual}");
     }
 

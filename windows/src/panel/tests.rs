@@ -83,7 +83,7 @@ impl Fixture {
         readings.memory = Some(gigabytes(13.7, 32));
         let name = "NVIDIA GeForce RTX 4070".to_string();
         readings.gpus = vec![Gpu { id: GPU, name, load: Some(0.01), memory: Some(gigabytes(2.9, 12)), temperature: Some(45.0) }];
-        readings.sensors = Some(Sensors { cpu: Some(89.0), board: Some(38.0), board_sensor: None });
+        readings.sensors = Some(Sensors { cpu: Some(89.0), board: Some(38.0), board_sensor: None, memory: vec![Some(41.3), Some(42.6)] });
         let adapter = |name: &str, description: &str, is_connected| Adapter {
             id: name.to_lowercase(),
             name: name.into(),
@@ -452,6 +452,35 @@ fn missing_values_get_a_dash() {
     let power = fixture.scene(&on(Page::Device(Device::Power)));
     assert_eq!(power.find("detail").unwrap().name, "gerade kein Messwert");
     assert_eq!(power.find("tab:power").unwrap().name, "Strom: –");
+}
+
+#[test]
+fn every_memory_module_has_a_row() {
+    let mut fixture = Fixture::new();
+    let page = on(Page::Device(Device::Memory));
+    for count in [1, 2, 4, 8] {
+        let modules: Vec<_> = (0..count).map(|index| (index != 2).then_some(40.0 + index as f64)).collect();
+        fixture.readings.sensors = Some(Sensors { memory: modules, ..Default::default() });
+        let scene = fixture.scene(&page);
+        let rows: Vec<_> = scene.elements.iter().filter(|element| element.key.starts_with("value:Riegel")).collect();
+        assert_eq!(rows.len(), count);
+        assert_eq!(rows[0].name, if count == 1 { "Riegel: 40 °C" } else { "Riegel 1: 40 °C" });
+        if count > 2 {
+            assert_eq!(rows[2].name, "Riegel 3: gerade kein Messwert");
+        }
+        // More than four scroll.
+        assert_eq!(rows.iter().all(|row| row.visible().height() == row.area.height()), count <= 4, "{count}");
+        assert!(has(&scene, "section:memoryTemperature") && has(&scene, "temperature:fahrenheit"));
+    }
+    fixture.readings.sensors = Some(Sensors::default());
+    let scene = fixture.scene(&page);
+    assert!(has(&scene, "no-modules") && !has(&scene, "section:memoryTemperature") && !has(&scene, "sensors"));
+    fixture.service = Service::Outdated;
+    assert!(has(&fixture.scene(&page), "sensors-update"));
+    (fixture.service, fixture.readings.sensors) = (Service::Missing, None);
+    assert!(has(&fixture.scene(&page), "sensors"));
+    fixture.service = Service::Unavailable;
+    assert!(!has(&fixture.scene(&page), "sensors"));
 }
 
 #[test]
@@ -1132,6 +1161,15 @@ fn every_page_can_be_drawn() {
         fixture.look.temperature = TemperatureUnit::Fahrenheit;
     };
     scenes.push((Box::new(outdated), on(Page::Device(Device::Cpu))));
+    let modules = |fixture: &mut Fixture| {
+        fixture.readings.sensors = Some(Sensors { memory: vec![Some(41.3), None, Some(42.6), Some(80.2)], ..Default::default() });
+    };
+    scenes.push((Box::new(modules), on(Page::Device(Device::Memory))));
+    let old_service = |fixture: &mut Fixture| {
+        fixture.service = Service::Outdated;
+        fixture.readings.sensors = Some(Sensors::default());
+    };
+    scenes.push((Box::new(old_service), on(Page::Device(Device::Memory))));
     let disabled = |fixture: &mut Fixture| {
         fixture.overlay_is_on = false;
         fixture.shortcut = ("Strg+Alt+N".into(), "Schaltet das Overlay in allen Programmen ein und aus".into());
@@ -1294,6 +1332,15 @@ fn long_values_do_not_run_into_anything() {
     {
         fixture.readings.power = Some(power);
         check(&fixture, &on(Page::Device(Device::Power)));
+    }
+    fixture.look.temperature = TemperatureUnit::Fahrenheit;
+    for count in [0, 1, 2, 4, 8] {
+        fixture.readings.sensors = Some(Sensors { memory: vec![Some(99.0); count], ..Default::default() });
+        for service in [Service::Missing, Service::Outdated, Service::Current] {
+            fixture.service = service;
+            check(&fixture, &on(Page::Device(Device::Memory)));
+            check(&fixture, &on(Page::Device(Device::Cpu)));
+        }
     }
 }
 
