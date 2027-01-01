@@ -1103,7 +1103,12 @@ fn chart_head(b: &mut Builder, facts: &Facts, device: Device) {
     } else {
         let detail = chart_detail(facts, device);
         if !detail.is_empty() {
-            let shown = fit(&detail, NORMAL, false, space, b.measure);
+            // Next to the views there is rarely room for more than one name.
+            let connected =
+                facts.adapters.iter().filter(|adapter| adapter.is_connected && !facts.hidden_adapters.contains(&adapter.id)).count();
+            let is_long = device == Device::Network && connected > 1 && b.width(&detail, NORMAL, false) > space;
+            let short = if is_long { format!("{connected} Adapter") } else { detail.clone() };
+            let shown = fit(&short, NORMAL, false, space, b.measure);
             let right = b.text(&shown, NORMAL, false, (left, line), colors.dim);
             let element = b.info("detail", &detail, Area::new(left, top + 2.0, right - left, 20.0));
             element.hint = (shown != detail).then_some(detail);
