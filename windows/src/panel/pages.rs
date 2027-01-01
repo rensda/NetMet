@@ -852,6 +852,8 @@ fn core_charts(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom
 const LOWEST_FAN: f32 = 36.0;
 const HIGHEST_FAN: f32 = 96.0;
 const TILE: f32 = 52.0;
+/// The temperature of a memory module, in a single line. It leaves room for eight fans without scrolling.
+const MODULE: f32 = 28.0;
 
 /// Shows how something went, in a small area without numbers. `marked` is the sample at the mouse.
 pub fn small_curve(b: &mut Builder, history: &Excerpt, plot: &Plot, series: &Series, color: u32, marked: Option<&Sample>) {
@@ -863,6 +865,21 @@ pub fn small_curve(b: &mut Builder, history: &Excerpt, plot: &Plot, series: &Ser
         b.scene.marks.push(Mark::Block { area: line, radius: 0.0, color: b.colors.text, alpha: 0.7 });
     }
     b.scene.marks.push(Mark::Unclip);
+}
+
+/// The temperatures of the memory modules, at most four next to each other. Gives back where each one has its curve.
+fn module_tiles(strip: Area, count: usize, span: f64) -> Vec<(Area, Plot)> {
+    const GAP: f32 = 6.0;
+    let columns = count.clamp(1, 4);
+    let width = ((strip.width() + GAP) / columns as f32 - GAP).floor();
+    (0..count)
+        .map(|index| {
+            let (row, column) = ((index / columns) as f32, (index % columns) as f32);
+            let tile = Area::new(strip.left + (width + GAP) * column, strip.top + (MODULE + GAP) * row, width, MODULE);
+            let curve = Area { left: tile.left + 78.0, top: tile.top + 4.0, right: tile.right - 50.0, bottom: tile.bottom - 4.0 };
+            (tile, Plot { area: curve, is_mirrored: false, span })
+        })
+        .collect()
 }
 
 /// A line for every drive: name, temperature with its curve, wear and how much was written.
@@ -1040,7 +1057,15 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
     let needs_service = matches!(facts.service, Service::Missing | Service::Outdated);
     let strip = Area { left: b.left, top: PAGE_TOP + 50.0, right: b.right, bottom: PAGE_TOP + 50.0 + TILE };
     let has_strip = needs_service || !temperatures.is_empty();
-    let head = if has_strip { strip.bottom + 8.0 } else { strip.top - 6.0 };
+    let modules = readings.sensors.as_ref().map_or(0, |sensors| sensors.memory.len());
+    // Whoever knows the modules also has a tile for the CPU above them.
+    let below = Area { top: strip.bottom + 6.0, ..strip };
+    let module_tiles = module_tiles(below, modules, history.range.seconds());
+    let head = match module_tiles.last() {
+        Some((tile, _)) => tile.bottom + 4.0,
+        None if has_strip => strip.bottom + 8.0,
+        None => strip.top - 6.0,
+    };
 
     // All lines are the same height. If there are too many, they scroll.
     let lines = Area { left: b.left, top: head + 20.0, right: b.right, bottom: bottom - 28.0 };
@@ -1080,7 +1105,7 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
     let marked = mouse.and_then(|mouse| {
         let in_line = |plot: &Plot| lines.contains(mouse) && plot.area.contains(mouse);
         let plot = (0..fans.len()).map(plot).find(in_line).or_else(|| {
-            let tiles = tiles.iter().map(|(_, plot)| Plot { area: plot.area, ..*plot });
+            let tiles = tiles.iter().chain(&module_tiles).map(|(_, plot)| Plot { area: plot.area, ..*plot });
             tiles.into_iter().find(|plot| plot.area.contains(mouse))
         })?;
         Some(&history.samples[chart::nearest(history, &plot, mouse.0)?])
@@ -1104,6 +1129,28 @@ fn cooling_page(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, botto
             small_curve(b, history, plot, &series, *color, marked);
         }
         b.info(&format!("chart:{name}"), &format!("{name}: {text}"), *tile).hint = hint.clone();
+    }
+    for (index, (tile, plot)) in module_tiles.iter().enumerate() {
+        let name = if modules == 1 { "RAM".into() } else { format!("RAM {}", index + 1) };
+        // The colors are those of the curves on the page of the memory.
+        let color = module_color(index, facts.dark).unwrap_or(colors.dim);
+        b.block(*tile, 4.0, colors.panel);
+        b.frame(*tile, 4.0, 1.0, colors.border);
+        b.icon(Icon::Memory, 16.0, (tile.left + 10.0, tile.middle().1), color);
+        let at = baseline(tile.top, tile.height(), NORMAL);
+        b.text(&name, SMALL, false, (tile.left + 32.0, at), colors.dim);
+        let celsius = shown.module(index);
+        let text = celsius.map_or(MISSING.into(), |celsius| facts.formatter.temperature(celsius, facts.look.temperature));
+        let (number, unit) = split(&text);
+        let right =
+            if unit.is_empty() { tile.right - 10.0 } else { b.text_to(unit, SMALL, false, (tile.right - 10.0, at), colors.dim) - 3.0 };
+        b.text_to(number, NORMAL, true, (right, at), celsius.map_or(colors.dim, |celsius| colors.heat(Heat::new(celsius))));
+        if plot.area.width() >= 24.0 {
+            let temperature = |sample: &Sample| sample.module(index);
+            let series = Series { dash: Dash::Dots(2.0, 4.0), fill: None, ..Series::new("", history, temperature, 100.0) };
+            small_curve(b, history, plot, &series, color, marked);
+        }
+        b.info(&format!("chart:{name}"), &format!("{name}: {text}"), *tile);
     }
     if needs_service {
         // In the middle of the strip, whether it needs one line or two.
