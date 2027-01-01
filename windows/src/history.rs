@@ -25,6 +25,9 @@ pub struct Sample {
     /// Loads in the order of Windows, empty if unknown. An hour has thousands of them, so they are small.
     pub cores: Vec<f32>,
     pub cpu_temperature: Option<f64>,
+    pub board_temperature: Option<f64>,
+    /// Revolutions per minute, each at the `place` of its fan. NaN where nothing could be measured.
+    pub fans: Vec<f32>,
     pub memory: Option<f64>,
     pub gpus: Vec<GpuSample>,
     /// Watts out of or into the battery, never negative.
@@ -51,6 +54,10 @@ fn mean_rate(rates: impl Iterator<Item = Option<Rate>> + Clone) -> Option<Rate> 
 }
 
 impl Sample {
+    pub fn fan(&self, place: usize) -> Option<f64> {
+        self.fans.get(place).filter(|speed| !speed.is_nan()).map(|speed| f64::from(*speed))
+    }
+
     /// `samples` must not be empty.
     fn average(samples: &[&Sample]) -> Sample {
         if let [only] = samples {
@@ -65,6 +72,8 @@ impl Sample {
         });
         let core = |index: usize| mean(samples.iter().map(|sample| sample.cores.get(index).map(|load| f64::from(*load))));
         let count = samples.iter().map(|sample| sample.cores.len()).max().unwrap_or(0);
+        let fans = (0..samples.iter().map(|sample| sample.fans.len()).max().unwrap_or(0))
+            .map(|place| mean(samples.iter().map(|sample| sample.fan(place))).map_or(f32::NAN, |speed| speed as f32));
         Sample {
             time: of(|sample| Some(sample.time)).unwrap_or_default(),
             network: mean_rate(samples.iter().map(|sample| sample.network)),
@@ -72,6 +81,8 @@ impl Sample {
             cpu: of(|sample| sample.cpu),
             cores: (0..count).filter_map(core).map(|load| load as f32).collect(),
             cpu_temperature: of(|sample| sample.cpu_temperature),
+            board_temperature: of(|sample| sample.board_temperature),
+            fans: fans.collect(),
             memory: of(|sample| sample.memory),
             gpus: gpus.collect(),
             power: of(|sample| sample.power),
@@ -226,6 +237,13 @@ impl History {
 mod tests {
     use super::*;
     use crate::look::Choice;
+
+    #[test]
+    fn a_fan_without_a_reading_does_not_count_for_the_average() {
+        let samples = [vec![1000.0, f32::NAN], vec![2000.0], vec![f32::NAN, f32::NAN]].map(|fans| Sample { fans, ..Default::default() });
+        let average = Sample::average(&samples.iter().collect::<Vec<_>>());
+        assert_eq!([0, 1, 2].map(|place| average.fan(place)), [Some(1500.0), None, None]);
+    }
 
     fn history(interval: f64, count: u32) -> History {
         let mut history = History::default();

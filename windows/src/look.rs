@@ -8,6 +8,7 @@ use windows_registry::CURRENT_USER;
 pub const SETTINGS: &str = r"Software\NetMet";
 const HIDDEN_SECTIONS: &str = "hiddenSections";
 const SHOWN_SECTIONS: &str = "shownSections";
+const SHOWN_FANS: &str = "shownFans";
 
 /// One of a fixed set of choices. The first one is the default.
 pub trait Choice: Copy + PartialEq + 'static {
@@ -382,11 +383,12 @@ pub enum Section {
     GpuTemperature,
     MemoryTemperature,
     BoardTemperature,
+    Fans,
     Power,
 }
 
 impl Section {
-    pub const ALL: [(Self, &'static str, &'static str); 11] = [
+    pub const ALL: [(Self, &'static str, &'static str); 12] = [
         (Self::Network, "network", "Bandbreite"),
         (Self::Disk, "disk", "Festplatte"),
         (Self::Cpu, "cpu", "CPU"),
@@ -397,6 +399,7 @@ impl Section {
         (Self::GpuTemperature, "gpuTemperature", "GPU-Temperatur"),
         (Self::MemoryTemperature, "memoryTemperature", "RAM-Temperatur"),
         (Self::BoardTemperature, "boardTemperature", "Mainboard-Temperatur"),
+        (Self::Fans, "fans", "Lüfter"),
         (Self::Power, "power", "Strom in Watt"),
     ];
 
@@ -421,6 +424,8 @@ pub struct Look {
     pub temperature: TemperatureUnit,
     pub video_memory: VideoMemoryUnit,
     pub sections: Vec<Section>,
+    /// The chosen fans, see `Readings::shown_fans`.
+    pub fans: List,
     pub order: Order,
 }
 
@@ -446,6 +451,7 @@ impl Look {
             temperature: TemperatureUnit::load(),
             video_memory: VideoMemoryUnit::load(),
             sections,
+            fans: List::load(SHOWN_FANS),
             order: Order::load(),
         }
     }
@@ -471,8 +477,31 @@ impl Look {
     }
 }
 
+impl Look {
+    /// Hides or shows a fan. `shown` are those that the taskbar shows now, `all` those of this device. With the last one, the
+    /// section goes as well.
+    pub fn toggle_fan(&mut self, id: &str, shown: &[String], all: &[String], present: &[Section]) {
+        let mut chosen = shown.to_vec();
+        if chosen.iter().any(|other| other == id) {
+            chosen.retain(|other| other != id);
+        } else {
+            chosen.push(id.into());
+        }
+        if chosen.is_empty() {
+            return self.toggle(Section::Fans, present);
+        }
+        // Those that are not there at the moment come back as they were.
+        chosen.extend(self.fans.0.iter().filter(|other| !all.contains(other)).cloned());
+        self.fans = List(chosen);
+        self.fans.save(SHOWN_FANS);
+        if !self.shows(Section::Fans) {
+            self.toggle(Section::Fans, present);
+        }
+    }
+}
+
 /// A stored list. For adapters and disks it holds what the user unchecked, so that a newly connected one counts by default.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct List(pub Vec<String>);
 
 impl List {
@@ -510,6 +539,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fans_are_chosen_one_by_one() {
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let all = ids(&["pump", "cpu", "case"]);
+        let present = [Section::Network, Section::Fans];
+        let mut look = crate::draw::tests::look(vec![Section::Network]);
+        look.toggle_fan("case", &[], &all, &present);
+        assert!(look.shows(Section::Fans) && look.fans.0 == ["case"]);
+        look.fans.0.push("gone".into());
+        look.toggle_fan("cpu", &ids(&["case"]), &all, &present);
+        assert_eq!(look.fans.0, ["case", "cpu", "gone"]);
+        look.toggle_fan("case", &ids(&["case"]), &all, &present);
+        assert!(!look.shows(Section::Fans), "the last one takes the section with it");
+        look = crate::draw::tests::look(vec![Section::Fans]);
+        look.toggle_fan("cpu", &ids(&["cpu"]), &all, &present);
+        assert!(look.shows(Section::Fans), "something has to stay in the taskbar");
+    }
+
+    #[test]
     fn the_last_visible_section_stays_on() {
         let mut look = Look {
             design: Design::Tiles,
@@ -524,6 +571,7 @@ mod tests {
             temperature: TemperatureUnit::Celsius,
             video_memory: VideoMemoryUnit::Gigabytes,
             sections: vec![Section::Network, Section::Power],
+            fans: List::default(),
             order: Order::default(),
         };
         // Without a battery, power is on but not shown.

@@ -1,6 +1,7 @@
-//! Temperature of CPU, mainboard and memory. Windows only hands them to a driver, so they come from a service with admin rights,
+//! Temperature of CPU, mainboard and memory, and the speed of fans. Windows only hands them to a driver, so they come from a service with admin rights,
 //! windows/sensors, which the user sets up from the menu. The service writes to the registry, where NetMet reads.
 
+use crate::fans::Reported;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::HWND;
@@ -28,12 +29,17 @@ pub struct Sensors {
     pub board_sensor: Option<String>,
     /// One for each memory module. None for a module without a sensor.
     pub memory: Vec<Option<f64>>,
+    /// Only fans that have turned since the service started.
+    pub fans: Vec<Reported>,
 }
 
 /// None if the service is not set up. Without a recent reading, the values are missing.
 pub fn read(before: Option<&Sensors>) -> Option<Sensors> {
     LOCAL_MACHINE.open(INSTALLED).ok()?;
-    Some(values().unwrap_or_default().with_modules_of(before))
+    Some(match values() {
+        Some(sensors) => sensors.with_modules_of(before),
+        None => Sensors::default().with_modules_of(before).with_fans_of(before),
+    })
 }
 
 impl Sensors {
@@ -43,6 +49,12 @@ impl Sensors {
         if self.memory.len() < modules {
             self.memory.resize(modules, None);
         }
+        self
+    }
+
+    /// While the service says nothing, its fans stay without a speed. Otherwise the tab would close.
+    fn with_fans_of(mut self, before: Option<&Self>) -> Self {
+        self.fans = before.iter().flat_map(|before| &before.fans).map(|fan| Reported { speed: None, ..fan.clone() }).collect();
         self
     }
 }
@@ -67,6 +79,7 @@ fn values() -> Option<Sensors> {
         board_sensor: key.get_string("MainboardSensor").ok(),
         // An older service does not write it.
         memory: key.get_multi_string("Memory").map(|texts| modules(&texts)).unwrap_or_default(),
+        fans: key.get_multi_string("Fans").unwrap_or_default().iter().filter_map(|text| Reported::parse(text)).collect(),
     })
 }
 
@@ -107,11 +120,12 @@ fn setup() -> PathBuf {
 
 /// Asks first, then hands over to NetMetSensors.exe, for which Windows asks for admin rights.
 pub fn set_up(window: HWND) {
-    let text =
-        w!("Die Temperatur von CPU, Mainboard und RAM gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein:\n\n\
+    let text = w!(
+        "Die Temperatur von CPU, Mainboard und RAM und die Drehzahl der Lüfter gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein:\n\n\
          • den Treiber PawnIO (Open Source)\n\
          • den Dienst „NetMet Sensoren“, der mit Systemrechten läuft\n\n\
-         Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit wieder.");
+         Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit wieder."
+    );
     // SAFETY: Plain call with valid texts.
     if unsafe { MessageBoxW(Some(window), text, w!("NetMet"), MB_OKCANCEL | MB_ICONINFORMATION | MB_SETFOREGROUND) } == IDOK {
         run(window, &setup(), w!("install"));
@@ -142,6 +156,13 @@ mod tests {
         assert_eq!(Sensors::default().with_modules_of(Some(&sensors)).memory, [None; 3]);
         assert_eq!(sensors.clone().with_modules_of(Some(&Sensors::default())), sensors);
         assert!(Sensors::default().with_modules_of(None).memory.is_empty());
+    }
+
+    #[test]
+    fn fans_stay_without_a_speed_while_the_service_says_nothing() {
+        let fans: Vec<_> = Reported::parse("/fan/1\tCPU Fan\t1180").into_iter().collect();
+        let before = Sensors { fans: fans.clone(), ..Default::default() };
+        assert_eq!(Sensors::default().with_fans_of(Some(&before)).fans, [Reported { speed: None, ..fans[0].clone() }]);
     }
 
     #[test]

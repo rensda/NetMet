@@ -42,6 +42,8 @@ sealed class SensorService : ServiceBase {
     sealed class Source : ISource {
         readonly Computer computer = new();
         readonly RegistryKey key;
+        /// The fans that have turned since then.
+        readonly HashSet<string> turned = [];
         /// Asked before the library does. Without the driver, it reads nothing but zeros from then on.
         readonly bool hadDriver = HasDriver;
 
@@ -75,6 +77,9 @@ sealed class SensorService : ServiceBase {
             // A module without a value is there all the same, so the value says how many there are.
             if (modules.Length > 0) key.SetValue("Memory", modules, RegistryValueKind.MultiString);
             else key.DeleteValue("Memory", throwOnMissingValue: false);
+            var fans = Choice.Fans(computer.Hardware.Where(hardware => hardware.HardwareType == HardwareType.Motherboard).SelectMany(Fans), turned);
+            if (fans.Length > 0) key.SetValue("Fans", fans, RegistryValueKind.MultiString);
+            else key.DeleteValue("Fans", throwOnMissingValue: false);
             // Last, so that an error leaves the old time. NetMet then soon ignores the values.
             key.SetValue("Updated", (long)GetTickCount64(), RegistryValueKind.QWord);
         }
@@ -101,6 +106,10 @@ sealed class SensorService : ServiceBase {
         hardware.Sensors.Concat(hardware.SubHardware.SelectMany(part => part.Sensors))
             .Where(sensor => sensor.SensorType == SensorType.Temperature && sensor.Value.HasValue)
             .Select(sensor => new Reading(sensor.Name, sensor.Value!.Value)).ToList();
+
+    static IEnumerable<FanReading> Fans(IHardware board) =>
+        board.SubHardware.SelectMany(part => part.Sensors).Where(sensor => sensor.SensorType == SensorType.Fan)
+            .Select(sensor => new FanReading(sensor.Identifier.ToString(), sensor.Name, sensor.Value));
 
     /// The library also lists the memory as a whole, as physical and as virtual memory.
     static bool IsMemoryModule(IHardware hardware) =>

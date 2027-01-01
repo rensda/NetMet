@@ -1,9 +1,10 @@
 //! What the designs with icons consist of. canvas.rs measures and draws it.
 
 use crate::draw::{MINIMUM_SCALE, Readings};
+use crate::fans::{Fan, Kind};
 use crate::icons::Icon;
 use crate::look::{Colors, Design, Graph, Layout, Look, Section, VideoMemoryUnit};
-use crate::measure::{BandwidthUnit, Formatter, Power, Rate, RateHistory, TemperatureUnit, percent};
+use crate::measure::{BandwidthUnit, Formatter, LoadHistory, Power, Rate, RateHistory, TemperatureUnit, percent};
 use crate::segments::Segment;
 
 /// Below this peak (1 MB/s) the curve of the disks stops scaling up.
@@ -31,6 +32,7 @@ pub enum Device {
     Gpu,
     Memory,
     Board,
+    Cooling,
     Power,
 }
 
@@ -43,6 +45,7 @@ impl Device {
             Self::Gpu => Segment::Gpu,
             Self::Memory => Segment::Memory,
             Self::Board => Segment::Board,
+            Self::Cooling => Segment::Fans,
             Self::Power => Segment::Power,
         }
     }
@@ -56,6 +59,7 @@ impl Device {
             Self::Cpu => pick(0x0067C0, 0x4CC2FF),
             Self::Gpu => pick(0x0F7B0F, 0x5FD97A),
             Self::Memory => pick(0x8A2BC2, 0xC896FF),
+            Self::Cooling => pick(0xC2255C, 0xFF8FB8),
             Self::Board | Self::Power => return None,
         };
         let (primary, secondary) = colors.pair(dark);
@@ -143,9 +147,13 @@ const FAHRENHEIT: Samples = Samples { numbers: &["200", "211", "222", "233", "24
 const WATTS: Samples =
     Samples { numbers: &["-11,1", "-22,2", "-33,3", "-44,4", "-55,5", "-66,6", "-77,7", "-88,8", "-99,9"], units: &["W"] };
 
+/// As wide as any speed below 10,000.
+const SPEED: Samples =
+    Samples { numbers: &["1.111", "2.222", "3.333", "4.444", "5.555", "6.666", "7.777", "8.888", "9.999", "steht"], units: &["U/min"] };
+
 #[derive(Clone, Debug)]
 pub struct Value {
-    /// An arrow in front of it.
+    /// An arrow in front of it, or what a fan is.
     pub arrow: Option<Icon>,
     pub number: String,
     pub unit: String,
@@ -274,6 +282,8 @@ struct Values {
     /// One for each module.
     memory_temperatures: Vec<Value>,
     board: Option<Value>,
+    /// One for each fan that is switched on.
+    fans: Vec<Value>,
     power: Option<(Icon, Value)>,
 }
 
@@ -333,6 +343,16 @@ impl Values {
                 .filter_map(|celsius| degrees(Section::MemoryTemperature, *celsius))
                 .collect(),
             board: degrees(Section::BoardTemperature, sensors.and_then(|sensors| sensors.board)),
+            fans: if shows(Section::Fans) {
+                let value = |fan: &Fan| {
+                    let value = Value::new(fan.speed.map_or("– U/min".into(), |speed| formatter.speed(speed)), SPEED);
+                    let short = Value { unit: String::new(), samples: Samples { units: &[], ..SPEED }, ..value.clone() };
+                    Value { arrow: Some(fan.icon()), ..if units == Units::Shortest { short } else { value } }
+                };
+                readings.shown_fans(look).into_iter().map(value).collect()
+            } else {
+                Vec::new()
+            },
             power: readings.power.filter(|_| shows(Section::Power)).map(|power| {
                 let (icon, watts) = match power {
                     Power::OnBattery(watts) => (Icon::Bolt, watts),
@@ -352,6 +372,18 @@ impl Values {
         match &self.memory {
             Some(memory) => lines([vec![memory.clone()], temperatures.clone()]),
             None => lines(temperatures.chunks(temperatures.len().div_ceil(2).max(1)).map(<[Value]>::to_vec)),
+        }
+    }
+
+    /// Alone it gets a large icon. Otherwise every value has its own small one, in two lines.
+    fn fan_lines(&self, icon: impl Fn(Icon) -> Element) -> Option<Element> {
+        match &self.fans[..] {
+            [] => None,
+            [fan] => Some(row([icon(fan.arrow.unwrap_or(Icon::Fan)), Element::Value(Value { arrow: None, ..fan.clone() })])),
+            fans => {
+                let columns: Vec<_> = fans.chunks(2).filter_map(|pair| lines(pair.iter().map(|fan| vec![fan.clone()]))).collect();
+                Some(Element::Row(columns, 2.0 * CELL_GAP))
+            }
         }
     }
 
@@ -469,6 +501,11 @@ pub fn groups(readings: &Readings, look: &Look, formatter: &Formatter, dark: boo
     groups
 }
 
+/// The upper end for a curve with this peak, in revolutions per minute.
+pub fn speed_scale(peak: f64) -> f64 {
+    (peak / 500.0).ceil().max(1.0) * 500.0
+}
+
 fn curve(device: Device, readings: &Readings, look: &Look) -> Vec<f64> {
     let shows = |section| look.shows(section) && readings.has(section);
     let rates = |history: &RateHistory, minimum: f64| {
@@ -482,6 +519,14 @@ fn curve(device: Device, readings: &Readings, look: &Look) -> Vec<f64> {
         Device::Gpu if shows(Section::Gpu) => readings.loads.gpu.values(),
         Device::Gpu if shows(Section::VideoMemory) => readings.loads.video_memory.values(),
         Device::Memory if shows(Section::Memory) => readings.loads.memory.values(),
+        // A pump hardly ever changes its speed.
+        Device::Cooling => {
+            let shown = readings.shown_fans(look);
+            let fan = shown.iter().find(|fan| fan.kind != Kind::Pump).or(shown.first());
+            let speeds = fan.and_then(|fan| readings.loads.fans.get(fan.place)).map_or(Vec::new(), LoadHistory::values);
+            let top = speed_scale(speeds.iter().copied().fold(0.0, f64::max));
+            speeds.into_iter().map(|speed| speed / top).collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -555,14 +600,21 @@ fn icons_above(values: &Values, look: &Look, paint: &Paint) -> Vec<Group> {
     if !memory.is_empty() {
         add(Device::Memory, icon(Icon::Memory, Device::Memory), Element::Row(memory, CELL_GAP));
     }
-    let power = values.power.as_ref().map(|(icon, value)| (*icon, value));
-    for (device, symbol, value) in [
-        (Device::Board, Icon::Board, values.board.as_ref()),
-        (Device::Power, power.map_or(Icon::Bolt, |power| power.0), power.map(|power| power.1)),
-    ] {
-        if let Some(value) = value {
-            add(device, icon(symbol, device), Element::Value(value.clone()));
+    if let Some(board) = &values.board {
+        add(Device::Board, icon(Icon::Board, Device::Board), Element::Value(board.clone()));
+    }
+    match &values.fans[..] {
+        [] => {}
+        [fan] => {
+            let symbol = icon(fan.arrow.unwrap_or(Icon::Fan), Device::Cooling);
+            add(Device::Cooling, symbol, Element::Value(Value { arrow: None, ..fan.clone() }));
         }
+        fans => {
+            add(Device::Cooling, icon(Icon::Fan, Device::Cooling), Element::Row(fans.iter().cloned().map(Element::Value).collect(), 6.0))
+        }
+    }
+    if let Some((symbol, value)) = &values.power {
+        add(Device::Power, icon(*symbol, Device::Power), Element::Value(value.clone()));
     }
     groups
 }
@@ -637,6 +689,7 @@ fn icons_beside(values: &Values, readings: &Readings, look: &Look, paint: &Paint
     let memory = values.memory.iter().chain(&values.memory_temperatures).filter(|_| !has_lines).collect();
     let small = [(Device::Memory, Icon::Memory, memory), (Device::Board, Icon::Board, values.board.iter().collect::<Vec<_>>())];
     let small = small.into_iter().filter(|(_, _, shown)| !shown.is_empty());
+    let fans = values.fan_lines(|symbol| icon(symbol, LARGE_ICON, Device::Cooling)).map(|lines| Group::new(Device::Cooling, lines));
     if shares_group {
         let small: Vec<_> = small.collect();
         let size = if small.len() == 1 { LARGE_ICON } else { SMALL_ICON };
@@ -648,6 +701,7 @@ fn icons_beside(values: &Values, readings: &Readings, look: &Look, paint: &Paint
             let segments = small.iter().map(|small| small.0.segment()).collect();
             groups.push(Group { segments, ..Group::new(first.0, Element::Column(small.iter().map(line).collect(), false)) });
         }
+        groups.extend(fans);
         if let Some((symbol, value)) = &values.power {
             groups.push(Group::new(Device::Power, row([icon(*symbol, LARGE_ICON, Device::Power), Element::Value(value.clone())])));
         }
@@ -670,6 +724,8 @@ fn icons_beside(values: &Values, readings: &Readings, look: &Look, paint: &Paint
         // Next to a ring the text is as large as in the other groups.
         groups.push(Group { lines: 2, ..Group::new(device, content) });
     }
+    let place = groups.len() - usize::from(values.power.is_some());
+    fans.into_iter().for_each(|fans| groups.insert(place, fans));
     groups
 }
 
@@ -678,7 +734,7 @@ mod tests {
     use super::*;
     use crate::draw::tests::{look, readings};
     use crate::gpu::Gpu;
-    use crate::look::Choice;
+    use crate::look::{Choice, List};
     use crate::sensors::Sensors;
 
     fn all(readings: &Readings, look: &Look) -> Vec<Group> {
@@ -720,7 +776,7 @@ mod tests {
             for graph in [Graph::Off, Graph::Area] {
                 let groups = all(&readings, &Look { graph, ..everything(*design) });
                 let text = groups.iter().map(|group| texts(&group.content)).collect::<Vec<_>>().join(" ");
-                for value in ["62°", "48°", "41°", "43°", "34°", "8,4W"] {
+                for value in ["62°", "48°", "41°", "43°", "34°", "2.850", "1.180", "8,4W"] {
                     assert_eq!(text.matches(value).count(), 1, "{title}: {value} in {text}");
                 }
                 for (value, in_ring) in [("12%", "(12)"), ("34%", "(34)"), ("3,0GB", "(3,0)"), ("63%", "(63)")] {
@@ -729,6 +785,10 @@ mod tests {
                 }
                 // One icon each. The globe stands in for the graph, except where there are curves.
                 let mut expected = vec![Disk, Cpu, Gpu, Memory, Board, Bolt];
+                // The fans have small ones in front of their values.
+                if *design == Design::IconsAbove {
+                    expected.insert(5, Fan);
+                }
                 if graph == Graph::Off && *design != Design::Tiles {
                     expected.insert(0, Net);
                 }
@@ -754,6 +814,26 @@ mod tests {
             let look = Look { design: *design, ..look(vec![Section::CpuTemperature]) };
             assert_eq!(shown(&readings, &look)[0].0, Device::Network, "{title}");
         }
+    }
+
+    #[test]
+    fn the_chosen_fans_fill_two_lines() {
+        let mut readings = readings(None);
+        let shown = |readings: &Readings, chosen: &[usize]| {
+            let fans = List(chosen.iter().map(|index| format!("/fan/{index}")).collect());
+            shown(readings, &Look { design: Design::Tiles, fans, ..look(vec![Section::Fans]) })
+        };
+        let of = |text: &str| vec![(Device::Cooling, text.to_string())];
+        // Without a choice, those of the CPU. One that is not there does not count.
+        assert_eq!(shown(&readings, &[]), of("2.850U/min|1.180U/min"));
+        assert_eq!(shown(&readings, &[9]), of("2.850U/min|1.180U/min"));
+        assert_eq!(shown(&readings, &[2]), of("steht"));
+        assert_eq!(shown(&readings, &[5, 3, 0]), of("2.850U/min|820U/min 640U/min"));
+        readings.fans.truncate(1);
+        readings.fans[0].speed = None;
+        assert_eq!(shown(&readings, &[]), of("–U/min"));
+        readings.fans.clear();
+        assert_eq!(shown(&readings, &[0])[0].0, Device::Network, "never an empty display");
     }
 
     #[test]

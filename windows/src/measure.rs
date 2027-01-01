@@ -272,6 +272,17 @@ impl Formatter {
         format!("{} {unit}", value.round() + 0.0)
     }
 
+    /// For example "1,180 U/min". A fan that stands still says so.
+    pub fn speed(&self, revolutions: f64) -> String {
+        let value = revolutions.round() as u32;
+        let separator = if self.decimal == "," { "." } else { "," };
+        match (value / 1000, value % 1000) {
+            (0, 0) => "steht".into(),
+            (0, rest) => format!("{rest} U/min"),
+            (thousands, rest) => format!("{thousands}{separator}{rest:03} U/min"),
+        }
+    }
+
     /// One decimal below 100 watts, for example "8.4 W".
     pub fn watts(&self, watts: f64) -> String {
         // Avoids "-0.0 W" for tiny negative values.
@@ -300,6 +311,15 @@ mod tests {
 
     fn english() -> Formatter {
         Formatter { decimal: ".".into() }
+    }
+
+    #[test]
+    fn a_fan_that_stands_still_has_no_number() {
+        assert_eq!(
+            [0.0, 0.4, 820.0, 1180.0, 2049.6, 12_005.0].map(|speed| english().speed(speed)),
+            ["steht", "steht", "820 U/min", "1,180 U/min", "2,050 U/min", "12,005 U/min"]
+        );
+        assert_eq!(Formatter { decimal: ",".into() }.speed(1180.0), "1.180 U/min");
     }
 
     #[test]

@@ -15,12 +15,13 @@ pub enum Segment {
     /// Only the design with text has a column for the temperatures of CPU, GPU and memory.
     Temperature,
     Board,
+    Fans,
     Power,
 }
 
 impl Segment {
     /// In the order they have until the user changes it.
-    const ALL: [(Self, &'static str); 8] = [
+    const ALL: [(Self, &'static str); 9] = [
         (Self::Network, "network"),
         (Self::Disk, "disk"),
         (Self::Cpu, "cpu"),
@@ -28,6 +29,7 @@ impl Segment {
         (Self::Memory, "memory"),
         (Self::Temperature, "temperature"),
         (Self::Board, "board"),
+        (Self::Fans, "fans"),
         (Self::Power, "power"),
     ];
 }
@@ -239,26 +241,26 @@ mod tests {
     #[test]
     fn stored_names_may_be_unknown_repeated_or_missing() {
         let order = Order::parse(&names(&["cpu", "future", "memory", "cpu", "network"]));
-        assert_eq!(order.0.unwrap(), [Cpu, Gpu, Memory, Temperature, Board, Power, Network, Disk]);
+        assert_eq!(order.0.unwrap(), [Cpu, Gpu, Memory, Temperature, Board, Fans, Power, Network, Disk]);
     }
 
     #[test]
     fn a_moved_group_takes_its_segments_along_and_hidden_ones_keep_their_neighbor() {
         let shown = slots(&[(&[Network], 100), (&[Cpu, Memory], 50), (&[Power], 40)]);
         let order = Order::default().moved(&shown, 1, 0);
-        assert_eq!(order.0.as_ref().unwrap(), &[Cpu, Gpu, Memory, Temperature, Board, Network, Disk, Power]);
+        assert_eq!(order.0.as_ref().unwrap(), &[Cpu, Gpu, Memory, Temperature, Board, Fans, Network, Disk, Power]);
         assert_eq!(sorted(&order, &[&[Network], &[Memory], &[Power], &[Cpu]]), [[Cpu], [Memory], [Network], [Power]]);
         let shown = slots(&[(&[Disk], 100), (&[Power], 40)]);
-        assert_eq!(Order::default().moved(&shown, 0, 1).0.unwrap(), [Network, Power, Disk, Cpu, Gpu, Memory, Temperature, Board]);
+        assert_eq!(Order::default().moved(&shown, 0, 1).0.unwrap(), [Network, Power, Disk, Cpu, Gpu, Memory, Temperature, Board, Fans]);
     }
 
     #[test]
     fn a_moved_tab_leaves_everything_else_in_place() {
         let shown = [Network, Disk, Cpu, Memory];
         let order = Order::default().with_moved(&shown, 2, 0);
-        assert_eq!(order.0.as_ref().unwrap(), &[Cpu, Network, Disk, Gpu, Memory, Temperature, Board, Power]);
+        assert_eq!(order.0.as_ref().unwrap(), &[Cpu, Network, Disk, Gpu, Memory, Temperature, Board, Fans, Power]);
         let order = order.with_moved(&[Cpu, Network, Disk, Memory], 0, 3);
-        assert_eq!(order.0.as_ref().unwrap(), &[Network, Disk, Gpu, Memory, Cpu, Temperature, Board, Power]);
+        assert_eq!(order.0.as_ref().unwrap(), &[Network, Disk, Gpu, Memory, Cpu, Temperature, Board, Fans, Power]);
         assert_eq!(order.with_moved(&shown, 1, 1), order);
     }
 
