@@ -63,7 +63,7 @@ final class PanelHistoryTests: XCTestCase {
         for interval in [0.5, 1, 2, 5, 10] {
             // More than an hour.
             let history = longHistory(interval: interval, count: Int(4000 / interval))
-            for range in TimeRange.allCases {
+            for range in TimeRange.allCases where !range.isLong {
                 let shown = history.shown(in: range)
                 XCTAssertGreaterThanOrEqual(shown.ages[0], range.seconds, "\(interval) \(range)")
                 XCTAssertEqual(shown.ages.last, 0)
@@ -122,7 +122,7 @@ final class PanelHistoryTests: XCTestCase {
     }
 
     func testExtremesAreSingleReadings() {
-        for range in TimeRange.allCases {
+        for range in TimeRange.allCases where !range.isLong {
             var history = PanelHistory(range: .sixty)
             // The first spike is a second too old, the second one is short.
             let newest = Int(range.seconds) + 10
@@ -169,7 +169,10 @@ final class PanelHistoryTests: XCTestCase {
         XCTAssertEqual(TimeRange.fifteen.marks, ["vor 15 min", "vor 12 min", "vor 9 min", "vor 6 min", "vor 3 min", "jetzt"])
         XCTAssertEqual(TimeRange.thirty.marks, ["vor 30 min", "vor 25 min", "vor 20 min", "vor 15 min", "vor 10 min", "vor 5 min", "jetzt"])
         XCTAssertEqual(TimeRange.sixty.marks, ["vor 60 min", "vor 50 min", "vor 40 min", "vor 30 min", "vor 20 min", "vor 10 min", "jetzt"])
+        XCTAssertEqual(TimeRange.day.marks, ["vor 24 h", "vor 20 h", "vor 16 h", "vor 12 h", "vor 8 h", "vor 4 h", "jetzt"])
+        XCTAssertEqual(TimeRange.week.marks, ["vor 7 Tagen", "vor 6 Tagen", "vor 5 Tagen", "vor 4 Tagen", "vor 3 Tagen", "vor 2 Tagen", "vor 1 Tag", "jetzt"])
         XCTAssertEqual([0, 42, 60, 750].map(TimeRange.text), ["jetzt", "vor 42 s", "vor 1 min", "vor 12 min 30 s"])
+        XCTAssertEqual([3600, 11_550, 86_400, 100_000, 604_800].map(TimeRange.text), ["vor 1 h", "vor 3 h 12 min", "vor 1 Tag", "vor 1 Tag 3 h", "vor 7 Tagen"])
     }
 
     func testForgetsOneKindOfRates() {
@@ -269,6 +272,8 @@ final class PanelChartTests: XCTestCase {
     func testCurvesEndWhereValuesAreMissing() {
         XCTAssertEqual(PanelChart.runs([nil, 1, 1, nil, 1, 1, 1], isAfterGap: { $0 == 6 }), [[1, 2], [4, 5], [6]])
         XCTAssertEqual(PanelChart.runs([], isAfterGap: { _ in false }), [])
+        XCTAssertEqual(PanelChart.widened([NSPoint(x: 5, y: 7)]), [NSPoint(x: 4, y: 7), NSPoint(x: 6, y: 7)], "a single point is visible")
+        XCTAssertEqual(PanelChart.widened([NSPoint(x: 5, y: 7), NSPoint(x: 6, y: 8)]).count, 2)
     }
 
     func testTheMarkSnapsToASample() {

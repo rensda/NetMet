@@ -69,6 +69,15 @@ public final class DriveHealthReader {
         return known.map { DriveHealth(id: $0, page: pages[$0] ?? []) }
     }
 
+    /// Takes the drives of an earlier run, so that its history goes on. Returns the place of each of them.
+    public func places(of ids: [String]) -> [Int] {
+        ids.map { id in
+            if let place = known.firstIndex(of: id) { return place }
+            known.append(id)
+            return known.count - 1
+        }
+    }
+
     private static func page(_ driver: io_registry_entry_t) -> [UInt8]? {
         IORegistry.withAncestor(of: driver, having: "NVMe SMART Capable") { service -> [UInt8]? in
             var page = [UInt8](repeating: 0, count: 512)

@@ -472,6 +472,9 @@ final class DriveHealthTests: XCTestCase {
         let later = reader.list(["a": kingston, "c": []])
         XCTAssertEqual(later.map(\.id), ["b", "c", "a"])
         XCTAssertEqual(later.map(\.hasValues), [false, false, true])
+        // The stored history of an earlier run can have another order, and drives that are gone.
+        XCTAssertEqual(reader.places(of: ["a", "x", "b"]), [2, 3, 0])
+        XCTAssertEqual(reader.list(["a": kingston]).map(\.id), ["b", "c", "a", "x"])
     }
 
     func testWhatADriveHasWritten() {

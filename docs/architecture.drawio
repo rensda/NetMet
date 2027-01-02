@@ -97,7 +97,7 @@
         <mxCell id="delegate" value="AppDelegate" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
           <mxGeometry x="240" y="210" width="400" height="54" as="geometry"/>
         </mxCell>
-        <mxCell id="delegate-text" value="Timer (0,5 bis 10 s), Verlauf (60 min) mit Min und Max, Leistungsmonitor,&#xa;Anmeldestart, Tastenkombination fürs Overlay (Carbon-Hotkey)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="delegate">
+        <mxCell id="delegate-text" value="Timer (0,5 bis 10 s), Verlauf (7 Tage) mit Min und Max, Leistungsmonitor,&#xa;Anmeldestart, Tastenkombination fürs Overlay (Carbon-Hotkey)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="delegate">
           <mxGeometry x="0" y="22" width="400" height="28" as="geometry"/>
         </mxCell>
         <mxCell id="image" value="DesignImage, StatusImage" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="app">
@@ -113,16 +113,22 @@
           <mxGeometry x="0" y="48" width="180" height="60" as="geometry"/>
         </mxCell>
         <mxCell id="login" value="Anmeldeobjekt" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="out">
-          <mxGeometry x="20" y="36" width="180" height="58" as="geometry"/>
+          <mxGeometry x="20" y="36" width="130" height="58" as="geometry"/>
         </mxCell>
         <mxCell id="login-text" value="SMAppService" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="login">
-          <mxGeometry x="0" y="32" width="180" height="15" as="geometry"/>
+          <mxGeometry x="0" y="32" width="130" height="15" as="geometry"/>
+        </mxCell>
+        <mxCell id="history" value="Verlauf" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="out">
+          <mxGeometry x="165" y="36" width="130" height="58" as="geometry"/>
+        </mxCell>
+        <mxCell id="history-text" value="Datei pro Tag,&#xa;Export als CSV" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="history">
+          <mxGeometry x="0" y="24" width="130" height="28" as="geometry"/>
         </mxCell>
         <mxCell id="bar" value="Menüleiste und Overlay" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="out">
-          <mxGeometry x="240" y="36" width="400" height="58" as="geometry"/>
+          <mxGeometry x="310" y="36" width="330" height="58" as="geometry"/>
         </mxCell>
-        <mxCell id="bar-text" value="NSStatusItem und NSPanel: Anzeige, anpinnbarer Leistungsmonitor,&#xa;Overlay mit eigener Werteauswahl" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="bar">
-          <mxGeometry x="0" y="26" width="400" height="28" as="geometry"/>
+        <mxCell id="bar-text" value="NSStatusItem, NSPanel: Anzeige, Leistungsmonitor,&#xa;Overlay mit eigener Werteauswahl" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="bar">
+          <mxGeometry x="0" y="24" width="330" height="28" as="geometry"/>
         </mxCell>
         <mxCell id="repo" value="GitHub-Repo" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=115;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
           <mxGeometry x="20" y="36" width="180" height="320" as="geometry"/>
@@ -202,14 +208,17 @@
         <mxCell id="e-image" value="Readings, Look" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.775;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="app" source="delegate" target="image">
           <mxGeometry relative="1" as="geometry"><mxPoint x="8" y="0" as="offset"/></mxGeometry>
         </mxCell>
-        <mxCell id="e-menu" value="Klick, Ziehen" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=block;startFill=1;startSize=6;exitX=0.225;exitY=1;entryX=0.225;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="delegate" target="bar">
+        <mxCell id="e-menu" value="Klick, Ziehen" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=block;startFill=1;startSize=6;exitX=0.225;exitY=1;entryX=0.0606;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="delegate" target="bar">
           <mxGeometry relative="1" as="geometry"><mxPoint x="8" y="31" as="offset"/></mxGeometry>
         </mxCell>
-        <mxCell id="e-draw" value="NSImage" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=1;entryX=0.775;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="image" target="bar">
+        <mxCell id="e-draw" value="NSImage" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=1;entryX=0.7273;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="image" target="bar">
           <mxGeometry relative="1" as="geometry"><mxPoint x="8" y="-10" as="offset"/></mxGeometry>
         </mxCell>
-        <mxCell id="e-login" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.05;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="delegate" target="login">
-          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="270" y="600"/><mxPoint x="120" y="600"/></Array></mxGeometry>
+        <mxCell id="e-login" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.025;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="delegate" target="login">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="260" y="600"/><mxPoint x="95" y="600"/></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="e-history" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=block;startFill=1;startSize=6;exitX=0.075;exitY=1;entryX=0.8077;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="delegate" target="history">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
         <mxCell id="e-build" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.10625;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="del" source="repo" target="build">
           <mxGeometry relative="1" as="geometry"></mxGeometry>
@@ -289,7 +298,7 @@
         <mxCell id="wmain" value="App" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
           <mxGeometry x="240" y="130" width="400" height="54" as="geometry"/>
         </mxCell>
-        <mxCell id="wmain-text" value="Timer (0,5 bis 10 s), Verlauf (60 min) mit Min und Max, Leistungsmonitor,&#xa;Anmeldestart, Tastenkombination fürs Overlay (RegisterHotKey)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wmain">
+        <mxCell id="wmain-text" value="Timer (0,5 bis 10 s), Verlauf (7 Tage) mit Min und Max, Leistungsmonitor,&#xa;Anmeldestart, Tastenkombination fürs Overlay (RegisterHotKey)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wmain">
           <mxGeometry x="0" y="22" width="400" height="28" as="geometry"/>
         </mxCell>
         <mxCell id="wdraw" value="Zeichnen" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=3;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
@@ -320,16 +329,22 @@
           <mxGeometry x="10" y="1688" width="660" height="110" as="geometry"/>
         </mxCell>
         <mxCell id="wrun" value="Anmeldestart" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wout">
-          <mxGeometry x="20" y="36" width="180" height="58" as="geometry"/>
+          <mxGeometry x="20" y="36" width="130" height="58" as="geometry"/>
         </mxCell>
-        <mxCell id="wrun-text" value="Registry: Run-Schlüssel" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wrun">
-          <mxGeometry x="0" y="31" width="180" height="15" as="geometry"/>
+        <mxCell id="wrun-text" value="Registry:&#xa;Run-Schlüssel" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wrun">
+          <mxGeometry x="0" y="24" width="130" height="28" as="geometry"/>
+        </mxCell>
+        <mxCell id="whistory" value="Verlauf" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wout">
+          <mxGeometry x="165" y="36" width="130" height="58" as="geometry"/>
+        </mxCell>
+        <mxCell id="whistory-text" value="Datei pro Tag,&#xa;Export als CSV" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="whistory">
+          <mxGeometry x="0" y="24" width="130" height="28" as="geometry"/>
         </mxCell>
         <mxCell id="wtask" value="Taskleiste auf jedem Bildschirm und Overlay" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wout">
-          <mxGeometry x="240" y="36" width="400" height="58" as="geometry"/>
+          <mxGeometry x="310" y="36" width="330" height="58" as="geometry"/>
         </mxCell>
         <mxCell id="wtask-text" value="Anzeige, anpinnbarer Leistungsmonitor,&#xa;Overlay vor allen Fenstern mit eigener Werteauswahl" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wtask">
-          <mxGeometry x="0" y="26" width="400" height="28" as="geometry"/>
+          <mxGeometry x="0" y="24" width="330" height="28" as="geometry"/>
         </mxCell>
         <mxCell id="wserv" value="NetMet Sensoren (optional, nicht auf Arm)" style="rounded=1;absoluteArcSize=1;arcSize=16;container=1;collapsible=0;pointerEvents=0;fillColor=#EFF5FF;strokeColor=#2563EB;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#2563EB;" vertex="1" parent="1">
           <mxGeometry x="10" y="1826" width="880" height="112" as="geometry"/>
@@ -388,11 +403,14 @@
         <mxCell id="e-wclick" value="Klick" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=0;entryX=0.8;entryY=1;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="wapp" source="wbar" target="wmain">
           <mxGeometry relative="1" as="geometry"><mxPoint x="8" y="0" as="offset"/></mxGeometry>
         </mxCell>
-        <mxCell id="e-wbar" value="Anzeige, Klick, Ziehen" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=block;startFill=1;startSize=6;exitX=0.5;exitY=1;entryX=0.8;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wbar" target="wtask">
+        <mxCell id="e-wbar" value="Anzeige, Klick, Ziehen" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=block;startFill=1;startSize=6;exitX=0.5;exitY=1;entryX=0.7576;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wbar" target="wtask">
           <mxGeometry relative="1" as="geometry"><mxPoint x="8" y="-10" as="offset"/></mxGeometry>
         </mxCell>
-        <mxCell id="e-wrun" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.05;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wmain" target="wrun">
-          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="270" y="1674"/><mxPoint x="120" y="1674"/></Array></mxGeometry>
+        <mxCell id="e-wrun" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.025;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wmain" target="wrun">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="260" y="1674"/><mxPoint x="95" y="1674"/></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="e-whistory" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=block;startFill=1;startSize=6;exitX=0.075;exitY=1;entryX=0.8077;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wmain" target="whistory">
+          <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
         <mxCell id="e-wupdate" value="appcast-&#xa;windows.xml,&#xa;NetMet.msi" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.5;exitY=1;entryX=0.5;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="rel" target="wspark">
           <mxGeometry relative="1" as="geometry"><mxPoint x="8" y="0" as="offset"/></mxGeometry>

@@ -137,6 +137,11 @@ impl Series {
     }
 }
 
+/// A single point between two gaps, such as half an hour of use in a week, becomes a short line. Otherwise nothing would show.
+pub fn widened(run: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    if let [(x, y)] = run[..] { vec![(x - 1.0, y), (x + 1.0, y)] } else { run }
+}
+
 /// Where the curves go.
 #[derive(Clone, Copy, Debug)]
 pub struct Plot {
@@ -177,14 +182,22 @@ pub fn labels(shown: f64, is_mirrored: bool, formatter: &Formatter) -> [String; 
 
 /// The texts below the chart, at equal distances from left to right.
 pub fn times(range: TimeRange) -> Vec<String> {
+    if range == TimeRange::Week {
+        return (0..=7).rev().map(|days| if days == 0 { "jetzt".into() } else { format!("vor {}", days_text(days)) }).collect();
+    }
     let (count, step, unit) = match range {
         TimeRange::One => (6, 10, "s"),
         TimeRange::Five => (5, 1, "min"),
         TimeRange::Fifteen => (5, 3, "min"),
         TimeRange::Thirty => (6, 5, "min"),
         TimeRange::Sixty => (6, 10, "min"),
+        TimeRange::Day | TimeRange::Week => (6, 4, "h"),
     };
     (0..=count).rev().map(|index| if index == 0 { "jetzt".into() } else { format!("vor {} {unit}", index * step) }).collect()
+}
+
+fn days_text(days: u32) -> String {
+    if days == 1 { "1 Tag".into() } else { format!("{days} Tagen") }
 }
 
 /// How long ago a point of the curves was.
@@ -193,6 +206,14 @@ pub fn age_text(age: f64, range: TimeRange, formatter: &Formatter) -> String {
         return if age < 0.25 { "jetzt".into() } else { format!("vor {} s", number((age * 2.0).round() / 2.0, formatter)) };
     }
     let seconds = age.round() as u32;
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
+    match (days, hours, minutes) {
+        (0, 0, _) => {}
+        (0, hours, 0) => return format!("vor {hours} h"),
+        (0, hours, minutes) => return format!("vor {hours} h {minutes} min"),
+        (days, 0, _) => return format!("vor {}", days_text(days)),
+        (days, hours, _) => return format!("vor {} {hours} h", days_text(days)),
+    }
     match (seconds / 60, seconds % 60) {
         (0, 0) => "jetzt".into(),
         (0, seconds) => format!("vor {seconds} s"),
@@ -341,6 +362,8 @@ mod tests {
         let past = history(&[(0.0, Some(0.1)), (1.0, Some(0.2)), (2.0, None), (3.0, Some(0.3)), (30.0, Some(0.4)), (31.0, Some(0.5))]);
         let lengths: Vec<_> = cpu(&past).runs(&plot(false)).iter().map(Vec::len).collect();
         assert_eq!(lengths, [2, 1, 2]);
+        assert_eq!(widened(vec![(5.0, 7.0)]), [(4.0, 7.0), (6.0, 7.0)], "a single point is visible");
+        assert_eq!(widened(vec![(5.0, 7.0), (6.0, 8.0)]), [(5.0, 7.0), (6.0, 8.0)]);
         assert!(!cpu(&history(&[(0.0, None)])).has_values());
     }
 
@@ -436,6 +459,22 @@ mod tests {
         assert_eq!(of(TimeRange::Fifteen), "vor 15 min, vor 12 min, vor 9 min, vor 6 min, vor 3 min, jetzt");
         assert_eq!(of(TimeRange::Thirty), "vor 30 min, vor 25 min, vor 20 min, vor 15 min, vor 10 min, vor 5 min, jetzt");
         assert_eq!(of(TimeRange::Sixty), "vor 60 min, vor 50 min, vor 40 min, vor 30 min, vor 20 min, vor 10 min, jetzt");
+        assert_eq!(of(TimeRange::Day), "vor 24 h, vor 20 h, vor 16 h, vor 12 h, vor 8 h, vor 4 h, jetzt");
+        assert_eq!(of(TimeRange::Week), "vor 7 Tagen, vor 6 Tagen, vor 5 Tagen, vor 4 Tagen, vor 3 Tagen, vor 2 Tagen, vor 1 Tag, jetzt");
+        let long = [3599.0, 3600.0, 11_549.0, 86_399.0, 86_400.0, 97_200.0, 172_850.0, 183_600.0];
+        assert_eq!(
+            long.map(|age| age_text(age, TimeRange::Week, &german())),
+            [
+                "vor 59 min 59 s",
+                "vor 1 h",
+                "vor 3 h 12 min",
+                "vor 23 h 59 min",
+                "vor 1 Tag",
+                "vor 1 Tag 3 h",
+                "vor 2 Tagen",
+                "vor 2 Tagen 3 h"
+            ]
+        );
         let ages = |range| [0.0, 0.4, 41.6, 60.0, 720.3, 750.0].map(|age| age_text(age, range, &german()));
         assert_eq!(ages(TimeRange::Sixty), ["jetzt", "jetzt", "vor 42 s", "vor 1 min", "vor 12 min", "vor 12 min 30 s"]);
         assert_eq!(ages(TimeRange::One)[..3], ["jetzt", "vor 0,5 s", "vor 41,5 s"]);

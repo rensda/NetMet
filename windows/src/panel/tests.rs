@@ -96,6 +96,7 @@ impl Fixture {
                     temperature: Some(45.0 + 5.0 * peak(42.0, 6.0)),
                 }],
                 power: Some(12.0 + 5.0 * peak(23.0, 3.0) + noise),
+                ..Default::default()
             });
         }
         let gigabytes = |used: f64, total: u64| Memory { used: (used * (1u64 << 30) as f64) as u64, total: total << 30 };
@@ -152,16 +153,17 @@ impl Fixture {
         }
     }
 
-    /// An hour with a busy phase every now and then, seen in this range.
+    /// An hour with a busy phase every now and then, seen in this range. Longer ranges have the same over more time.
     fn with_range(mut self, range: TimeRange) -> Self {
         let mut history = History::default();
+        let stretch = (range.seconds() / 3600.0).max(1.0);
         for second in 0..=3700 {
             let x = f64::from(second);
             let noise = 0.5 + 0.5 * (x * 1.9).sin() * (x * 0.7).cos();
             let busy = [400.0, 1900.0, 2700.0, 3300.0, 3600.0].map(|at: f64| (-((x - at) / 45.0).powi(2)).exp()).iter().sum::<f64>();
             let rate = Rate { upload: 60_000.0 * (0.2 * noise + busy), download: 110_000.0 * (0.3 * noise + busy) };
-            history.push(Sample {
-                time: x,
+            let sample = Sample {
+                time: x * stretch,
                 network: Some(rate),
                 links: Vec::new(),
                 disk: Some(rate),
@@ -180,7 +182,9 @@ impl Fixture {
                     temperature: Some(45.0 + 9.0 * busy),
                 }],
                 power: Some(12.0 + 5.0 * busy + noise),
-            });
+                ..Default::default()
+            };
+            history.record(sample, (x * stretch / 60.0) as i64);
         }
         self.history = history.excerpt(range);
         self
@@ -517,7 +521,8 @@ fn every_setting_can_be_reached() {
             found.extend(keys(&fixture.scene(&state)).into_iter().map(String::from));
         }
     }
-    let mut wanted = vec!["startup", "update", "reset-order", "overlay", "transparency", "shortcut", "sensors", "pin", "maximize", "quit"];
+    let mut wanted =
+        vec!["startup", "update", "reset-order", "export", "overlay", "transparency", "shortcut", "sensors", "pin", "maximize", "quit"];
     wanted.extend(["adapter:tailscale", "disk:1", "hide:/fan/5", "fan:/fan/5", "rename:/fan/5"]);
     wanted.iter().for_each(|key| assert!(found.iter().any(|other| other == key), "{key}"));
     fn all<C: Choice>(prefix: &str) -> Vec<String> {
@@ -1110,7 +1115,12 @@ fn a_list_chooses_and_closes() {
 
 #[test]
 fn the_time_range_can_be_chosen() {
-    for (range, title, count) in [(TimeRange::One, "1 Minute", 6.0), (TimeRange::Fifteen, "15 Minuten", 5.0)] {
+    for (range, title, count) in [
+        (TimeRange::One, "1 Minute", 6.0),
+        (TimeRange::Fifteen, "15 Minuten", 5.0),
+        (TimeRange::Day, "24 Stunden", 6.0),
+        (TimeRange::Week, "7 Tage", 7.0),
+    ] {
         let fixture = Fixture::new().with_range(range);
         let mut state = on(Page::Device(Device::Cpu));
         let scene = fixture.scene(&state);
@@ -1137,6 +1147,32 @@ fn the_time_range_can_be_chosen() {
         assert!(matches!(effect, Effect::Perform(Action::TimeRange(TimeRange::Thirty))), "{effect:?}");
         assert_eq!(state.list, None);
     }
+}
+
+#[test]
+fn all_time_ranges_fit_on_a_low_panel() {
+    let fixture = Fixture::new();
+    let state = State { list: Some(List::Range), ..on(Page::Device(Device::Network)) };
+    for height in [400.0, 450.0, 647.0] {
+        let scene = scene(&fixture.facts(), &state, low(height), &|text, size, _| text.chars().count() as f32 * size * 0.5);
+        let list = scene.list.unwrap();
+        assert!(list.top >= 0.0 && list.bottom <= height, "{height}: {list:?}");
+        assert_eq!(scene.elements.iter().filter(|element| element.role == Role::Item).count(), TimeRange::ALL.len());
+    }
+}
+
+#[test]
+fn the_system_page_has_room_for_everything() {
+    let mut fixture = Fixture::new();
+    fixture.readings.power = Some(Power::OnBattery(Some(12.4)));
+    let scene = fixture.scene(&on(Page::System));
+    let keys = Section::ALL.iter().filter(|section| !section.0.is_for_overlay_only()).map(|section| format!("section:{}", section.1));
+    for key in keys.chain(["startup", "update", "reset-order", "export"].map(String::from)) {
+        let area = scene.find(&key).unwrap().area;
+        assert!(area.bottom <= scene.page.bottom, "{key}: {area:?}");
+    }
+    let mut state = on(Page::System);
+    assert!(matches!(click(&fixture, &mut state, "export"), Effect::Perform(Action::Ask(_))));
 }
 
 #[test]
@@ -1842,6 +1878,9 @@ fn every_page_can_be_drawn() {
     let quarter = |fixture: &mut Fixture| *fixture = Fixture { dark: fixture.dark, ..Fixture::new().with_range(TimeRange::Fifteen) };
     scenes.push((Box::new(quarter), State { mouse: Some((300.0, 300.0)), ..on(Page::Device(Device::Cpu)) }));
 
+    let week = |fixture: &mut Fixture| *fixture = Fixture { dark: fixture.dark, ..Fixture::new().with_range(TimeRange::Week) };
+    scenes.push((Box::new(week), State { mouse: Some((300.0, 300.0)), ..on(Page::Device(Device::Cpu)) }));
+
     let cores = |fixture: &mut Fixture| *fixture = Fixture { dark: fixture.dark, ..Fixture::new().with_cores(10) };
     scenes.push((Box::new(cores), State { mouse: Some((300.0, 220.0)), ..on(Page::Device(Device::Cpu)) }));
     let threads = |fixture: &mut Fixture| {
@@ -2031,6 +2070,12 @@ fn long_values_do_not_run_into_anything() {
             }
         }
     }
+    for (range, ..) in TimeRange::ALL {
+        // Both axes leave the least room for the times.
+        let fixture = Fixture::new().with_range(*range);
+        check(&fixture, &on(Page::Device(Device::Cpu)));
+    }
+    check(&Fixture::new(), &on(Page::System));
     let quality = Fixture::new().with_quality();
     check(&quality, &on(Page::Device(Device::Network)));
     check(&quality, &State { mouse: Some((400.0, 375.0)), ..on(Page::Device(Device::Network)) });

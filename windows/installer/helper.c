@@ -1,6 +1,6 @@
 // Runs inside NetMet.msi, as the user who installs or removes NetMet.
 //   helper stop      closes a running NetMet
-//   helper cleanup <UILevel>   removes what NetMet itself wrote to the registry, and the service for the temperature of CPU and memory
+//   helper cleanup <UILevel>   removes what NetMet itself wrote to the registry, its history, and the service for the temperature of CPU and memory
 #include <windows.h>
 #include <shellapi.h>
 #include <shlwapi.h>
@@ -40,8 +40,25 @@ static void remove_service(BOOL silent) {
     CloseHandle(info.hProcess);
 }
 
+// Only the files that NetMet has written, see archive.rs. The folders go if nothing else is in them.
+static void remove_history(void) {
+    WCHAR folder[MAX_PATH], path[MAX_PATH];
+    DWORD length = ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\NetMet\\History", folder, MAX_PATH);
+    if (!length || length > MAX_PATH || !PathCombineW(path, folder, L"history-*.tsv")) return;
+    WIN32_FIND_DATAW file;
+    HANDLE search = FindFirstFileW(path, &file);
+    if (search != INVALID_HANDLE_VALUE) {
+        do {
+            if (PathCombineW(path, folder, file.cFileName)) DeleteFileW(path);
+        } while (FindNextFileW(search, &file));
+        FindClose(search);
+    }
+    if (RemoveDirectoryW(folder) && PathRemoveFileSpecW(folder)) RemoveDirectoryW(folder);
+}
+
 static void cleanup(BOOL silent) {
     remove_service(silent);
+    remove_history();
     RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"NetMet");
     RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run", L"NetMet");
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\NetMet");

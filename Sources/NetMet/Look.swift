@@ -282,7 +282,7 @@ enum RefreshRate: String, MenuChoice {
 
 /// How far the charts of the panel look back.
 enum TimeRange: String, MenuChoice {
-    case one = "1", five = "5", fifteen = "15", thirty = "30", sixty = "60"
+    case one = "1", five = "5", fifteen = "15", thirty = "30", sixty = "60", day = "1440", week = "10080"
 
     static let defaultsKey = "timeRange"
     static let standard = one
@@ -293,7 +293,17 @@ enum TimeRange: String, MenuChoice {
     /// How many seconds one point of a curve stands for. The shortest range shows every measurement.
     var bucket: Double { self == .one ? 0 : seconds / 300 }
 
-    var title: String { self == .one ? "1 Minute" : "\(rawValue) Minuten" }
+    /// Further back than the single measurements go. See `LongHistory`.
+    var isLong: Bool { self == .day || self == .week }
+
+    var title: String {
+        switch self {
+        case .one: "1 Minute"
+        case .day: "24 Stunden"
+        case .week: "7 Tage"
+        default: "\(rawValue) Minuten"
+        }
+    }
 
     /// What is below the grid of the chart, from left to right.
     var marks: [String] {
@@ -301,6 +311,8 @@ enum TimeRange: String, MenuChoice {
         case .one: (0..<6).map { "vor \(60 - 10 * $0) s" } + ["jetzt"]
         case .five, .fifteen: (0..<5).map { "vor \(minutes - minutes / 5 * $0) min" } + ["jetzt"]
         case .thirty, .sixty: (0..<6).map { "vor \(minutes - minutes / 6 * $0) min" } + ["jetzt"]
+        case .day: (0..<6).map { "vor \(24 - 4 * $0) h" } + ["jetzt"]
+        case .week: (0..<6).map { "vor \(7 - $0) Tagen" } + ["vor 1 Tag", "jetzt"]
         }
     }
 
@@ -309,7 +321,9 @@ enum TimeRange: String, MenuChoice {
         switch age {
         case ..<1: "jetzt"
         case ..<60: "vor \(age) s"
-        default: "vor \(age / 60) min" + (age % 60 == 0 ? "" : " \(age % 60) s")
+        case ..<3600: "vor \(age / 60) min" + (age % 60 == 0 ? "" : " \(age % 60) s")
+        case ..<86_400: "vor \(age / 3600) h" + (age / 60 % 60 == 0 ? "" : " \(age / 60 % 60) min")
+        default: "vor \(age / 86_400) \(age < 2 * 86_400 ? "Tag" : "Tagen")" + (age / 3600 % 24 == 0 ? "" : " \(age / 3600 % 24) h")
         }
     }
 }

@@ -3,6 +3,7 @@ import IOKit.ps
 import NetMetCore
 import ServiceManagement
 import Sparkle
+import UniformTypeIdentifiers
 
 /// What to do about the login item at launch.
 enum LoginItemStep {
@@ -49,6 +50,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private var timer: Timer?
     /// The same values as in `readings`, but always for the longest time that the panel can show.
     private var panelHistory = PanelHistory(range: .sixty)
+    /// The last seven days, which also survive a restart.
+    private var longHistory = LongHistory()
+    private let historyFile = HistoryFile(folder: HistoryFile.standardFolder)
     private let panel = PanelWindow()
     private let overlay = Overlay()
     private lazy var overlayShortcut = OverlayShortcut { [weak self] shortcut in
@@ -101,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         _ = overlayShortcut
         refresh()
         resetHistories()
+        loadHistory()
         startTimer()
         watchPowerSource()
         watchVolumes()
@@ -109,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     /// An update can lose the registration, so the next build could not tell whether the user has removed the login item.
     /// Without the app, for example in the Trash, its status says nothing.
     func applicationWillTerminate(_ notification: Notification) {
+        if let minute = longHistory.finish() { store(minute) }
         guard wantsLoginItem, FileManager.default.fileExists(atPath: Bundle.main.bundlePath), loginItemStep == .giveUp else { return }
         UserDefaults.standard.set(false, forKey: Self.startAtLoginKey)
     }
@@ -211,6 +217,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         updateImage()
     }
 
+    /// Reading a week takes a moment, so the display does not wait for it.
+    private func loadHistory() {
+        let file = historyFile, offset = longHistory.offset
+        Task { [weak self] in
+            let stored = await Task.detached(priority: .utility) { file.load(offset: offset) }.value
+            guard let self else { return }
+            let places = driveReader.places(of: stored.drives)
+            let minutes = stored.samples.map { $0.movingDrives(to: places) }
+            longHistory.insert(older: minutes)
+            panelHistory.insert(older: minutes)
+            updatePanel()
+        }
+    }
+
+    private func store(_ minute: LongHistory.Minute) {
+        historyFile.append(minute, drives: readings.drives.map(\.id))
+    }
+
+    private func exportHistory() {
+        // The panel would be in front of the dialog.
+        panel.close()
+        NSApp.activate(ignoringOtherApps: true)
+        let dialog = NSSavePanel()
+        dialog.nameFieldStringValue = "NetMet-Verlauf.csv"
+        dialog.allowedContentTypes = [.commaSeparatedText]
+        dialog.begin { [weak self] response in
+            guard response == .OK, let url = dialog.url, let self else { return }
+            let settings = FanSettings(defaults: .standard)
+            let drives = readings.drives.enumerated().map { self.diskNames[$1.id]?.product ?? "Laufwerk \($0 + 1)" }
+            let text = longHistory.csv(fans: readings.fans.map(settings.name), drives: drives, adapters: adapterNames, locale: .current, timeZone: .current)
+            do {
+                try Data(text.utf8).write(to: url, options: .atomic)
+            } catch {
+                NSAlert(error: error).runModal()
+            }
+        }
+    }
+
     private func startTimer() {
         timer?.invalidate()
         let interval = RefreshRate.current.seconds
@@ -281,6 +325,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         sample.fans = readings.fans.map(\.rpm)
         if time - lastDriveReading <= DriveHealthReader.interval + RefreshRate.current.seconds { sample.drives = readings.drives.map(\.temperature) }
         panelHistory.append(sample)
+        // Nobody has to wait for a disk that is busy, because this only happens once a minute.
+        if let minute = longHistory.append(sample, offset: Date().timeIntervalSince1970 - time) { store(minute) }
         // Something was connected or taken away.
         if panel.isOpen, Set(adapters.keys) != connectedAdapters || Set(disks.keys) != connectedDisks { readNames() }
         updateImage()
@@ -360,7 +406,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         let look = look
         panel.view.update { state in
             state.readings = readings
-            state.history = panelHistory.shown(in: .current)
+            let range = TimeRange.current
+            state.history = range.isLong ? longHistory.shown(in: range) : panelHistory.shown(in: range)
             // The images are only made again if they would look different.
             let settings = PanelSettings(sections: look.sections)
             if state.page != .look {
@@ -428,12 +475,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             adapterSelection.toggle(id)
             // The old values include or lack this adapter's traffic.
             panelHistory.forgetNetwork()
+            longHistory.forgetNetwork()
             readings.history = RateHistory(interval: RefreshRate.current.seconds)
             startTimer()
             updateImage()
         case .toggleDisk(let id):
             diskSelection.toggle(id, among: Set(DiskCounters.read().keys))
             panelHistory.forgetDisks()
+            longHistory.forgetDisks()
             readings.diskHistory = RateHistory(interval: RefreshRate.current.seconds)
             startTimer()
             updateImage()
@@ -457,6 +506,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             segmentOrder = SegmentOrder()
             segmentOrder.save()
             updateImage()
+        case .exportHistory:
+            exportHistory()
         case .toggleLoginItem:
             toggleLoginItem()
             updatePanel()

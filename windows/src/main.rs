@@ -1,6 +1,7 @@
 //! NetMet for Windows 11: shows network throughput, disks, load, temperatures and power live in the taskbar.
 #![windows_subsystem = "windows"]
 
+mod archive;
 mod canvas;
 mod designs;
 mod draw;
@@ -24,6 +25,7 @@ mod startup;
 mod taskbar;
 mod update;
 
+use archive::Archive;
 use draw::{Artist, Loads, Readings};
 use fans::{Fans, Kind};
 use frames::FrameMeter;
@@ -115,8 +117,10 @@ struct App {
     frame_meter: FrameMeter,
     fans: Fans,
     readings: Readings,
-    /// The last hour of every device, also of those that the taskbar does not show.
+    /// The last seven days of every device, also of those that the taskbar does not show.
     past: History,
+    /// Keeps them for the next start.
+    archive: Archive,
     /// As of the last refresh.
     adapters: Vec<sources::Adapter>,
     disks: Vec<sources::Disk>,
@@ -265,6 +269,7 @@ fn main() -> Result<()> {
                 loads: Loads::default(),
             },
             past: History::default(),
+            archive: Archive::standard(),
             adapters: Vec::new(),
             disks: Vec::new(),
             drives: Drives::default(),
@@ -275,6 +280,7 @@ fn main() -> Result<()> {
             drag: None,
         };
         app.measure();
+        app.restore_history();
         app.forget_rates();
         app.start_timer();
         APP.set(Some(app));
@@ -346,8 +352,12 @@ unsafe extern "system" fn main_procedure(window: HWND, message: u32, wparam: WPA
             let _ = unsafe { DestroyWindow(window) };
             return LRESULT(0);
         }
-        // SAFETY: Ends the message loop of this thread.
-        WM_DESTROY => unsafe { PostQuitMessage(0) },
+        WM_DESTROY => {
+            // Here and not after the message loop, because Windows does not wait for that when it shuts down.
+            with_app(App::finish_history);
+            // SAFETY: Ends the message loop of this thread.
+            unsafe { PostQuitMessage(0) };
+        }
         _ => {}
     }
     // SAFETY: Passes on what Windows sent.
@@ -546,8 +556,47 @@ impl App {
             || time - self.last_gpu_reading >= GPU_INTERVAL && !matches!(self.readings.power, Some(Power::OnBattery(_)))
     }
 
-    /// Adds the newest values to the last hour that the panel shows.
+    /// Brings back what an earlier NetMet has measured.
+    fn restore_history(&mut self) {
+        self.archive.know(self.fans.known(), self.drives.known());
+        let stored = self.archive.load(self.start.elapsed().as_secs_f64(), archive::clock());
+        self.past.restore(stored);
+        self.fans.know(self.archive.names.fans.clone());
+        self.drives.know(&self.archive.names.drives);
+        self.find_gpus();
+    }
+
+    /// The history goes on for a graphics card with another number than before.
+    fn find_gpus(&mut self) {
+        for (old, new) in self.archive.update_gpus(&self.readings.gpus) {
+            self.past.renumber_gpu(old, new);
+        }
+    }
+
+    /// Stores the minute that has not ended yet.
+    fn finish_history(&mut self) {
+        if let Some(minute) = self.past.finish_minute() {
+            self.archive.know(self.fans.known(), self.drives.known());
+            self.archive.save(minute, archive::clock() - (self.start.elapsed().as_secs_f64() - minute.time));
+        }
+    }
+
+    /// The last seven days as CSV.
+    fn table(&self) -> String {
+        let fans = self.readings.fans.iter().chain(&self.readings.hidden_fans);
+        let style = archive::Style {
+            decimal: &self.formatter.decimal,
+            core: if self.has_threads { "Thread" } else { "Kern" },
+            fans: fans.map(|fan| (fan.id.as_str(), fan.name.as_str())).collect(),
+            drives: self.disks.iter().map(|disk| (disk.id.as_str(), disk.name.as_str())).collect(),
+            adapters: self.adapters.iter().map(|adapter| (adapter.id.as_str(), adapter.name.as_str())).collect(),
+        };
+        self.archive.table(&self.past.minutes(), &style, self.start.elapsed().as_secs_f64(), archive::clock())
+    }
+
+    /// Adds the newest values to the history that the panel shows.
     fn remember(&mut self, time: f64, cores: Vec<f32>) {
+        self.find_gpus();
         let Readings { history, disk, cpu, memory, gpus, sensors, power, fans, hidden_fans, .. } = &self.readings;
         let gpus = gpus.iter().map(|gpu| GpuSample {
             id: gpu.id,
@@ -560,8 +609,10 @@ impl App {
         let is_connected = self.adapters.iter().any(|adapter| !self.hidden_adapters.contains(&adapter.id));
         let has_disk = self.disks.iter().any(|disk| !self.hidden_disks.contains(&disk.id));
         let links = self.link_meter.update(&self.adapters);
-        self.past.push(Sample {
+        let sample = Sample {
             time,
+            span: 0.0,
+            extremes: None,
             links,
             network: (is_connected && !is_first).then(|| history.last()),
             disk: (has_disk && !is_first).then(|| disk.last()),
@@ -583,7 +634,12 @@ impl App {
                 Some(Power::OnBattery(watts) | Power::PluggedIn(watts)) => watts.map(f64::abs),
                 None => None,
             },
-        });
+        };
+        let clock = archive::clock();
+        if let Some(minute) = self.past.record(sample, (clock / history::MINUTE).floor() as i64) {
+            self.archive.know(self.fans.known(), self.drives.known());
+            self.archive.save(minute, clock - (time - minute.time));
+        }
     }
 
     fn read_gpu_sensors(&mut self) {
