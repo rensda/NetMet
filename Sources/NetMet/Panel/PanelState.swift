@@ -94,7 +94,7 @@ enum PanelChoice: Equatable {
     case design(Design), icons(IconSet), layout(Layout), graph(GraphStyle), colors(ColorScheme)
     case font(FontStyle), size(FontSize), weight(FontWeight)
     case bandwidthUnit(BandwidthUnit), temperatureUnit(TemperatureUnit), videoMemoryUnit(VideoMemoryUnit), refreshRate(RefreshRate), timeRange(TimeRange)
-    case cpuView(CPUView), diskView(DiskView)
+    case cpuView(CPUView), networkView(NetworkView), diskView(DiskView)
 
     private var value: any MenuChoice {
         switch self {
@@ -112,6 +112,7 @@ enum PanelChoice: Equatable {
         case .refreshRate(let value): value
         case .timeRange(let value): value
         case .cpuView(let value): value
+        case .networkView(let value): value
         case .diskView(let value): value
         }
     }
@@ -148,6 +149,8 @@ enum PanelAction: Equatable {
     /// Hides a fan or brings it back.
     case hideFan(String)
     case toggleOverlay, setTransparency(Double), chooseShortcut, endRecording
+    /// The values of the overlay. Resetting them makes it follow the menu bar again.
+    case toggleOverlaySection(Section), resetOverlaySections
     /// `isFinal` is false while the mouse still holds the tab.
     case setOrder(SegmentOrder, isFinal: Bool), resetOrder
     case toggleLoginItem, update, togglePinned, toggleMaximized, quit
@@ -169,6 +172,7 @@ struct PanelSettings: Equatable {
     var refreshRate = RefreshRate.current
     var timeRange = TimeRange.current
     var cpuView = CPUView.current
+    var networkView = NetworkView.current
     var diskView = DiskView.current
     var sections = Section.visible()
     var fans = FanSettings(defaults: .standard)
@@ -190,6 +194,7 @@ struct PanelSettings: Equatable {
         case .refreshRate(let value): value == refreshRate
         case .timeRange(let value): value == timeRange
         case .cpuView(let value): value == cpuView
+        case .networkView(let value): value == networkView
         case .diskView(let value): value == diskView
         }
     }
@@ -269,11 +274,17 @@ struct PanelState {
     var settings = PanelSettings()
     var order = SegmentOrder()
     var adapters: [PanelSource] = []
+    /// What macOS has counted so far and how fast the connections are, by the ID of the adapter.
+    var linkCounters: [String: LinkCounters] = [:]
+    var linkSpeeds: [String: LinkSpeed] = [:]
     var disks: [PanelSource] = []
     /// Such as "Apple M3 Pro".
     var chip = ""
     var isOverlayOn = false
     var transparency = Overlay.standardTransparency
+    /// What the overlay shows, and whether the user has chosen it. Otherwise it is the same as in the menu bar.
+    var overlaySections = Section.visible()
+    var hasOwnOverlaySections = false
     /// The keys that switch the overlay, if there are any.
     var shortcut: String?
     /// While the panel waits for the keys of a new shortcut: what the button shows and what is below the title.
@@ -561,6 +572,7 @@ extension PanelState {
 
     /// The last value of the display stays on, or there would be nothing left to click.
     func canToggle(_ section: Section) -> Bool { settings.sections != [section] }
+    func canToggleInOverlay(_ section: Section) -> Bool { overlaySections != [section] }
 
     var availableFans: [Fan] { settings.fans.available(readings.fans) }
     var hiddenFans: [Fan] { readings.fans.filter { settings.fans.hidden.contains($0.id) } }

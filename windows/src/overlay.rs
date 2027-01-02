@@ -1,7 +1,7 @@
 //! The overlay: a second display in a window of its own that stays in front of everything, also of full-screen programs.
 
 use crate::draw::{Artist, Image, Readings, rect};
-use crate::look::{Look, SETTINGS};
+use crate::look::{List, Look, SETTINGS, Section};
 use crate::measure::Formatter;
 use crate::{App, panel, with_app};
 use windows::Win32::Foundation::*;
@@ -17,6 +17,7 @@ use windows_registry::CURRENT_USER;
 const CLASS: PCWSTR = w!("NetMetOverlay");
 const IS_ON: &str = "overlay";
 const TRANSPARENCY: &str = "overlayTransparency";
+const SECTIONS: &str = "overlaySections";
 const X: &str = "overlayX";
 const Y: &str = "overlayY";
 /// In percent. Beyond the maximum, the overlay would be impossible to find again.
@@ -31,6 +32,8 @@ pub struct Overlay {
     pub is_on: bool,
     /// In percent.
     pub transparency: u32,
+    /// What it shows. None as long as that is the same as in the taskbar.
+    sections: Option<Vec<Section>>,
     /// The upper left corner on the screen. None until the user has moved it.
     position: Option<(i32, i32)>,
     window: Option<HWND>,
@@ -58,6 +61,7 @@ impl Overlay {
         Self {
             is_on: value(IS_ON) == Some(1),
             transparency: value(TRANSPARENCY).unwrap_or(STANDARD_TRANSPARENCY).min(MAX_TRANSPARENCY),
+            sections: parse(&List::load(SECTIONS)),
             // Left of or above the main screen, positions are negative.
             position: value(X).zip(value(Y)).map(|(x, y)| (x as i32, y as i32)),
             window: None,
@@ -84,6 +88,38 @@ impl Overlay {
             self.transparency = transparency;
             save(TRANSPARENCY, transparency);
         }
+    }
+
+    /// Whether the user has chosen what it shows, independent of the taskbar.
+    pub fn has_choice(&self) -> bool {
+        self.sections.is_some()
+    }
+
+    /// The look of the taskbar with the sections of the overlay.
+    pub fn look(&self, look: &Look, readings: &Readings) -> Look {
+        let mut look = look.clone();
+        if let Some(sections) = &self.sections {
+            look.sections.clone_from(sections);
+            // What was chosen may be gone, for example with the service for the temperatures.
+            if !look.sections.iter().any(|section| readings.has(*section)) {
+                look.sections = vec![Section::Network];
+            }
+        }
+        look
+    }
+
+    /// Hides or shows a section, only in the overlay. `look` is what `Overlay::look` returns.
+    pub fn toggle_section(&mut self, section: Section, look: &Look, present: &[Section]) {
+        if let Some(sections) = look.sections_with(section, present) {
+            names(&sections).save(SECTIONS);
+            self.sections = Some(sections);
+        }
+    }
+
+    /// From now on it shows the same as the taskbar.
+    pub fn follow_taskbar(&mut self) {
+        self.sections = None;
+        List::default().save(SECTIONS);
     }
 
     /// Draws the overlay if it is on. It stays behind the window `behind`.
@@ -195,7 +231,17 @@ impl Overlay {
     }
 }
 
-/// The same display as in the taskbar, on a dark background.
+fn names(sections: &[Section]) -> List {
+    List(Section::ALL.iter().filter(|section| sections.contains(&section.0)).map(|section| section.1.to_string()).collect())
+}
+
+/// Names of a newer version may be unknown.
+fn parse(names: &List) -> Option<Vec<Section>> {
+    let sections: Vec<_> = Section::ALL.iter().filter(|section| names.contains(section.1)).map(|section| section.0).collect();
+    (!sections.is_empty()).then_some(sections)
+}
+
+/// A display like the one in the taskbar, on a dark background.
 pub fn image(artist: &Artist, readings: &Readings, look: &Look, formatter: &Formatter, scale: f32) -> Result<Image> {
     let mut display = artist.display(readings, look, formatter, scale, true, false)?;
     let padding = (PADDING * scale).round() as i32;
@@ -336,6 +382,31 @@ mod tests {
         assert_eq!(corner(Some((1920, 8)), (700, 40), 1.0, screen), (1920, 8));
         assert_eq!(corner(None, (700, 40), 2.0, screen), (610, 16));
         assert_eq!(corner(None, (2500, 40), 1.0, screen), (0, 8), "too wide");
+    }
+
+    fn overlay(sections: Option<Vec<Section>>) -> Overlay {
+        Overlay { is_on: true, transparency: 30, sections, position: None, window: None, grab: None }
+    }
+
+    #[test]
+    fn the_overlay_shows_the_same_as_the_taskbar_until_something_is_chosen() {
+        let taskbar = look(vec![Section::Network, Section::Cpu]);
+        assert_eq!(overlay(None).look(&taskbar, &readings(None)).sections, taskbar.sections);
+        let own = overlay(Some(vec![Section::Gpu]));
+        assert_eq!(own.look(&taskbar, &readings(None)).sections, [Section::Gpu]);
+        // A device without a battery measures no power.
+        let gone = overlay(Some(vec![Section::Power]));
+        assert_eq!(gone.look(&taskbar, &readings(None)).sections, [Section::Network]);
+    }
+
+    #[test]
+    fn stored_sections_may_be_unknown_or_missing() {
+        let list = |names: &[&str]| List(names.iter().map(|name| name.to_string()).collect());
+        assert_eq!(parse(&list(&["gpu", "future", "network"])), Some(vec![Section::Network, Section::Gpu]));
+        assert_eq!(parse(&list(&["future"])), None);
+        assert_eq!(parse(&list(&[])), None);
+        let all: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();
+        assert_eq!(parse(&names(&all)), Some(all));
     }
 
     #[test]

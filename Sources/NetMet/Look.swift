@@ -373,6 +373,21 @@ enum CPUView: String, MenuChoice {
     }
 }
 
+/// What the panel shows of the network over time.
+enum NetworkView: String, MenuChoice {
+    case bandwidth, quality
+
+    static let defaultsKey = "networkView"
+    static let standard = bandwidth
+
+    var title: String {
+        switch self {
+        case .bandwidth: "Bandbreite"
+        case .quality: "Qualität"
+        }
+    }
+}
+
 /// What the panel shows of the disks.
 enum DiskView: String, MenuChoice {
     case traffic, health

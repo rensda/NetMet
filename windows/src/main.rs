@@ -5,10 +5,12 @@ mod canvas;
 mod designs;
 mod draw;
 mod fans;
+mod frames;
 mod gpu;
 mod health;
 mod history;
 mod icons;
+mod links;
 mod look;
 mod measure;
 mod overlay;
@@ -24,12 +26,15 @@ mod update;
 
 use draw::{Artist, Loads, Readings};
 use fans::{Fans, Kind};
+use frames::FrameMeter;
 use gpu::GpuReader;
 use health::Drives;
 use history::{GpuSample, History, Sample};
 use icons::IconSet;
+use links::{LinkMeter, WifiReader};
 use look::{
-    Choice, Colors, CpuView, Design, DiskView, Font, Graph, Layout, List, Look, Refresh, Section, Size, TimeRange, VideoMemoryUnit, Weight,
+    Choice, Colors, CpuHeat, CpuView, Design, DiskView, Font, Graph, Layout, List, Look, NetworkView, Refresh, Section, Size, TimeRange,
+    VideoMemoryUnit, Weight,
 };
 use measure::{BandwidthUnit, CoreMeter, CpuMeter, Formatter, Power, RateHistory, RateMeter, TemperatureUnit};
 use overlay::Overlay;
@@ -66,6 +71,8 @@ const HIDDEN_ADAPTERS: &str = "hiddenAdapters";
 const HIDDEN_DISKS: &str = "hiddenDisks";
 /// In seconds, while no one looks at the temperature of the graphics cards.
 const GPU_INTERVAL: f64 = 5.0;
+/// In seconds, while the panel is closed.
+const WIFI_INTERVAL: f64 = 5.0;
 /// In seconds. A battery wears out slowly.
 const BATTERY_INTERVAL: f64 = 60.0;
 
@@ -84,6 +91,8 @@ struct App {
     /// How far the curves of the panel look back.
     time_range: TimeRange,
     cpu_view: CpuView,
+    cpu_heat: CpuHeat,
+    network_view: NetworkView,
     disk_view: DiskView,
     hidden_adapters: List,
     hidden_disks: List,
@@ -93,12 +102,17 @@ struct App {
     start: Instant,
     last_refresh: f64,
     rate_meter: RateMeter,
+    link_meter: LinkMeter,
+    wifi_reader: WifiReader,
+    /// When the values of the Wi-Fi adapters were read.
+    last_wifi_reading: f64,
     disk_meter: RateMeter,
     cpu_meter: CpuMeter,
     core_meter: CoreMeter,
     /// Whether the cores in Windows are threads, several for each real core.
     has_threads: bool,
     gpu_reader: GpuReader,
+    frame_meter: FrameMeter,
     fans: Fans,
     readings: Readings,
     /// The last hour of every device, also of those that the taskbar does not show.
@@ -141,8 +155,14 @@ enum Action {
     Refresh(Refresh),
     TimeRange(TimeRange),
     CpuView(CpuView),
+    CpuHeat(CpuHeat),
+    NetworkView(NetworkView),
     DiskView(DiskView),
     Overlay,
+    /// Shows or hides a section in the overlay only.
+    OverlaySection(Section),
+    /// The overlay shows the same as the taskbar again.
+    FollowTaskbar,
     TemperatureUnit(TemperatureUnit),
     VideoMemoryUnit(VideoMemoryUnit),
     /// Asks the user something, so the app must not be borrowed meanwhile. The panel closes before.
@@ -207,6 +227,8 @@ fn main() -> Result<()> {
             refresh,
             time_range: TimeRange::load(),
             cpu_view: CpuView::load(),
+            cpu_heat: CpuHeat::load(),
+            network_view: NetworkView::load(),
             disk_view: DiskView::load(),
             hidden_adapters: List::load(HIDDEN_ADAPTERS),
             hidden_disks: List::load(HIDDEN_DISKS),
@@ -216,11 +238,15 @@ fn main() -> Result<()> {
             start: Instant::now(),
             last_refresh: 0.0,
             rate_meter: RateMeter::default(),
+            link_meter: LinkMeter::default(),
+            wifi_reader: WifiReader::default(),
+            last_wifi_reading: f64::MIN,
             disk_meter: RateMeter::default(),
             cpu_meter: CpuMeter::default(),
             core_meter: CoreMeter::default(),
             has_threads: sources::has_threads(),
             gpu_reader: GpuReader::default(),
+            frame_meter: FrameMeter::default(),
             fans: Fans::load(),
             readings: Readings {
                 history: RateHistory::new(refresh.seconds()),
@@ -233,6 +259,7 @@ fn main() -> Result<()> {
                 sensors: None,
                 power: None,
                 battery: None,
+                frame_rate: None,
                 hidden_fans: Vec::new(),
                 fans: Vec::new(),
                 loads: Loads::default(),
@@ -421,7 +448,8 @@ impl App {
             self.next_update_check = time + update::CHECK_INTERVAL;
             update::check_if_due();
         }
-        self.adapters = sources::adapters();
+        let before = std::mem::replace(&mut self.adapters, sources::adapters());
+        self.read_wifi(&before, time);
         let counters = self.adapters.iter().map(|adapter| (adapter.id.clone(), adapter.counters)).collect();
         let rate = self.rate_meter.update(counters, time, |id| !self.hidden_adapters.contains(id));
         // After sleep the old values no longer lead up to the new ones.
@@ -446,6 +474,7 @@ impl App {
             self.packs = sources::battery_packs();
         }
         self.read_power();
+        self.readings.frame_rate = self.frame_meter.read(self.wants_frame_rate());
         let before = std::mem::replace(&mut self.readings.gpus, self.gpu_reader.read(time));
         if self.wants_gpu_sensors(time) {
             self.last_gpu_reading = time;
@@ -480,16 +509,39 @@ impl App {
         self.look.toggle_fan(id, &shown, &all, &present);
     }
 
+    /// Each driver has to be asked for these, so that happens less often while nobody looks at them.
+    fn read_wifi(&mut self, before: &[sources::Adapter], time: f64) {
+        let is_due = self.panel.is_some() || time - self.last_wifi_reading >= WIFI_INTERVAL;
+        if is_due {
+            self.last_wifi_reading = time;
+        }
+        for adapter in self.adapters.iter_mut().filter(|adapter| adapter.is_connected) {
+            let Some(wifi) = &mut adapter.wifi else { continue };
+            let known = before.iter().find(|other| other.id == adapter.id && other.is_connected).and_then(|other| other.wifi);
+            *wifi = known.filter(|_| !is_due).unwrap_or_else(|| self.wifi_reader.read(wifi.id));
+        }
+    }
+
     fn find_fans(&mut self) {
         let fans = self.fans.read(self.readings.sensors.as_ref(), &self.readings.gpus);
         (self.readings.hidden_fans, self.readings.fans) = fans.into_iter().partition(|fan| self.fans.hides(&fan.id));
     }
 
+    /// Counting the frames takes a little of every program that draws, so it only happens while the overlay shows them.
+    fn wants_frame_rate(&self) -> bool {
+        self.overlay.is_on && self.overlay.look(&self.look, &self.readings).shows(Section::FrameRate)
+    }
+
     /// The graphics driver has to be asked for these, which can take a while and wakes up a card that sleeps. So while
     /// nobody looks at them, the history gets a value only now and then, and none on battery.
     fn wants_gpu_sensors(&self, time: f64) -> bool {
-        self.look.shows(Section::GpuTemperature)
-            || self.look.shows(Section::Fans) && self.readings.shown_fans(&self.look).iter().any(|fan| fan.kind == Kind::Gpu)
+        let overlay = self.overlay.is_on.then(|| self.overlay.look(&self.look, &self.readings));
+        let shows = |look: &Look| {
+            look.shows(Section::GpuTemperature)
+                || look.shows(Section::Fans) && self.readings.shown_fans(look).iter().any(|fan| fan.kind == Kind::Gpu)
+        };
+        shows(&self.look)
+            || overlay.as_ref().is_some_and(shows)
             || self.panel.is_some()
             || time - self.last_gpu_reading >= GPU_INTERVAL && !matches!(self.readings.power, Some(Power::OnBattery(_)))
     }
@@ -507,14 +559,16 @@ impl App {
         let is_first = self.past.is_empty();
         let is_connected = self.adapters.iter().any(|adapter| !self.hidden_adapters.contains(&adapter.id));
         let has_disk = self.disks.iter().any(|disk| !self.hidden_disks.contains(&disk.id));
+        let links = self.link_meter.update(&self.adapters);
         self.past.push(Sample {
             time,
+            links,
             network: (is_connected && !is_first).then(|| history.last()),
             disk: (has_disk && !is_first).then(|| disk.last()),
             cpu: *cpu,
             cores,
             cpu_temperature: sensors.as_ref().and_then(|sensors| sensors.cpu),
-            board_temperature: sensors.as_ref().and_then(|sensors| sensors.board),
+            package_temperature: sensors.as_ref().and_then(|sensors| sensors.package),
             fans: self
                 .fans
                 .speeds(fans.iter().chain(hidden_fans))
@@ -538,9 +592,9 @@ impl App {
     }
 
     fn draw_overlay(&mut self) {
+        let look = self.overlay.look(&self.look, &self.readings);
         // If it fails, the old image stays until the next refresh.
-        let _ =
-            self.overlay.draw(&mut self.artist, &self.readings, &self.look, &self.formatter, self.panel.as_ref().map(|panel| panel.window));
+        let _ = self.overlay.draw(&mut self.artist, &self.readings, &look, &self.formatter, self.panel.as_ref().map(|panel| panel.window));
     }
 
     fn draw(&mut self) {
@@ -736,8 +790,15 @@ impl App {
             }
             Action::TimeRange(choice) => choose(&mut self.time_range, choice),
             Action::CpuView(choice) => choose(&mut self.cpu_view, choice),
+            Action::CpuHeat(choice) => choose(&mut self.cpu_heat, choice),
+            Action::NetworkView(choice) => choose(&mut self.network_view, choice),
             Action::DiskView(choice) => choose(&mut self.disk_view, choice),
             Action::Overlay => self.overlay.toggle(),
+            Action::OverlaySection(section) => {
+                let look = self.overlay.look(&self.look, &self.readings);
+                self.overlay.toggle_section(section, &look, &self.present_sections());
+            }
+            Action::FollowTaskbar => self.overlay.follow_taskbar(),
             Action::TemperatureUnit(choice) => choose(&mut self.look.temperature, choice),
             Action::VideoMemoryUnit(choice) => choose(&mut self.look.video_memory, choice),
             Action::Ask(_) => return,

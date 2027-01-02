@@ -453,7 +453,9 @@ try {
     }
     Start-Process $exe
     WaitFor 'Opening NetMet again opens the panel' 10 { PanelIsOpen }
-    Assert (@(Get-Process NetMet).Count -eq 1 -and (Get-Process NetMet).Id -eq $id) 'The second NetMet has quit'
+    # It asks for the panel first and quits after that.
+    WaitFor 'The second NetMet has quit' 5 { @(Get-Process NetMet).Count -eq 1 }
+    Assert ((Get-Process NetMet).Id -eq $id) 'The first NetMet kept running'
 
     Step 'Keyboard'
     WaitFor 'The panel is in front' 5 { [Test.Native]::GetForegroundWindow() -eq (Panel) }
@@ -563,6 +565,23 @@ try {
     PanelScreenshot panel-cores
     ClickItem view:total
     WaitFor 'The chart shows the whole CPU again' 5 { (Value $settings cpuView) -eq 'total' -and -not (Item core:1) }
+    ClosePanel
+
+    Step 'Quality of the network'
+    OpenPanel tab:network
+    Assert (IsOn (Item view:bandwidth)) 'At first the chart shows the bandwidth'
+    ClickItem view:quality
+    WaitFor 'NetMet remembers the view of the network' 5 { (Value $settings networkView) -eq 'quality' }
+    $script:links = @()
+    WaitFor 'Every adapter has its values' 5 {
+        $all = [Windows.Automation.AutomationElement]::FromHandle((Panel)).FindAll('Children', [Windows.Automation.Condition]::TrueCondition)
+        $script:links = @($all | Where-Object { $_.Current.AutomationId -match '^(link:|no-link)' } | ForEach-Object { $_.Current.Name })
+        $script:links -match '^Paketverlust: [\d<]' -or $script:links -eq 'Kein Netzwerkadapter verbunden'
+    }
+    $script:links
+    PanelScreenshot panel-quality
+    ClickItem view:bandwidth
+    WaitFor 'The chart shows the bandwidth again' 5 { (Value $settings networkView) -eq 'bandwidth' -and (Item extremes) }
     ClosePanel
 
     Step 'Condition of the drives'
@@ -792,7 +811,7 @@ try {
         OpenPanel tab:cpu
         WaitFor 'The panel shows that the service is set up' 5 { (Item sensors) -and (IsOn (Item sensors)) }
         ClosePanel
-        # A virtual machine has no memory modules and no fans, so this takes the place of the service.
+        # A virtual machine has no thermometers and no fans, so this takes the place of the service.
         Stop-Service NetMetSensors
         [void](New-Item $values -Force)
         Set-ItemProperty $values Memory ([string[]]('413', '-', '380', '425')) -Type MultiString
@@ -804,6 +823,21 @@ try {
         Assert ((Item 'value:Riegel 2').Current.Name -match 'kein Messwert') 'A memory module without a sensor has none'
         Measured
         PanelScreenshot panel-memory-modules
+        Set-ItemProperty $values Cpu 612 -Type DWord
+        Measured
+        ClickItem tab:cpu
+        WaitFor 'A single temperature needs no choice' 10 { Measured; (Item value:Temperatur) -and (Item value:Temperatur).Current.Name -match '61 °C' -and -not (Item heat:package) }
+        Set-ItemProperty $values CpuCores 523 -Type DWord
+        WaitFor 'The panel shows both temperatures of the CPU' 10 { Measured; (Item 'value:CPU Package') -and (Item 'value:CPU Package').Current.Name -match '61 °C' -and (Item value:CPU).Current.Name -match '52 °C' }
+        Assert (IsOn (Item heat:cpu)) 'At first the chart shows the temperature of the cores'
+        Measured
+        ClickItem heat:package
+        WaitFor 'NetMet remembers the temperature' 5 { Measured; (Value $settings cpuHeat) -eq 'package' }
+        WaitFor 'The chart shows the temperature of the package' 5 { Measured; (Item extremes).Current.Name -match 'Package: Minimum 61 °C, Maximum 61 °C' }
+        Measured
+        PanelScreenshot panel-cpu-package
+        ClickItem heat:cpu
+        WaitFor 'The chart shows the temperature of the cores again' 5 { Measured; (Value $settings cpuHeat) -eq 'cpu' }
         $fans = "/lpc/test/fan/0`tAIO Pump`t2850", "/lpc/test/fan/1`tCPU Fan`t1180", "/lpc/test/fan/2`tSystem Fan #1`t-"
         Set-ItemProperty $values Fans ([string[]]$fans) -Type MultiString
         Measured
@@ -811,6 +845,8 @@ try {
         ClickItem tab:cooling
         WaitFor 'The panel shows the speed of every fan' 10 { Measured; (Item 'chart:/lpc/test/fan/0') -and (Item 'chart:/lpc/test/fan/0').Current.Name -match '2[.,]?850 U/min' }
         Assert ((Item 'chart:/lpc/test/fan/2').Current.Name -match '–$') 'A fan without a value has a dash'
+        Assert ((Item 'chart:RAM 1').Current.Name -match '41 °C' -and (Item 'chart:RAM 4').Current.Name -match '4[23] °C') 'The fans page shows the temperature of every memory module'
+        Assert ((Item 'chart:RAM 2').Current.Name -match '–$') 'A memory module without a sensor has a dash there'
         ClickItem 'fan:/lpc/test/fan/1'
         WaitFor 'A fan can be shown in the taskbar' 5 { Measured; @(Value $settings shownFans) -contains '/lpc/test/fan/1' }
         Measured
@@ -832,8 +868,37 @@ try {
         PanelScreenshot panel-fans
         ClosePanel
         TaskbarScreenshot taskbar-fans
+        $wide = (Bounds (Display)).Width
         Remove-Item $values -Recurse
         Start-Service NetMetSensors
+        # The service knows no fan. Without the wait, the display can move away from under the next click.
+        WaitFor 'The display gets narrower without the fan' 20 { $width = (Bounds (Display)).Width; $width -gt 0 -and $width -lt $wide }
+        # A program in front that draws 50 frames per second.
+        . "$PSScriptRoot\frames.ps1"
+        Assert ($null -eq (Value $values FrameRatesUpdated)) 'The sensor service counts no frames without being asked'
+        OpenPanel page:overlay
+        ClickItem overlay
+        WaitFor 'The overlay offers the frame rate' 10 { Item overlay-section:frameRate }
+        ClickItem overlay-section:frameRate
+        WaitFor 'The overlay has the frame rate' 5 { @(Value $settings overlaySections) -contains 'frameRate' -and (IsOn (Item overlay-section:frameRate)) }
+        PanelScreenshot panel-overlay-frame-rate
+        ClosePanel
+        $window = [Test.Drawing]::Start()
+        Assert ($window -ne [IntPtr]::Zero -and -not [Test.Drawing]::Error) "A program draws $([Test.Drawing]::Error)"
+        function FrameRate { foreach ($line in Value $values FrameRates) { if ($line -match "^$PID`t(\d+)$") { $Matches[1] / 10 } } }
+        WaitFor 'The sensor service counts the frames of that program' 15 { [Math]::Abs((FrameRate) - 50) -lt 5 }
+        WaitFor 'That program is in front' 5 { [Test.Native]::GetForegroundWindow() -eq $window }
+        Start-Sleep 2
+        Write-Host "Frame rates: $(@(Value $values FrameRates) -join ', ')"
+        Screenshot overlay-frame-rate
+        [Test.Drawing]::Stop()
+        OpenPanel page:overlay
+        ClickItem follow-taskbar
+        WaitFor 'The sensor service stops counting' 10 { $null -eq (Value $values FrameRatesUpdated) }
+        Assert (-not (& logman.exe query -ets | Select-String NetMetFrameRate)) 'Windows no longer reports frames'
+        ClickItem overlay
+        WaitFor 'The overlay is off again' 5 { (Value $settings overlay) -eq 0 }
+        ClosePanel
         $version = Value $sensorEntry DisplayVersion
         Set-ItemProperty $sensorEntry DisplayVersion 0.9.0
         OpenPanel
@@ -843,7 +908,7 @@ try {
         ClosePanel
     }
     CloseNetMet
-    Set-ItemProperty $settings shownSections ([string[]]('disk', 'gpu', 'videoMemory', 'cpuTemperature', 'gpuTemperature', 'boardTemperature')) -Type MultiString
+    Set-ItemProperty $settings shownSections ([string[]]('disk', 'gpu', 'videoMemory', 'cpuTemperature', 'gpuTemperature', 'packageTemperature')) -Type MultiString
     Set-ItemProperty $settings temperatureUnit fahrenheit
     Start-Process $exe
     WaitFor 'NetMet is visible with all values' 30 { DisplayIsVisible }
@@ -999,6 +1064,18 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
 
     OpenOverlayPage
     Assert (IsOn (Item overlay)) 'The panel shows that the overlay is on'
+    Assert ((IsOn (Item overlay-section:disk)) -and -not (Item follow-taskbar)) 'The overlay shows the same as the taskbar at first'
+    $width = (Bounds (Overlay)).Width
+    ClickItem overlay-section:disk
+    WaitFor 'The overlay has values of its own' 5 { ($own = Value $settings overlaySections) -contains 'network' -and $own -notcontains 'disk' }
+    WaitFor 'The overlay gets narrower without the disk' 5 { (Bounds (Overlay)).Width -lt $width }
+    Assert (-not (IsOn (Item overlay-section:disk))) 'The panel shows that the overlay has no disk'
+    PanelScreenshot panel-overlay-own
+    ClickItem page:system
+    Assert (IsOn (Item section:disk)) 'The taskbar keeps the disk'
+    ClickItem page:overlay
+    ClickItem follow-taskbar
+    WaitFor 'The overlay shows the same as the taskbar again' 5 { $null -eq (Value $settings overlaySections) -and (IsOn (Item overlay-section:disk)) }
     ClickItem overlay
     WaitFor 'The overlay is gone' 5 { (Overlay) -eq [IntPtr]::Zero }
     Assert ((Value $settings overlay) -eq 0) 'NetMet remembers that the overlay is off'

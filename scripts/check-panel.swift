@@ -90,6 +90,16 @@ for (view, x) in [("cores", 167.0), ("total", 110)] {
     guard CFPreferencesCopyAppValue("cpuView" as CFString, domain) as? String == view else { fail("the panel did not switch between the CPU and its cores") }
     if view == "cores" { capture("cpu-cores", frame) }
 }
+// The two views of the network, on the first tab.
+click(CGPoint(x: frame.minX + 50, y: frame.minY + 50))
+for (view, x) in [("quality", 240.0), ("bandwidth", 168)] {
+    click(CGPoint(x: frame.minX + x, y: frame.minY + 128))
+    let domain = "io.github.rensda.netmet" as CFString
+    CFPreferencesAppSynchronize(domain)
+    guard CFPreferencesCopyAppValue("networkView" as CFString, domain) as? String == view else { fail("the panel did not switch between bandwidth and quality") }
+    if view == "quality" { capture("network-quality", frame) }
+}
+click(CGPoint(x: frame.minX + 290, y: frame.minY + 50))
 // The list with the time ranges next to the refresh rate, which is still "Jede Sekunde".
 func chooseRange(_ row: Int, _ minutes: String) {
     click(CGPoint(x: frame.minX + 460, y: frame.minY + 128))

@@ -33,6 +33,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private static let loginItemBuildKey = "loginItemBuild"
     private var meter = RateMeter()
     private var diskMeter = RateMeter()
+    private var linkMeter = LinkMeter()
+    private var linkCounters: [String: LinkCounters] = [:]
+    private var linkSpeeds: [String: LinkSpeed] = [:]
+    private let wifiReader = WiFiReader()
     private var cpuMeter = CPUMeter()
     private var coreMeter = CoreMeter()
     private let memoryReader = MemoryReader()
@@ -247,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         var sample = PanelSample(time: time, interval: RefreshRate.current.seconds)
         // The first reading has nothing to compare with.
         if !panelHistory.samples.isEmpty, adapters.keys.contains(where: adapterSelection.includes) { sample.network = rate }
+        sample.links = readLinks()
         let disks = DiskCounters.read()
         if !disks.isEmpty {
             let hidden = diskSelection.hidden(among: Set(disks.keys))
@@ -282,6 +287,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         if panel.isOpen { panel.view.updateLabels() }
     }
 
+    /// How well the connected adapters have worked since the last refresh.
+    private func readLinks() -> [LinkSample] {
+        linkCounters = NetworkCounters.readLinks()
+        let changes = linkMeter.update(counters: linkCounters)
+        let connected = ConnectedAdapters.read()
+        let wifi = wifiReader.read()
+        linkSpeeds = linkCounters.mapValues { LinkSpeed(both: Double($0.bitsPerSecond)) }.merging(wifi.mapValues(\.speed)) { $1 }
+        return changes.filter { connected.contains($0.key) }.sorted { $0.key < $1.key }.map { id, change in
+            LinkSample(id: id, change: change, isWireless: wifi[id] != nil, signal: wifi[id]?.signal, noise: wifi[id]?.noise)
+        }
+    }
+
     /// Whether there is one that is not hidden.
     private var hasFans: Bool { !FanSettings(defaults: .standard).available(readings.fans).isEmpty }
 
@@ -294,11 +311,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         )
     }
 
+    /// The same with the values of the overlay.
+    private var overlayLook: StatusImage {
+        var look = look
+        look.sections = overlay.sections(hasFans: hasFans)
+        return look
+    }
+
     private func updateImage() {
         let image = look
         let dragged = segmentDrag.dragged.flatMap { segment in image.slots.first { $0.segments.contains(segment) } }
         statusItem.button?.image = dragged.map { image.make().highlighting($0) } ?? image.make()
-        overlay.update(image.make)
+        overlay.update { overlayLook.make() }
         updatePanel()
         statusItem.button?.setAccessibilityLabel(image.columns.flatMap(\.lines).map { "\($0.name) \($0.text)" }.joined(separator: ", "))
     }
@@ -347,17 +371,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             state.settings = settings
             state.order = segmentOrder
             state.adapters = adapters
+            state.linkCounters = linkCounters
+            state.linkSpeeds = linkSpeeds
             state.disks = disks
             state.chip = chip
             state.isOverlayOn = overlay.isEnabled
             state.transparency = overlay.transparency
+            state.overlaySections = overlay.sections(hasFans: hasFans)
+            state.hasOwnOverlaySections = overlay.hasOwnSections
             state.shortcut = overlayShortcut.keys
             state.startsAtLogin = loginItem == .enabled
             state.needsApproval = loginItem == .requiresApproval
             state.version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"
             state.canUpdate = updater != nil
             state.pendingUpdate = pendingUpdate
-            state.display = state.page == .overlay ? Self.overlayImage(look) : nil
+            state.display = state.page == .overlay ? Self.overlayImage(overlayLook) : nil
         }
     }
 
@@ -411,6 +439,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             updateImage()
         case .toggleOverlay:
             toggleOverlay()
+        case .toggleOverlaySection(let section):
+            overlay.toggle(section, hasFans: hasFans)
+            updateImage()
+        case .resetOverlaySections:
+            overlay.followMenuBar()
+            updateImage()
         case .setTransparency(let transparency):
             overlay.transparency = transparency
         case .chooseShortcut:

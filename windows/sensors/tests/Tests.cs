@@ -8,19 +8,21 @@ static class Tests {
 
     static void Main() {
         // Intel: the package, not a core or the distance to the limit.
-        Expect(new("CPU Package", 61), Choice.Cpu([new("Core Max", 60), new("CPU Core #1 Distance to TjMax", 40), new("CPU Package", 61)], None));
+        Expect(new("CPU Package", 61), Choice.Package([new("Core Max", 60), new("CPU Core #1 Distance to TjMax", 40), new("CPU Package", 61)], None));
         // AMD Ryzen.
-        Expect(new("Core (Tctl/Tdie)", 48.8), Choice.Cpu([new("CCD1 (Tdie)", 44), new("Core (Tctl/Tdie)", 48.8)], [new("CPU", 40)]));
+        Expect(new("Core (Tctl/Tdie)", 48.8), Choice.Package([new("CCD1 (Tdie)", 44), new("Core (Tctl/Tdie)", 48.8)], [new("CPU", 40)]));
         // Without the processor's own sensor, the mainboard has to do.
-        Expect(new("CPU", 40), Choice.Cpu(None, [new("System", 33), new("CPU", 40)]));
-        Expect(new("CPU", 40), Choice.Cpu([new("CPU Package", 0)], [new("CPU", 40)]));
-        Expect(null, Choice.Cpu(None, None));
+        Expect(new("CPU", 40), Choice.Package(None, [new("System", 33), new("CPU", 40)]));
+        Expect(new("CPU", 40), Choice.Package([new("CPU Package", 0)], [new("CPU", 40)]));
+        Expect(null, Choice.Package(None, None));
 
-        Expect(new("Motherboard", 34), Choice.Board([new("System", 30), new("CPU", 40), new("Motherboard", 34)]));
-        Expect(new("System", 30), Choice.Board([new("Motherboard", 127), new("System", 30)]));
-        // Only numbers: a guess, marked as one. Inputs without a sensor do not count.
-        Expect(new("Temperature #2", 35, IsCertain: false), Choice.Board([new("CPU Core", 50), new("Temperature #1", -55), new("Temperature #2", 35)]));
-        Expect(null, Choice.Board([new("Chipset", 55)]));
+        // The cores by themselves: Intel, and AMD Ryzen with two groups of cores or one.
+        Expect(new("Core Average", 52), Choice.Cores([new("Core Max", 60), new("Core Average", 52), new("CPU Package", 61)]));
+        Expect(new("CCDs Average (Tdie)", 43), Choice.Cores([new("Core (Tctl/Tdie)", 48.8), new("CCD1 (Tdie)", 44), new("CCDs Average (Tdie)", 43)]));
+        Expect(new("CCD1 (Tdie)", 44), Choice.Cores([new("Core (Tctl/Tdie)", 48.8), new("CCD1 (Tdie)", 44)]));
+        // A single temperature does not count twice.
+        Expect(null, Choice.Cores([new("Core (Tctl/Tdie)", 48.8)]));
+        Expect(null, Choice.Cores([new("Core Average", 0), new("CPU Package", 61)]));
         // One text per memory module: a limit is not its temperature, and one without a sensor still counts.
         Reading limit = new("Thermal Sensor High Limit", 55);
         ExpectMemory("", []);
@@ -32,8 +34,42 @@ static class Tests {
         ExpectFans("/fan/1 1180", turned, Fan("/fan/0", 0), Fan("/fan/1", 1180.4), Fan("/fan/2", null));
         ExpectFans("/fan/0 640, /fan/1 0", turned, Fan("/fan/0", 640), Fan("/fan/1", 0), Fan("/fan/2", 0));
         ExpectFans("/fan/0 -, /fan/1 -", turned, Fan("/fan/0", null), Fan("/fan/1", 65535));
+        Frames();
         Errors();
         Console.WriteLine("All checks passed.");
+    }
+
+    static void Frames() {
+        var counter = new FrameCounter();
+        // `count` frames in one second, the last one at `end`.
+        void Draw(int process, FrameSource source, ulong window, int count, long end = 0) {
+            for (var index = count; index >= 0; index--) counter.Add(process, source, window, end - index * FrameCounter.Second / count);
+        }
+        void Expect(string expected, long now = 0) {
+            var actual = string.Join(", ", counter.Rates(now)).Replace('\t', ' ');
+            if (expected != actual) throw new Exception($"Expected {expected}, got {actual}");
+        }
+        Expect("");
+        Draw(1, FrameSource.Direct3D, 7, 144);
+        // The kernel reports the same frames again, and perhaps more.
+        Draw(1, FrameSource.Kernel, 0, 200);
+        // A second window does not add up.
+        Draw(1, FrameSource.Direct3D, 8, 30);
+        // Vulkan: only the kernel knows.
+        Draw(2, FrameSource.Kernel, 0, 60);
+        // Two frames right after each other are not a rate.
+        counter.Add(3, FrameSource.Direct3D, 7, -FrameCounter.Second / 100);
+        counter.Add(3, FrameSource.Direct3D, 7, 0);
+        Expect("1 1440, 2 600");
+        // The rate is that of the last second, and one that no longer draws goes away.
+        Draw(2, FrameSource.Kernel, 0, 90, 2 * FrameCounter.Second);
+        Expect("1 1440, 2 900", 2 * FrameCounter.Second);
+        Expect("2 900", 3 * FrameCounter.Second);
+        Expect("", 5 * FrameCounter.Second);
+        // No program can fill the memory with windows or frames.
+        for (var window = 0; window < 100_000; window++) Draw(4, FrameSource.Direct3D, (ulong)window, 1);
+        for (var index = 0; index < 1_000_000; index++) counter.Add(4, FrameSource.Direct3D, 0, 0);
+        Expect("4 10");
     }
 
     static void Expect(Reading? expected, Reading? actual) {
