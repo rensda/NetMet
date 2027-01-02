@@ -441,6 +441,7 @@ try {
     [Test.Native]::Click([Test.Native+Rect]@{ Left = $screen.Bounds.Left + 4; Right = $screen.Bounds.Left + 6; Top = $screen.Bounds.Top + 4; Bottom = $screen.Bounds.Top + 6 })
     WaitFor 'A click elsewhere closes the panel' 5 { -not (PanelIsOpen) }
     # Right away. It is not the click that closed the panel.
+    $place = Bounds (Display) # It moves when Windows rearranges the taskbar.
     [Test.Native]::RightClick($place.Left + 20, $place.Top + 10)
     WaitFor 'A right click opens the panel as well' 10 { PanelIsOpen }
     ClosePanel
