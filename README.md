@@ -150,7 +150,7 @@ Auf Geräten mit Arm-Prozessor gibt es den Dienst nicht. Alle anderen Werte brau
 
 Die Anzeige sitzt in der Taskleiste, normalerweise links neben dem Infobereich mit der Uhr. Ein Klick mit der linken oder rechten Maustaste öffnet den Leistungsmonitor. Er erscheint auch, wenn NetMet noch einmal geöffnet wird.
 
-- NetMet erscheint nur in der Taskleiste des Hauptbildschirms.
+- **Mehrere Bildschirme:** NetMet erscheint auf jedem Bildschirm, auf dem Windows eine Taskleiste zeigt, und zeigt überall dieselben Werte. Der Leistungsmonitor öffnet sich auf dem Bildschirm, auf dem geklickt wurde. Fehlt die Taskleiste auf den anderen Bildschirmen, lässt sie sich in den Windows-Einstellungen unter „Personalisierung“ > „Taskleiste“ > „Verhalten der Taskleiste“ einschalten.
 - Windows 11 kann in der Taskleiste keinen Platz reservieren. Reicht er neben dem Infobereich nicht, weicht die Anzeige in eine freie Lücke weiter links aus. Ist die Taskleiste ganz voll, verdeckt sie Symbole.
 - Neuere Windows-Versionen erlauben die Taskleiste am linken oder rechten Bildschirmrand. Dort zeigt NetMet nichts an.
 
