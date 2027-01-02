@@ -111,11 +111,19 @@ Zeitraum: {} = Time range: {}
 15 Minuten = 15 minutes
 30 Minuten = 30 minutes
 60 Minuten = 60 minutes
+24 Stunden = 24 hours
+7 Tage = 7 days
 60 Sekunden = 60 seconds
 jetzt = now
 vor {} s = {} s ago
 vor {} min = {} min ago
 vor {} min {} s = {} min {} s ago
+vor {} h = {} h ago
+vor {} h {} min = {} h {} min ago
+vor 1 Tag = 1 day ago
+vor {} Tagen = {} days ago
+vor 1 Tag {} h = 1 day {} h ago
+vor {} Tagen {} h = {} days {} h ago
 
 # Values
 Temperatur = Temperature
@@ -305,6 +313,25 @@ Reihenfolge = Order
 Reihenfolge zurücksetzen = Reset order
 Reiter oder Segmente in der Taskleiste mit der Maus ziehen = Drag tabs or segments in the taskbar with the mouse
 Reiter oder Segmente in der Menüleiste mit der Maus ziehen = Drag tabs or segments in the menu bar with the mouse
+Verlauf = History
+Die letzten 7 Tage, nur auf diesem Gerät gespeichert = The last 7 days, stored on this device only
+Die letzten 7 Tage, nur auf diesem Mac gespeichert = The last 7 days, stored on this Mac only
+Als CSV speichern … = Save as CSV …
+
+# The table with the history
+NetMet-Verlauf.csv = NetMet-history.csv
+Verlauf speichern = Save history
+CSV-Tabelle = CSV table
+NetMet ist gerade beschäftigt. = NetMet is busy at the moment.
+Der Verlauf ließ sich nicht speichern. = The history could not be saved.
+Zeit = Time
+pro Minute = per minute
+Laufwerk {} = Drive {}
+Pakete = Packets
+Verlorene Pakete = Lost packets
+Rauschen = Noise
+Gesendete Frames = Sent frames
+Wiederholte Frames = Repeated frames
 
 # Buttons at the bottom
 NetMet beenden = Quit NetMet

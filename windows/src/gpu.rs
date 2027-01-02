@@ -21,6 +21,13 @@ pub struct Gpu {
 /// Windows gives each adapter a number until the next restart.
 pub type Id = (i32, u32);
 
+/// The name of a card, with a number if there are several of the same kind. Unlike its `Id`, it stays the same after a restart.
+pub fn label(gpus: &[Gpu], index: usize) -> String {
+    let name = &gpus[index].name;
+    let number = gpus[..index].iter().filter(|other| other.name == *name).count();
+    if number == 0 { name.clone() } else { format!("{name}#{}", number + 1) }
+}
+
 #[derive(Default)]
 pub struct GpuReader {
     /// How long each engine has been running, in seconds, and when that was read. By adapter.

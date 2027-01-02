@@ -195,6 +195,12 @@ struct PanelChart {
         }
         return runs
     }
+
+    /// A single point between two gaps, such as half an hour of use in a week, becomes a short line. Otherwise nothing would show.
+    static func widened(_ points: [NSPoint]) -> [NSPoint] {
+        guard points.count == 1, let point = points.first else { return points }
+        return [NSPoint(x: point.x - 1, y: point.y), NSPoint(x: point.x + 1, y: point.y)]
+    }
 }
 
 /// The grid of a chart and what is where in it. The origin is at the top left.

@@ -347,8 +347,9 @@ extension PanelScene {
                   button: state.pendingUpdate.map { tr("Update {} installieren …", $0) } ?? "Nach Updates suchen …", action: .update, isEnabled: state.canUpdate)
         buttonRow(2, id: "reset", "Reihenfolge", "Reiter oder Segmente in der Menüleiste mit der Maus ziehen",
                   button: "Reihenfolge zurücksetzen", action: .resetOrder, isEnabled: state.order.segments != nil)
+        buttonRow(3, id: "history", "Verlauf", "Die letzten 7 Tage, nur auf diesem Mac gespeichert", button: "Als CSV speichern …", action: .exportHistory)
 
-        let top = Self.rowTop(3) + 20
+        let top = Self.rowTop(4) + 20
         heading("In der Menüleiste", x: Self.margin, y: top)
         let columnWidth = ((layout.pageWidth - 32) / 2).rounded(.down)
         let fans: [Section] = state.availableFans.isEmpty ? [] : [.fans]

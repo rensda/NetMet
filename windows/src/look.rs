@@ -297,6 +297,8 @@ pub enum TimeRange {
     Fifteen,
     Thirty,
     Sixty,
+    Day,
+    Week,
 }
 
 impl Choice for TimeRange {
@@ -307,6 +309,8 @@ impl Choice for TimeRange {
         (Self::Fifteen, "15", "15 Minuten"),
         (Self::Thirty, "30", "30 Minuten"),
         (Self::Sixty, "60", "60 Minuten"),
+        (Self::Day, "1440", "24 Stunden"),
+        (Self::Week, "10080", "7 Tage"),
     ];
 }
 
@@ -318,6 +322,8 @@ impl TimeRange {
             Self::Fifteen => 15,
             Self::Thirty => 30,
             Self::Sixty => 60,
+            Self::Day => 24 * 60,
+            Self::Week => 7 * 24 * 60,
         }
     }
 

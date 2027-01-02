@@ -77,13 +77,18 @@ pub struct Drive {
     /// That of its `Disk`.
     pub id: String,
     pub health: Health,
-    protocol: Protocol,
+    /// None until it is asked for the first time.
+    protocol: Option<Protocol>,
     last_condition: f64,
 }
 
 impl Drive {
+    fn new(id: &str) -> Self {
+        Self { id: id.into(), health: Health::default(), protocol: None, last_condition: f64::NEG_INFINITY }
+    }
+
     fn read(&mut self, time: f64) {
-        match self.protocol {
+        match *self.protocol.get_or_insert_with(|| sources::protocol(&self.id)) {
             Protocol::Other => {}
             Protocol::Nvme => self.health = sources::nvme_health(&self.id).map_or(Health::default(), |page| Health::nvme(&page)),
             Protocol::Ata { rotates, sector } => {
@@ -125,8 +130,7 @@ impl Drives {
         self.last = Some(time);
         for disk in disks {
             let index = self.known.iter().position(|drive| drive.id == disk.id).unwrap_or_else(|| {
-                let (id, protocol) = (disk.id.clone(), sources::protocol(&disk.id));
-                self.known.push(Drive { id, health: Health::default(), protocol, last_condition: f64::NEG_INFINITY });
+                self.known.push(Drive::new(&disk.id));
                 self.known.len() - 1
             });
             self.known[index].read(time);
@@ -147,6 +151,18 @@ impl Drives {
         Some((place, &self.known[place].health))
     }
 
+    /// The drives of the history, each at its place.
+    pub fn known(&self) -> Vec<String> {
+        self.known.iter().map(|drive| drive.id.clone()).collect()
+    }
+
+    /// Takes the places that the stored history uses. It starts with those that are already known.
+    pub fn know(&mut self, ids: &[String]) {
+        for id in ids.iter().skip(self.known.len()) {
+            self.known.push(Drive::new(id));
+        }
+    }
+
     /// Whether any of them reports anything.
     pub fn has_values(&self, disks: &[Disk]) -> bool {
         disks.iter().filter_map(|disk| self.of(disk)).any(|(_, health)| *health != Health::default())
@@ -157,7 +173,7 @@ impl Drives {
         let drive = |(id, health): &(&str, Health)| Drive {
             id: id.to_string(),
             health: health.clone(),
-            protocol: Protocol::Other,
+            protocol: Some(Protocol::Other),
             last_condition: 0.0,
         };
         Self { known: drives.iter().map(drive).collect(), last: Some(0.0) }

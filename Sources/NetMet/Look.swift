@@ -283,7 +283,7 @@ enum RefreshRate: String, MenuChoice {
 
 /// How far the charts of the panel look back.
 enum TimeRange: String, MenuChoice {
-    case one = "1", five = "5", fifteen = "15", thirty = "30", sixty = "60"
+    case one = "1", five = "5", fifteen = "15", thirty = "30", sixty = "60", day = "1440", week = "10080"
 
     static let defaultsKey = "timeRange"
     static let standard = one
@@ -294,7 +294,17 @@ enum TimeRange: String, MenuChoice {
     /// How many seconds one point of a curve stands for. The shortest range shows every measurement.
     var bucket: Double { self == .one ? 0 : seconds / 300 }
 
-    var title: String { self == .one ? "1 Minute" : "\(rawValue) Minuten" }
+    /// Further back than the single measurements go. See `LongHistory`.
+    var isLong: Bool { self == .day || self == .week }
+
+    var title: String {
+        switch self {
+        case .one: "1 Minute"
+        case .day: "24 Stunden"
+        case .week: "7 Tage"
+        default: "\(rawValue) Minuten"
+        }
+    }
 
     /// What is below the grid of the chart, from left to right.
     var marks: [String] {
@@ -302,18 +312,28 @@ enum TimeRange: String, MenuChoice {
         case .one: (0..<6).map { Self.ago(seconds: 60 - 10 * $0) } + [tr("jetzt")]
         case .five, .fifteen: (0..<5).map { Self.ago(minutes: minutes - minutes / 5 * $0) } + [tr("jetzt")]
         case .thirty, .sixty: (0..<6).map { Self.ago(minutes: minutes - minutes / 6 * $0) } + [tr("jetzt")]
+        case .day: (0..<6).map { tr("vor {} h", 24 - 4 * $0) } + [tr("jetzt")]
+        case .week: (0..<7).map { Self.ago(days: 7 - $0) } + [tr("jetzt")]
         }
     }
 
     private static func ago(seconds: Int) -> String { tr("vor {} s", seconds) }
     private static func ago(minutes: Int) -> String { tr("vor {} min", minutes) }
+    private static func ago(days: Int) -> String { days == 1 ? tr("vor 1 Tag") : tr("vor {} Tagen", days) }
 
     /// `age` is in whole seconds.
     static func text(age: Int) -> String {
         switch age {
-        case ..<1: tr("jetzt")
-        case ..<60: ago(seconds: age)
-        default: age % 60 == 0 ? ago(minutes: age / 60) : tr("vor {} min {} s", age / 60, age % 60)
+        case ..<1: return tr("jetzt")
+        case ..<60: return ago(seconds: age)
+        case ..<3600: return age % 60 == 0 ? ago(minutes: age / 60) : tr("vor {} min {} s", age / 60, age % 60)
+        case ..<86_400:
+            let minutes = age / 60 % 60
+            return minutes == 0 ? tr("vor {} h", age / 3600) : tr("vor {} h {} min", age / 3600, minutes)
+        default:
+            let days = age / 86_400, hours = age / 3600 % 24
+            if hours == 0 { return ago(days: days) }
+            return days == 1 ? tr("vor 1 Tag {} h", hours) : tr("vor {} Tagen {} h", days, hours)
         }
     }
 }

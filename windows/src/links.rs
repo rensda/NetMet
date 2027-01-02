@@ -45,10 +45,11 @@ pub struct Wifi {
 pub struct LinkSample {
     /// The `id` of the adapter.
     pub id: Rc<str>,
-    pub packets: u32,
+    /// Seven days can have more of them than 32 bits hold.
+    pub packets: u64,
     pub lost: u32,
     pub errors: u32,
-    pub frames: u32,
+    pub frames: u64,
     pub repeated: Option<u32>,
     pub signal: Option<f32>,
 }
@@ -56,11 +57,11 @@ pub struct LinkSample {
 impl LinkSample {
     /// The share of the packets that were lost. Without any packets, none were.
     pub fn loss(&self) -> f64 {
-        f64::from(self.lost) / (f64::from(self.packets) + f64::from(self.lost)).max(1.0)
+        f64::from(self.lost) / (self.packets as f64 + f64::from(self.lost)).max(1.0)
     }
 
     pub fn repetition(&self) -> Option<f64> {
-        self.repeated.map(|repeated| (f64::from(repeated) / f64::from(self.frames).max(1.0)).min(1.0))
+        self.repeated.map(|repeated| (f64::from(repeated) / (self.frames as f64).max(1.0)).min(1.0))
     }
 
     /// Several samples of the same adapter as one: everything that happened, and the average signal.
@@ -111,10 +112,10 @@ impl LinkMeter {
         });
         LinkSample {
             id,
-            packets: gain(|packets| packets.received).saturating_add(gain(|packets| packets.sent)),
+            packets: u64::from(gain(|packets| packets.received)) + u64::from(gain(|packets| packets.sent)),
             lost: gain(|packets| packets.received_lost).saturating_add(gain(|packets| packets.sent_lost)),
             errors: gain(|packets| packets.received_errors).saturating_add(gain(|packets| packets.sent_errors)),
-            frames: sent.map_or(0, |sent| sent.0),
+            frames: sent.map_or(0, |sent| sent.0.into()),
             repeated: sent.map(|sent| sent.1),
             signal,
         }
@@ -292,8 +293,15 @@ mod tests {
 
     #[test]
     fn a_sum_has_all_counts_and_the_average_signal() {
-        let sample =
-            |lost, repeated, signal| LinkSample { id: "a".into(), packets: 100 - lost, lost, frames: 10, repeated, signal, errors: 1 };
+        let sample = |lost, repeated, signal| LinkSample {
+            id: "a".into(),
+            packets: u64::from(100 - lost),
+            lost,
+            frames: 10,
+            repeated,
+            signal,
+            errors: 1,
+        };
         let samples = [sample(1, Some(2), Some(-50.0)), sample(3, None, None), sample(0, Some(1), Some(-60.0))];
         let sum = LinkSample::sum(samples.iter()).unwrap();
         assert_eq!((sum.packets, sum.lost, sum.errors, sum.repeated, sum.signal), (296, 4, 3, Some(3), Some(-55.0)));

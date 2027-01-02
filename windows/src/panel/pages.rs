@@ -21,7 +21,7 @@ use crate::measure::{BandwidthUnit, Formatter, Memory, Power, Rate, RateHistory,
 use crate::overlay::MAX_TRANSPARENCY;
 use crate::sensors::{self, Service};
 use crate::sources::{Adapter, Disk};
-use crate::{Action, look};
+use crate::{Action, archive, look};
 
 pub const WIDTH: f32 = 640.0;
 pub const HEIGHT: f32 = 647.0;
@@ -37,6 +37,8 @@ const LEFT: f32 = BORDER + 20.0;
 /// The settings behind the buttons do not get wider than this.
 const WIDEST_PAGE: f32 = 800.0;
 const ROW: f32 = 32.0;
+/// With a control at the right. Four of them and all switches for the taskbar fit on a page.
+const SETTING: f32 = 52.0;
 const COLUMN_GAP: f32 = 32.0;
 const CHART: f32 = 351.0;
 /// For the times below the curves.
@@ -712,15 +714,13 @@ impl Chart {
 
 /// One curve with the area between it and `zero`.
 fn curve(b: &mut Builder, plot: &Plot, series: &Series, color: u32, zero: f32) {
-    for run in series.runs(plot) {
+    for run in series.runs(plot).into_iter().map(chart::widened) {
         if let ([(first, _), .., (last, _)], Some(alpha)) = (&run[..], series.fill) {
             let mut points = run.clone();
             points.extend([(*last, zero), (*first, zero)]);
             b.shape(points, color, alpha);
         }
-        if run.len() > 1 {
-            b.curve(run, series.width, series.dash, color);
-        }
+        b.curve(run, series.width, series.dash, color);
     }
 }
 
@@ -2163,11 +2163,11 @@ fn units_page(b: &mut Builder, facts: &Facts) {
     b.group(Area::new(left, top + 24.0, b.right - b.left, 28.0), "refresh", choices, &[1.25, 1.0, 1.0, 1.0, 1.0], true);
 }
 
-/// A setting with a line below, 60 high. `width` is that of its control. Returns the right end of its middle.
+/// A setting with a line below, `SETTING` high. `width` is that of its control. Returns the right end of its middle.
 fn setting(b: &mut Builder, top: f32, name: &str, detail: &str, width: f32) -> (f32, f32) {
     let (colors, title) = (b.colors, tr(name));
-    b.block(Area { left: b.left, top: top + 59.0, right: b.right, bottom: top + 60.0 }, 0.0, colors.divider);
-    let middle = top + 29.5;
+    b.block(Area { left: b.left, top: top + SETTING - 1.0, right: b.right, bottom: top + SETTING }, 0.0, colors.divider);
+    let middle = top + (SETTING - 1.0) / 2.0;
     if detail.is_empty() {
         b.text(title, NORMAL, false, (b.left, baseline(middle - 10.0, 20.0, NORMAL)), colors.text);
     } else {
@@ -2190,7 +2190,7 @@ fn button_setting(b: &mut Builder, top: f32, (name, detail): (&str, &str), key: 
 }
 
 fn switch_setting(b: &mut Builder, top: f32, name: &str, key: &str, on: bool, action: Action) {
-    let row = Area { left: b.left, top, right: b.right, bottom: top + 59.0 };
+    let row = Area { left: b.left, top, right: b.right, bottom: top + SETTING - 1.0 };
     b.block(Area { top: row.bottom, bottom: row.bottom + 1.0, ..row }, 0.0, b.colors.divider);
     b.switch(row, key, (tr(name), ""), on, true, action);
 }
@@ -2199,9 +2199,9 @@ fn overlay_page(b: &mut Builder, facts: &Facts, extra: f32) {
     let colors = b.colors;
     let mut top = page_head(b, "Overlay", "");
     switch_setting(b, top, "Immer im Vordergrund anzeigen", "overlay", facts.overlay_is_on, Action::Overlay);
-    top += 60.0;
+    top += SETTING;
     b.enabled(facts.overlay_is_on, |b| transparency(b, facts, top));
-    top += 60.0;
+    top += SETTING;
 
     let (keys, detail) = &facts.shortcut;
     let button = button_setting(b, top, ("Tastenkombination", detail), "shortcut", keys, true, Act::Record);
@@ -2209,7 +2209,7 @@ fn overlay_page(b: &mut Builder, facts: &Facts, extra: f32) {
         // Waits for the keys.
         b.frame(button, 4.0, 2.0, colors.accent);
     }
-    top += 60.0 + 20.0;
+    top += SETTING + 20.0;
 
     top = overlay_sections(b, facts, top) + 12.0;
     let area = Area { left: b.left, top, right: b.right, bottom: (PAGE_TOP + PAGE - 10.0 + extra).min(top + 168.0) };
@@ -2302,16 +2302,19 @@ fn system_page(b: &mut Builder, facts: &Facts) {
     let mut top = page_head(b, "System", &format!("Version {}", facts.version));
     language_choice(b, facts.language);
     switch_setting(b, top, "Bei Anmeldung starten", "startup", facts.starts_at_login, Action::Startup);
-    top += 60.0;
+    top += SETTING;
     if facts.can_update {
         let detail = fill("Installiert ist Version {}", &[&facts.version]);
         button_setting(b, top, ("Updates", &detail), "update", "Nach Updates suchen …", true, Act::Perform(Action::Update));
-        top += 60.0;
+        top += SETTING;
     }
     let texts = ("Reihenfolge", "Reiter oder Segmente in der Taskleiste mit der Maus ziehen");
     let can_reset = facts.look.order.is_chosen();
     button_setting(b, top, texts, "reset-order", "Reihenfolge zurücksetzen", can_reset, Act::Perform(Action::ResetOrder));
-    top += 60.0 + 20.0;
+    top += SETTING;
+    let texts = ("Verlauf", "Die letzten 7 Tage, nur auf diesem Gerät gespeichert");
+    button_setting(b, top, texts, "export", "Als CSV speichern …", true, Act::Perform(Action::Ask(archive::export)));
+    top += SETTING + 20.0;
 
     b.title("In der Taskleiste", b.left, top);
     top += 24.0;

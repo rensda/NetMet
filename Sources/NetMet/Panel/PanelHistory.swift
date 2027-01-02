@@ -28,9 +28,22 @@ struct PanelSample: Equatable {
     var links: [LinkSample] = []
     /// In °C, in the order of `Readings.drives`.
     var drives: [Double?] = []
+    /// Only if this is the mean of a whole minute, whose single readings are gone. See `LongHistory`.
+    var extremes: PanelExtremes?
 }
 
 extension PanelSample {
+    /// The place of a drive can be another one than in an earlier run of NetMet.
+    func movingDrives(to places: [Int]) -> PanelSample {
+        var moved = self
+        moved.drives = []
+        for (celsius, place) in zip(drives, places) where celsius != nil {
+            while moved.drives.count <= place { moved.drives.append(nil) }
+            moved.drives[place] = celsius
+        }
+        return moved
+    }
+
     /// `samples` must not be empty. Missing values do not count. `interval` is the time from one mean to the next.
     init(meanOf samples: [PanelSample], interval: Double) {
         func mean(_ value: (PanelSample) -> Double?) -> Double? {
@@ -70,30 +83,43 @@ struct PanelExtremes: Equatable {
     /// What happened in the whole time, by the ID of the adapter.
     var links: [String: LinkChange]
 
+    init() { (fans, links) = ([], [:]) }
+
+    mutating func forgetNetwork() { (upload, download, traffic) = (nil, nil, nil) }
+    mutating func forgetDisks() { (read, written) = (nil, nil) }
+
     init(of samples: some Collection<PanelSample>) {
-        func extremes(_ value: (PanelSample) -> Double?) -> Extremes? {
+        /// `kept` are those of a minute whose single readings are gone.
+        func extremes(_ kept: (PanelExtremes) -> Extremes?, _ value: (PanelSample) -> Double?) -> Extremes? {
             var extremes: Extremes?
             for sample in samples {
-                guard let value = value(sample), value.isFinite else { continue }
-                extremes = min(extremes?.lowerBound ?? value, value)...max(extremes?.upperBound ?? value, value)
+                let new: Extremes
+                if let minute = sample.extremes {
+                    guard let kept = kept(minute) else { continue }
+                    new = kept
+                } else {
+                    guard let value = value(sample), value.isFinite else { continue }
+                    new = value...value
+                }
+                extremes = min(extremes?.lowerBound ?? new.lowerBound, new.lowerBound)...max(extremes?.upperBound ?? new.upperBound, new.upperBound)
             }
             return extremes
         }
-        upload = extremes { $0.network?.upload }
-        download = extremes { $0.network?.download }
+        upload = extremes(\.upload) { $0.network?.upload }
+        download = extremes(\.download) { $0.network?.download }
         // Not the sum of both, because they can have their extremes at different times.
-        traffic = extremes { $0.network?.total }
-        read = extremes { $0.disk?.download }
-        written = extremes { $0.disk?.upload }
-        cpu = extremes { $0.cpu }
-        memory = extremes { $0.memory }
-        gpu = extremes { $0.gpu }
-        videoMemory = extremes { $0.videoMemory }
-        cpuTemperature = extremes { $0.cpuTemperature }
-        gpuTemperature = extremes { $0.gpuTemperature }
-        power = extremes { $0.power }
+        traffic = extremes(\.traffic) { $0.network?.total }
+        read = extremes(\.read) { $0.disk?.download }
+        written = extremes(\.written) { $0.disk?.upload }
+        cpu = extremes(\.cpu) { $0.cpu }
+        memory = extremes(\.memory) { $0.memory }
+        gpu = extremes(\.gpu) { $0.gpu }
+        videoMemory = extremes(\.videoMemory) { $0.videoMemory }
+        cpuTemperature = extremes(\.cpuTemperature) { $0.cpuTemperature }
+        gpuTemperature = extremes(\.gpuTemperature) { $0.gpuTemperature }
+        power = extremes(\.power) { $0.power }
         fans = (0..<(samples.map(\.fans.count).max() ?? 0)).map { fan in
-            extremes { fan < $0.fans.count ? $0.fans[fan] : nil }
+            extremes({ fan < $0.fans.count ? $0.fans[fan] : nil }, { fan < $0.fans.count ? $0.fans[fan] : nil })
         }
         links = [:]
         for sample in samples {
@@ -131,6 +157,10 @@ struct PanelHistory: Equatable {
         if firstKept > 1 { samples.removeFirst(firstKept - 1) }
         if samples.count > capacity { samples.removeFirst(samples.count - capacity) }
 
+        note(sample)
+    }
+
+    private mutating func note(_ sample: PanelSample) {
         if sample.cpuTemperature != nil { reported.insert(.cpuTemperature) }
         if sample.gpu != nil { reported.insert(.gpu) }
         if sample.gpuTemperature != nil { reported.insert(.gpuTemperature) }
@@ -139,13 +169,27 @@ struct PanelHistory: Equatable {
         if sample.drives.contains(where: { $0 != nil }) { reported.insert(.driveTemperature) }
     }
 
+    /// Puts what an earlier run of NetMet has measured in front of the samples. `older` starts with the oldest one.
+    mutating func insert(older: [PanelSample]) {
+        guard let first = samples.first, let last = samples.last else { return }
+        let fitting = older.filter { $0.time < first.time && last.time - $0.time < seconds }
+        samples.insert(contentsOf: fitting, at: 0)
+        fitting.forEach { note($0) }
+    }
+
     /// The old rates include or lack the traffic of an adapter that was just switched.
     mutating func forgetNetwork() {
-        for index in samples.indices { samples[index].network = nil }
+        for index in samples.indices {
+            samples[index].network = nil
+            samples[index].extremes?.forgetNetwork()
+        }
     }
 
     mutating func forgetDisks() {
-        for index in samples.indices { samples[index].disk = nil }
+        for index in samples.indices {
+            samples[index].disk = nil
+            samples[index].extremes?.forgetDisks()
+        }
     }
 
     /// What the charts show for a range that is not longer than this one. In longer ranges a point is the mean of several samples,

@@ -246,7 +246,7 @@ struct PanelScene {
     /// Areas and lines, interrupted where values are missing.
     func draw(_ series: PanelChart.Series, color: NSColor, width: CGFloat, opacity: CGFloat, base: CGFloat, point: (Int, Double) -> NSPoint) {
         for run in PanelChart.runs(series.shares, isAfterGap: state.history.isAfterGap) {
-            let points = run.compactMap { index in series.shares[index].map { point(index, $0) } }
+            let points = PanelChart.widened(run.compactMap { index in series.shares[index].map { point(index, $0) } })
             guard let first = points.first, let last = points.last else { continue }
             if series.isFilled {
                 canvas.polygon([NSPoint(x: first.x, y: base)] + points + [NSPoint(x: last.x, y: base)], fill: color.withAlphaComponent(opacity))
