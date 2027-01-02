@@ -127,7 +127,7 @@
         <mxCell id="bar" value="Menüleiste und Overlay" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=7;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="out">
           <mxGeometry x="310" y="36" width="330" height="58" as="geometry"/>
         </mxCell>
-        <mxCell id="bar-text" value="NSStatusItem und NSPanel: Anzeige,&#xa;anpinnbarer Leistungsmonitor" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="bar">
+        <mxCell id="bar-text" value="NSStatusItem, NSPanel: Anzeige, Leistungsmonitor,&#xa;Overlay mit eigener Werteauswahl" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="bar">
           <mxGeometry x="0" y="24" width="330" height="28" as="geometry"/>
         </mxCell>
         <mxCell id="repo" value="GitHub-Repo" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#C2570C;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=115;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="del">
@@ -322,7 +322,7 @@
         <mxCell id="wsens" value="Sensoren" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=11;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wapp">
           <mxGeometry x="680" y="166" width="180" height="100" as="geometry"/>
         </mxCell>
-        <mxCell id="wsens-text" value="liest Temperaturen, Lüfter,&#xa;richtet den Dienst ein&#xa;(mit Admin-Abfrage)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wsens">
+        <mxCell id="wsens-text" value="liest Temperaturen, Lüfter,&#xa;FPS, richtet den Dienst ein&#xa;(mit Admin-Abfrage)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wsens">
           <mxGeometry x="0" y="37" width="180" height="45" as="geometry"/>
         </mxCell>
         <mxCell id="wout" value="Ausgabe" style="rounded=1;absoluteArcSize=1;arcSize=16;container=1;collapsible=0;pointerEvents=0;fillColor=#EEF9F1;strokeColor=#15803D;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#15803D;" vertex="1" parent="1">
@@ -343,7 +343,7 @@
         <mxCell id="wtask" value="Taskleiste und Overlay" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#15803D;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=5;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wout">
           <mxGeometry x="310" y="36" width="330" height="58" as="geometry"/>
         </mxCell>
-        <mxCell id="wtask-text" value="Anzeige, anpinnbarer Leistungsmonitor,&#xa;Overlay vor allen Fenstern" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wtask">
+        <mxCell id="wtask-text" value="Anzeige, anpinnbarer Leistungsmonitor,&#xa;Overlay vor allen Fenstern mit eigener Werteauswahl" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wtask">
           <mxGeometry x="0" y="24" width="330" height="28" as="geometry"/>
         </mxCell>
         <mxCell id="wserv" value="NetMet Sensoren (optional, nicht auf Arm)" style="rounded=1;absoluteArcSize=1;arcSize=16;container=1;collapsible=0;pointerEvents=0;fillColor=#EFF5FF;strokeColor=#2563EB;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#2563EB;" vertex="1" parent="1">
@@ -358,7 +358,7 @@
         <mxCell id="wexe" value="NetMetSensors.exe" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wserv">
           <mxGeometry x="240" y="36" width="400" height="62" as="geometry"/>
         </mxCell>
-        <mxCell id="wexe-text" value="misst alle 2 s CPU-Kerne, CPU Package, RAM und Lüfter&#xa;(Windows-Dienst in C#, LibreHardwareMonitorLib)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wexe">
+        <mxCell id="wexe-text" value="Windows-Dienst in C#: CPU, CPU Package, RAM, Lüfter mit&#xa;LibreHardwareMonitorLib; FPS aus Ereignissen von Windows (ETW)" style="text;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" connectable="0" parent="wexe">
           <mxGeometry x="0" y="26" width="400" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="wreg" value="Registry" style="rounded=1;absoluteArcSize=1;arcSize=10;container=1;collapsible=0;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=1.5;align=center;verticalAlign=top;spacingTop=1;fontSize=14;fontStyle=1;html=0;fontFamily=Helvetica;fontColor=#1F2933;" vertex="1" parent="wserv">
@@ -421,7 +421,7 @@
         <mxCell id="e-wreg" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=1;exitY=0.5;entryX=0;entryY=0.5;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="wserv" source="wexe" target="wreg">
           <mxGeometry relative="1" as="geometry"></mxGeometry>
         </mxCell>
-        <mxCell id="e-wread" value="Temperaturen,&#xa;Lüfter,&#xa;Pumpe" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.63889;exitY=0;entryX=0.63889;entryY=1;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wreg" target="wsens">
+        <mxCell id="e-wread" value="Temperaturen,&#xa;Lüfter,&#xa;Pumpe, FPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.63889;exitY=0;entryX=0.63889;entryY=1;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wreg" target="wsens">
           <mxGeometry relative="1" as="geometry"><mxPoint x="8" y="0" as="offset"/></mxGeometry>
         </mxCell>
         <mxCell id="e-wsetup" value="einrichten,&#xa;entfernen" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;endSize=6;startArrow=none;exitX=0.16667;exitY=1;entryX=0.75;entryY=0;align=left;verticalAlign=middle;fontSize=12;html=0;fontFamily=Helvetica;fontColor=#1F2933;" edge="1" parent="1" source="wsens" target="wexe">

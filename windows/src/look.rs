@@ -414,7 +414,7 @@ impl Choice for VideoMemoryUnit {
         &[(Self::Gigabytes, "gigabytes", "GB"), (Self::Percent, "percent", "Prozent")];
 }
 
-/// What the taskbar shows.
+/// What the taskbar and the overlay show.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Section {
     Network,
@@ -429,10 +429,11 @@ pub enum Section {
     MemoryTemperature,
     Fans,
     Power,
+    FrameRate,
 }
 
 impl Section {
-    pub const ALL: [(Self, &'static str, &'static str); 12] = [
+    pub const ALL: [(Self, &'static str, &'static str); 13] = [
         (Self::Network, "network", "Bandbreite"),
         (Self::Disk, "disk", "Festplatte"),
         (Self::Cpu, "cpu", "CPU"),
@@ -445,11 +446,17 @@ impl Section {
         (Self::MemoryTemperature, "memoryTemperature", "RAM-Temperatur"),
         (Self::Fans, "fans", "Lüfter"),
         (Self::Power, "power", "Strom in Watt"),
+        (Self::FrameRate, "frameRate", "FPS"),
     ];
 
     /// The others came later. They start switched off, so that an update does not suddenly fill the taskbar.
     fn is_on_by_default(self) -> bool {
         matches!(self, Self::Network | Self::Cpu | Self::Memory | Self::Power)
+    }
+
+    /// Whether the taskbar leaves it out. A program that fills the screen covers it, and only there the frame rate matters.
+    pub fn is_for_overlay_only(self) -> bool {
+        self == Self::FrameRate
     }
 }
 
@@ -478,7 +485,8 @@ impl Look {
         // Only what differs from the default is stored.
         let (hidden, shown) = (List::load(HIDDEN_SECTIONS), List::load(SHOWN_SECTIONS));
         let is_on = |section: Section, name| if section.is_on_by_default() { !hidden.contains(name) } else { shown.contains(name) };
-        let mut sections: Vec<_> = Section::ALL.iter().filter(|section| is_on(section.0, section.1)).map(|section| section.0).collect();
+        let in_taskbar = Section::ALL.iter().filter(|section| !section.0.is_for_overlay_only());
+        let mut sections: Vec<_> = in_taskbar.filter(|section| is_on(section.0, section.1)).map(|section| section.0).collect();
         if sections.is_empty() {
             sections.push(Section::Network);
         }
@@ -504,14 +512,16 @@ impl Look {
         self.sections.contains(&section)
     }
 
-    /// Hides or shows a section. `present` are the sections this device can show; at least
-    /// one of them stays on, or there would be nothing left to click.
-    pub fn toggle(&mut self, section: Section, present: &[Section]) {
+    /// What is visible after this section was switched, None if nothing is left. `present` are the sections this device can show.
+    pub fn sections_with(&self, section: Section, present: &[Section]) -> Option<Vec<Section>> {
         let mut sections: Vec<_> = Section::ALL.iter().map(|section| section.0).collect();
         sections.retain(|other| self.shows(*other) != (*other == section));
-        if !sections.iter().any(|section| present.contains(section)) {
-            return;
-        }
+        sections.iter().any(|section| present.contains(section)).then_some(sections)
+    }
+
+    /// Hides or shows a section. At least one stays on, or there would be nothing left to click.
+    pub fn toggle(&mut self, section: Section, present: &[Section]) {
+        let Some(sections) = self.sections_with(section, present) else { return };
         self.sections = sections;
         for (name, by_default) in [(HIDDEN_SECTIONS, true), (SHOWN_SECTIONS, false)] {
             let changed =
@@ -622,5 +632,8 @@ mod tests {
         // Without a battery, power is on but not shown.
         look.toggle(Section::Network, &[Section::Network, Section::Cpu, Section::Memory]);
         assert!(look.shows(Section::Network));
+        let present = [Section::Network, Section::Cpu];
+        assert_eq!(look.sections_with(Section::Network, &present), None);
+        assert_eq!(look.sections_with(Section::Cpu, &present), Some(vec![Section::Network, Section::Cpu, Section::Power]));
     }
 }

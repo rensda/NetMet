@@ -11,5 +11,6 @@
   <ItemGroup>
     <Compile Include="../Choice.cs" />
     <Compile Include="../Endurance.cs" />
+    <Compile Include="../FrameCounter.cs" />
   </ItemGroup>
 </Project>
