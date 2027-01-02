@@ -1,5 +1,6 @@
-# Installs NetMet on Windows 11, checks that it shows up in the taskbar, survives a restart of the taskbar, updates itself
-# and leaves nothing behind. Meant for CI: it restarts Explorer and removes NetMet and its settings.
+# Installs NetMet on Windows 11, checks that it shows up in the taskbar, also on a second screen, survives a restart of the
+# taskbar, updates itself and leaves nothing behind. Meant for CI: it restarts Explorer, adds a virtual screen for a while
+# and removes NetMet and its settings.
 # Usage: pwsh windows/test.ps1 <NetMet.msi> <folder from scripts/windows-test-update.sh> <folder for screenshots and logs>
 param(
     [Parameter(Mandatory)][string]$Msi,
@@ -170,19 +171,20 @@ function Bounds($window) {
     [Drawing.Rectangle]::FromLTRB($rect.Left, $rect.Top, $rect.Right, $rect.Bottom)
 }
 function Taskbar { [Test.Native]::Taskbar() }
-function Display {
-    $taskbar = Taskbar
+# The one on the second screen.
+function SecondTaskbar { [Test.Native]::FindWindowW('Shell_SecondaryTrayWnd', [IntPtr]::Zero) }
+function Display($taskbar = (Taskbar)) {
     if ($taskbar -eq [IntPtr]::Zero) { return [IntPtr]::Zero } # Otherwise it would search all top-level windows.
     [Test.Native]::FindWindowExW($taskbar, [IntPtr]::Zero, 'NetMetTaskbar', [IntPtr]::Zero)
 }
-function DisplayIsVisible {
-    $window = Display
+function DisplayIsVisible($taskbar = (Taskbar)) {
+    $window = Display $taskbar
     $window -ne [IntPtr]::Zero -and [Test.Native]::IsWindowVisible($window) -and (Bounds $window).Width -gt 0
 }
 # The buttons of the taskbar as screen readers see them.
-function Buttons {
+function Buttons($taskbar = (Taskbar)) {
     $button = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
-    $found = [Windows.Automation.AutomationElement]::FromHandle((Taskbar)).FindAll('Descendants', $button)
+    $found = [Windows.Automation.AutomationElement]::FromHandle($taskbar).FindAll('Descendants', $button)
     foreach ($element in $found) {
         $rect = $element.Current.BoundingRectangle
         if (-not $rect.IsEmpty) {
@@ -226,11 +228,11 @@ function Screenshot($name) {
     $image.Dispose()
     Show $path
 }
-function TaskbarScreenshot($name) {
-    $bar = Bounds (Taskbar)
+function TaskbarScreenshot($name, $taskbar = (Taskbar)) {
+    $bar = Bounds $taskbar
     $width = [Math]::Min(600, $bar.Width)
     # NetMet moves to the left if there is no room next to the clock.
-    $left = [Math]::Max($bar.Left, [Math]::Min($bar.Right - $width, (Bounds (Display)).Left - 20))
+    $left = [Math]::Max($bar.Left, [Math]::Min($bar.Right - $width, (Bounds (Display $taskbar)).Left - 20))
     $part = Capture ([Drawing.Rectangle]::new($left, $bar.Top, $width, $bar.Height))
     $large = New-Object Drawing.Bitmap (2 * $part.Width), (2 * $part.Height)
     $graphics = [Drawing.Graphics]::FromImage($large)
@@ -274,10 +276,10 @@ function ClosePanel {
     WaitFor 'Escape closes the panel' 5 { -not (PanelIsOpen) }
 }
 # With real clicks, because Windows brings a window to the front only after those.
-function OpenPanel($page) {
+function OpenPanel($page, $taskbar) {
     # The way from window to window to the taskbar can end early while another window closes.
     WaitFor 'There is a display to click on' 5 {
-        $script:displayPlace = Bounds (Display)
+        $script:displayPlace = Bounds (Display ($taskbar ?? (Taskbar)))
         $script:displayPlace.Width -gt 0
     }
     $place = $script:displayPlace
@@ -292,7 +294,7 @@ function PanelScreenshot($name) {
     Start-Sleep -Milliseconds 700
     $place = Bounds (Panel)
     $place.Inflate(12, 12)
-    $place.Intersect([Windows.Forms.Screen]::PrimaryScreen.Bounds)
+    $place.Intersect([Windows.Forms.SystemInformation]::VirtualScreen)
     $image = Capture $place
     $image.Save("$Output\$name.png", [Drawing.Imaging.ImageFormat]::Png)
     $image.Dispose()
@@ -1083,6 +1085,53 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     Assert ((Get-Process NetMet).Id -eq $id) 'NetMet kept running'
     Stop-Process -Id $cover.Id -Force
 
+    Step 'Second screen'
+    # The program in front of everything has just been closed, see OpenPanel.
+    WaitFor 'The display on the main screen can be found' 10 {
+        $script:mainPlace = Bounds (Display)
+        $script:mainPlace.Height -gt 0
+    }
+    & pwsh -NoProfile -File "$PSScriptRoot\second-screen.ps1" "$env:TEMP\NetMet screen"
+    Assert ($LASTEXITCODE -eq 0) 'There is a second screen'
+    WaitFor 'The second screen has a taskbar' 30 { (SecondTaskbar) -ne [IntPtr]::Zero }
+    WaitFor 'NetMet is visible in the taskbar of the second screen' 30 { DisplayIsVisible (SecondTaskbar) }
+    WaitFor 'The display on the second screen covers no buttons and is left of the clock' 30 {
+        try { $script:buttons = @(Buttons (SecondTaskbar)) } catch { Write-Host $_; return $false }
+        $script:display = Bounds (Display (SecondTaskbar))
+        $clock = @($buttons | Where-Object Class -like 'SystemTray.*')
+        $buttons.Count -gt 2 -and $clock -and $display.Right -le ($clock.Left | Measure-Object -Minimum).Minimum -and
+            -not ($buttons | Where-Object { $_.Left -lt $display.Right -and $_.Right -gt $display.Left })
+    }
+    $second = Bounds (SecondTaskbar)
+    Write-Host "Display: $display, taskbar: $second"
+    $buttons | Format-Table | Out-String | Write-Host
+    TaskbarScreenshot taskbar-second-screen (SecondTaskbar)
+    Assert $second.Contains($display) 'The display lies inside the second taskbar'
+    Assert ($display.Height -gt $mainPlace.Height) "It follows the larger scale of the second screen ($($display.Height) instead of $($mainPlace.Height) pixels)"
+    Assert (DisplayIsVisible) 'NetMet is still visible on the main screen'
+    Assert ([Math]::Abs((Bounds (Display)).Height - $mainPlace.Height) -le 1) 'The display on the main screen keeps its size'
+    $image = Capture $display
+    $colors = @(foreach ($x in 0..($image.Width - 1)) { foreach ($y in 0..($image.Height - 1)) { $image.GetPixel($x, $y).ToArgb() } }) | Sort-Object -Unique
+    $image.Dispose()
+    Assert ($colors.Count -gt 20) "The display can be seen on the second screen ($($colors.Count) colors)"
+    OpenPanel $null (SecondTaskbar)
+    $window = Bounds (Panel)
+    Write-Host "Panel: $window"
+    Assert ($window.Left -ge $second.Left -and $window.Right -le $second.Right -and $window.Bottom -le $second.Top) 'The panel opens above the display on the second screen'
+    PanelScreenshot panel-second-screen
+    ClosePanel
+    $place = Bounds (Display (SecondTaskbar))
+    [Test.Native]::Drag($place.Left + 30, $place.Top + [int]($place.Height / 2), $place.Width - 40, 0)
+    WaitFor 'Dragging works on the second screen' 5 { (Value $settings segmentOrder) -and @(Value $settings segmentOrder)[0] -ne 'network' }
+    TaskbarScreenshot taskbar-second-screen-reordered (SecondTaskbar)
+    TaskbarScreenshot taskbar-main-reordered
+    Assert (-not (PanelIsOpen)) 'Dragging does not open the panel'
+    OpenPanel page:system
+    ClickItem reset-order
+    WaitFor 'The standard order is back' 5 { $null -eq (Value $settings segmentOrder) }
+    ClosePanel
+    Assert ((Get-Process NetMet).Id -eq $id) 'NetMet kept running'
+
     Step 'Restart of the taskbar'
     $old = Taskbar
     Get-Process explorer | Stop-Process -Force
@@ -1093,9 +1142,15 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     }
     WaitFor 'There is a new taskbar' 60 { (Taskbar) -ne [IntPtr]::Zero -and (Taskbar) -ne $old }
     WaitFor 'NetMet is back in the new taskbar' 60 { DisplayIsVisible }
+    WaitFor 'NetMet is back on the second screen' 60 { (SecondTaskbar) -ne [IntPtr]::Zero -and (DisplayIsVisible (SecondTaskbar)) }
     Assert ((Get-Process NetMet).Id -eq $id) 'NetMet kept running'
     Start-Sleep 5
     TaskbarScreenshot taskbar-after-restart
+    & pnputil.exe /remove-device (Get-PnpDevice -Class Display | Where-Object InstanceId -like 'ROOT\DISPLAY\*').InstanceId | Write-Host
+    WaitFor 'The second screen is gone' 30 { -not [Test.Native]::IsWindowVisible((SecondTaskbar)) }
+    Start-Sleep 3
+    Assert (DisplayIsVisible) 'NetMet stays visible on the main screen'
+    Assert ((Get-Process NetMet).Id -eq $id) 'NetMet kept running without the second screen'
 
     Step 'Uninstall'
     Uninstall uninstall

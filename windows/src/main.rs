@@ -39,7 +39,7 @@ use look::{
 use measure::{BandwidthUnit, CoreMeter, CpuMeter, Formatter, Power, RateHistory, RateMeter, TemperatureUnit};
 use overlay::Overlay;
 use panel::Panel;
-use segments::{Drag, Order, Slot};
+use segments::{Drag, Order};
 use shortcut::Hotkey;
 use std::cell::RefCell;
 use std::time::Instant;
@@ -80,8 +80,9 @@ struct App {
     window: HWND,
     artist: Artist,
     formatter: Formatter,
-    taskbar: Option<Taskbar>,
-    hook: HWINEVENTHOOK,
+    /// One for each screen with a taskbar, the main screen first.
+    taskbars: Vec<Taskbar>,
+    hooks: Vec<HWINEVENTHOOK>,
     look: Look,
     overlay: Overlay,
     /// Switches the overlay.
@@ -126,9 +127,8 @@ struct App {
     packs: Vec<measure::Pack>,
     last_battery_reading: f64,
     panel: Option<Panel>,
-    /// Where the groups in the taskbar are.
-    slots: Vec<Slot>,
-    drag: Option<Drag>,
+    /// With the window in the taskbar where it began.
+    drag: Option<(HWND, Drag)>,
 }
 
 /// What the user can do in the panel.
@@ -219,8 +219,8 @@ fn main() -> Result<()> {
             window,
             artist: Artist::new()?,
             formatter: Formatter { decimal: decimal_separator() },
-            taskbar: None,
-            hook: HWINEVENTHOOK::default(),
+            taskbars: Vec::new(),
+            hooks: Vec::new(),
             look: Look::load(),
             overlay: Overlay::load(),
             hotkey: Hotkey::load(window),
@@ -272,7 +272,6 @@ fn main() -> Result<()> {
             packs: Vec::new(),
             last_battery_reading: f64::MIN,
             panel: None,
-            slots: Vec::new(),
             drag: None,
         };
         app.measure();
@@ -305,12 +304,16 @@ unsafe extern "system" fn main_procedure(window: HWND, message: u32, wparam: WPA
                 app.measure();
             });
         }
-        OPEN_PANEL => panel::open(display_area()),
+        OPEN_PANEL => panel::open(display_area(None)),
         WM_HOTKEY => {
             with_app(|app| app.perform(Action::Overlay));
         }
         BUTTONS_MOVED => {
-            with_app(App::draw);
+            with_app(|app| {
+                // They can belong to a new taskbar.
+                app.join_taskbars();
+                app.draw();
+            });
         }
         // A plugged in cable shows at once, even at a slow refresh rate.
         WM_POWERBROADCAST if wparam.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
@@ -325,6 +328,7 @@ unsafe extern "system" fn main_procedure(window: HWND, message: u32, wparam: WPA
             with_app(|app| {
                 app.dark = taskbar_is_dark();
                 app.formatter.decimal = decimal_separator();
+                app.join_taskbars();
                 app.draw();
                 app.look_for_panel();
                 app.draw_panel();
@@ -355,7 +359,8 @@ unsafe extern "system" fn taskbar_procedure(window: HWND, message: u32, wparam: 
         WM_LBUTTONDOWN => {
             with_app(|app| {
                 app.note_click();
-                app.drag = Drag::new(&app.slots, mouse_x(lparam), &app.look.order);
+                let slots = app.taskbars.iter().find(|taskbar| taskbar.window == window).map(|taskbar| &taskbar.slots);
+                app.drag = slots.and_then(|slots| Drag::new(slots, mouse_x(lparam), &app.look.order)).map(|drag| (window, drag));
             });
             // Keeps the mouse messages coming when it leaves the display.
             // SAFETY: The window belongs to this thread.
@@ -371,7 +376,7 @@ unsafe extern "system" fn taskbar_procedure(window: HWND, message: u32, wparam: 
             // SAFETY: Plain call. It sends WM_CAPTURECHANGED, which finds no drag any more.
             let _ = unsafe { ReleaseCapture() };
             if !was_dragged {
-                panel::toggle(display_area());
+                panel::toggle(display_area(Some(window)));
             }
             return LRESULT(0);
         }
@@ -385,7 +390,7 @@ unsafe extern "system" fn taskbar_procedure(window: HWND, message: u32, wparam: 
             return LRESULT(0);
         }
         WM_RBUTTONUP => {
-            panel::toggle(display_area());
+            panel::toggle(display_area(Some(window)));
             return LRESULT(0);
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
@@ -395,9 +400,11 @@ unsafe extern "system" fn taskbar_procedure(window: HWND, message: u32, wparam: 
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
 }
 
-/// Where the display is on the screen, over the whole height of the taskbar. None without a taskbar.
-fn display_area() -> Option<RECT> {
-    with_app(|app| app.taskbar.as_ref().and_then(Taskbar::area)).flatten()
+/// Where the display with this window is on the screen, over the whole height of the taskbar. Without a window, it is the
+/// one on the main screen. None without a taskbar.
+fn display_area(window: Option<HWND>) -> Option<RECT> {
+    with_app(|app| app.taskbars.iter().find(|taskbar| window.is_none_or(|window| taskbar.window == window)).and_then(Taskbar::area))
+        .flatten()
 }
 
 /// Relative to the window. Negative to the left of it.
@@ -409,9 +416,7 @@ fn mouse_x(lparam: LPARAM) -> i32 {
 unsafe extern "system" fn taskbar_moved(_: HWINEVENTHOOK, _: u32, window: HWND, object: i32, _: i32, _: u32, _: u32) {
     if object == OBJID_WINDOW.0 {
         with_app(|app| {
-            if let Some(taskbar) = &app.taskbar
-                && window != taskbar.window
-            {
+            if app.taskbars.iter().all(|taskbar| taskbar.window != window) {
                 app.draw();
             }
         });
@@ -485,6 +490,7 @@ impl App {
         self.find_fans();
         self.readings.remember_loads();
         self.remember(time, cores);
+        self.join_taskbars();
         self.draw();
         self.look_for_panel();
         self.draw_panel();
@@ -593,10 +599,17 @@ impl App {
 
     fn draw(&mut self) {
         self.draw_overlay();
-        if !self.taskbar.as_ref().is_some_and(Taskbar::is_alive) {
-            self.join_taskbar();
+        if self.taskbars.is_empty() || !self.taskbars.iter().all(Taskbar::is_alive) {
+            self.join_taskbars();
         }
-        let Some(taskbar) = &self.taskbar else { return };
+        for index in 0..self.taskbars.len() {
+            self.draw_display(index);
+        }
+    }
+
+    /// Every screen can have its own scale, and its taskbar its own buttons.
+    fn draw_display(&mut self, index: usize) {
+        let taskbar = &mut self.taskbars[index];
         let Some(scale) = taskbar.scale() else { return taskbar.hide() };
         let mut display = |solid| {
             let draw = |artist: &Artist| artist.display(&self.readings, &self.look, &self.formatter, scale, self.dark, solid);
@@ -611,25 +624,27 @@ impl App {
         if covers_buttons && let Ok(solid) = display(true) {
             image = solid;
         }
-        if let Some(drag) = &self.drag {
+        if let Some((_, drag)) = &self.drag {
             drag.highlight(&mut image);
         }
         if taskbar.show(&mut image, x).is_ok() {
-            self.slots = std::mem::take(&mut image.slots);
+            taskbar.slots = std::mem::take(&mut image.slots);
         }
     }
 
     fn follow_mouse(&mut self, x: i32) {
         // SAFETY: Plain call. It returns 0 if it fails.
         let threshold = unsafe { GetSystemMetrics(SM_CXDRAG) }.max(4);
-        if self.drag.as_mut().is_some_and(|drag| drag.follow(x, &self.slots, &mut self.look.order, threshold)) {
+        let Some((window, drag)) = &mut self.drag else { return };
+        let Some(taskbar) = self.taskbars.iter().find(|taskbar| taskbar.window == *window) else { return };
+        if drag.follow(x, &taskbar.slots, &mut self.look.order, threshold) {
             self.draw();
         }
     }
 
     /// The mouse button is up. Returns false if it was just a click.
     fn drop_segment(&mut self) -> bool {
-        let Some(drag) = self.drag.take().filter(Drag::has_moved) else { return false };
+        let Some((_, drag)) = self.drag.take().filter(|(_, drag)| drag.has_moved()) else { return false };
         if self.look.order != drag.before {
             self.look.order.save();
         }
@@ -639,30 +654,56 @@ impl App {
     }
 
     fn cancel_drag(&mut self) {
-        if let Some(drag) = self.drag.take() {
+        if let Some((_, drag)) = self.drag.take() {
             self.look.order = drag.before;
             self.draw();
             self.draw_panel();
         }
     }
 
-    /// At start, and again after the Explorer has been restarted.
-    fn join_taskbar(&mut self) {
+    /// Adds the display to every taskbar that lacks it: at start, after the Explorer has been restarted, and when a screen
+    /// has been connected.
+    fn join_taskbars(&mut self) {
+        let bars = taskbar::find_bars();
+        let before = self.taskbars.len();
+        // One that is only missing among the found ones stays.
+        self.taskbars.retain(Taskbar::is_alive);
+        let mut has_changed = self.taskbars.len() != before;
+        for bar in &bars {
+            if self.taskbars.iter().all(|taskbar| taskbar.bar != *bar)
+                && let Ok(taskbar) = Taskbar::new(*bar)
+            {
+                self.taskbars.push(taskbar);
+                has_changed = true;
+            }
+        }
+        if !has_changed {
+            return;
+        }
+        self.taskbars.sort_by_key(|taskbar| bars.iter().position(|bar| *bar == taskbar.bar).unwrap_or(usize::MAX));
         // The old window took the mouse with it.
-        if let Some(drag) = self.drag.take() {
+        if let Some((_, drag)) = self.drag.take_if(|(window, _)| self.taskbars.iter().all(|taskbar| taskbar.window != *window)) {
             self.look.order = drag.before;
         }
-        self.taskbar = Taskbar::new().ok();
+        self.watch_taskbars();
+    }
+
+    fn watch_taskbars(&mut self) {
         // SAFETY: The callback matches the expected type and only runs in this thread's message loop.
         unsafe {
-            if !self.hook.is_invalid() {
-                let _ = UnhookWinEvent(self.hook);
-                self.hook = HWINEVENTHOOK::default();
+            for hook in self.hooks.drain(..) {
+                let _ = UnhookWinEvent(hook);
             }
-            if let Some(taskbar) = &self.taskbar {
+            let mut threads = Vec::new();
+            for taskbar in &self.taskbars {
                 let mut process = 0;
                 let thread = GetWindowThreadProcessId(taskbar.bar, Some(&mut process));
-                self.hook = SetWinEventHook(
+                // Several taskbars can share a thread.
+                if thread == 0 || threads.contains(&thread) {
+                    continue;
+                }
+                threads.push(thread);
+                let hook = SetWinEventHook(
                     EVENT_OBJECT_LOCATIONCHANGE,
                     EVENT_OBJECT_LOCATIONCHANGE,
                     None,
@@ -671,6 +712,9 @@ impl App {
                     thread,
                     WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
                 );
+                if !hook.is_invalid() {
+                    self.hooks.push(hook);
+                }
             }
         }
     }
