@@ -1167,15 +1167,20 @@ $form = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; StartPosition = 'Manual
     $second = Bounds (SecondTaskbar)
     Write-Host "Display: $display, taskbar: $second"
     $buttons | Format-Table | Out-String | Write-Host
-    TaskbarScreenshot taskbar-second-screen (SecondTaskbar)
     Assert $second.Contains($display) 'The display lies inside the second taskbar'
     Assert ($display.Height -gt $mainPlace.Height) "It follows the larger scale of the second screen ($($display.Height) instead of $($mainPlace.Height) pixels)"
     Assert (DisplayIsVisible) 'NetMet is still visible on the main screen'
     Assert ([Math]::Abs((Bounds (Display)).Height - $mainPlace.Height) -le 1) 'The display on the main screen keeps its size'
-    $image = Capture $display
-    $colors = @(foreach ($x in 0..($image.Width - 1)) { foreach ($y in 0..($image.Height - 1)) { $image.GetPixel($x, $y).ToArgb() } }) | Sort-Object -Unique
-    $image.Dispose()
-    Assert ($colors.Count -gt 20) "The display can be seen on the second screen ($($colors.Count) colors)"
+    # A new screen stays black for a moment, with the whole taskbar on it.
+    WaitFor 'The display can be seen on the second screen' 20 {
+        $image = Capture (Bounds (Display (SecondTaskbar)))
+        $colors = [Collections.Generic.HashSet[int]]::new()
+        foreach ($x in 0..($image.Width - 1)) { foreach ($y in 0..($image.Height - 1)) { [void]$colors.Add($image.GetPixel($x, $y).ToArgb()) } }
+        $image.Dispose()
+        Write-Host "$($colors.Count) colors"
+        $colors.Count -gt 20
+    }
+    TaskbarScreenshot taskbar-second-screen (SecondTaskbar)
     OpenPanel $null (SecondTaskbar)
     $window = Bounds (Panel)
     Write-Host "Panel: $window"
