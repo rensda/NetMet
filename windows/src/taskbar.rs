@@ -1,9 +1,10 @@
-//! The window inside the Windows taskbar. Windows 11 offers no official way to add one,
-//! so it becomes a child of the taskbar's window, next to the notification area if there is room.
+//! The windows inside the Windows taskbars, one on each screen that has a taskbar. Windows 11 offers no official way to
+//! add one, so it becomes a child of the taskbar's window, next to the notification area if there is room.
 
 use crate::draw::{HEIGHT, Image};
+use crate::segments::Slot;
 use crate::space;
-use windows::Win32::Foundation::{COLORREF, ERROR_NOT_FOUND, HWND, POINT, RECT, SIZE};
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -15,14 +16,15 @@ pub const CLASS: PCWSTR = w!("NetMetTaskbar");
 pub struct Taskbar {
     pub bar: HWND,
     pub window: HWND,
+    /// Where the groups of the display are. They differ if the screens have different scales.
+    pub slots: Vec<Slot>,
 }
 
 impl Taskbar {
-    /// Fails while the Explorer is not running.
-    pub fn new() -> Result<Self> {
+    /// Fails if the Explorer has just removed this taskbar.
+    pub fn new(bar: HWND) -> Result<Self> {
         // SAFETY: Plain calls with valid arguments. The class is registered at start.
         unsafe {
-            let bar = find_bar()?;
             let window = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                 CLASS,
@@ -37,11 +39,11 @@ impl Taskbar {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
-            Ok(Self { bar, window })
+            Ok(Self { bar, window, slots: Vec::new() })
         }
     }
 
-    /// False once the Explorer has quit, which takes the window with it.
+    /// False once the Explorer has quit or the screen is gone, which takes the window with it.
     pub fn is_alive(&self) -> bool {
         // SAFETY: Both calls accept windows that are gone.
         unsafe { IsWindow(Some(self.window)).as_bool() && GetAncestor(self.window, GA_PARENT) == self.bar }
@@ -84,7 +86,7 @@ impl Taskbar {
     /// Where a display of `width` pixels goes, and whether it has to cover buttons there.
     pub fn find_place(&self, width: i32) -> Option<(i32, bool)> {
         let bar = rect(self.bar)?;
-        let buttons = space::known_buttons();
+        let buttons = space::known_buttons(self.bar);
         let end = self
             .child(w!("TrayNotifyWnd"))
             .filter(|tray| tray.right > tray.left)
@@ -92,8 +94,7 @@ impl Taskbar {
             // Should Windows no longer have this window, go by the buttons in the notification area.
             .or_else(|| buttons.iter().filter(|button| button.in_tray).map(|button| button.left).min())
             .filter(|end| *end > bar.left)
-            // Until they are known, leave the usual space for the icons and the clock.
-            .map_or(bar.right - bar.left - 6 * (bar.bottom - bar.top), |end| end - bar.left);
+            .map_or_else(|| space::usual_end(bar.right - bar.left, bar.bottom - bar.top, !buttons.is_empty()), |end| end - bar.left);
         let buttons: Vec<_> = buttons.iter().map(|button| (button.left - bar.left, button.right - bar.left)).collect();
         Some(match space::free_place(&buttons, end, width) {
             Some(x) => (x, false),
@@ -147,33 +148,45 @@ impl Drop for Taskbar {
     }
 }
 
-/// The window of the taskbar on the main screen. Fails while the Explorer is not running or still starting.
-pub fn find_bar() -> Result<HWND> {
-    const CLASS: PCWSTR = w!("Shell_TrayWnd");
+/// The windows of all taskbars, with the one on the main screen first. Empty while the Explorer is not running or still starting.
+pub fn find_bars() -> Vec<HWND> {
+    const MAIN: PCWSTR = w!("Shell_TrayWnd");
+    /// On every other screen, if Windows is set to show the taskbar there.
+    const OTHER: PCWSTR = w!("Shell_SecondaryTrayWnd");
+    let (mut main, mut others) = (Vec::new(), Vec::new());
     // SAFETY: Plain calls that accept windows that are gone.
     unsafe {
-        // Any program can name a window like the taskbar. The real one belongs to the process that shows the desktop.
+        // Any program can name a window like the taskbar. The real ones belong to the process that shows the desktop.
         let shell = process(GetShellWindow());
-        let is_bar = |window| shell != 0 && process(window) == shell;
-        let mut previous = None;
-        while let Ok(window) = FindWindowExW(None, previous, CLASS, None) {
-            if is_bar(window) {
-                return Ok(window);
+        let add = |bars: &mut Vec<HWND>, window| {
+            if shell != 0 && process(window) == shell && !bars.contains(&window) {
+                bars.push(window);
             }
-            previous = Some(window);
+        };
+        for (class, bars) in [(MAIN, &mut main), (OTHER, &mut others)] {
+            let mut previous = None;
+            while let Ok(window) = FindWindowExW(None, previous, class, None) {
+                add(bars, window);
+                previous = Some(window);
+            }
         }
-        // While the start menu is open, FindWindowEx can miss the taskbar. Going from window to window does not.
+        // While the start menu is open, FindWindowEx can miss a taskbar. Going from window to window does not.
         let mut next = GetWindow(GetDesktopWindow(), GW_CHILD);
         while let Ok(window) = next {
             let mut name = [0; 32];
             let length = GetClassNameW(window, &mut name) as usize;
-            if name[..length] == *CLASS.as_wide() && is_bar(window) {
-                return Ok(window);
+            if name[..length] == *MAIN.as_wide() {
+                add(&mut main, window);
+            } else if name[..length] == *OTHER.as_wide() {
+                add(&mut others, window);
             }
             next = GetWindow(window, GW_HWNDNEXT);
         }
-        Err(ERROR_NOT_FOUND.into())
     }
+    // The Explorer has one main taskbar.
+    main.truncate(1);
+    main.append(&mut others);
+    main
 }
 
 /// The process that a window belongs to. 0 if there is no such window.
