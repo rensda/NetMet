@@ -6,7 +6,7 @@ enum PanelDevice: String, CaseIterable {
     case network, disk, cpu, gpu, memory, cooling, power
 
     var title: String {
-        switch self {
+        let title: String = switch self {
         case .network: "Netzwerk"
         case .disk: "Festplatte"
         case .cpu: "CPU"
@@ -15,6 +15,7 @@ enum PanelDevice: String, CaseIterable {
         case .cooling: "Kühlung"
         case .power: "Strom"
         }
+        return tr(title)
     }
 
     var icon: Icon {
@@ -47,12 +48,13 @@ enum PanelPage: String, CaseIterable {
     case look, units, overlay, system
 
     var title: String {
-        switch self {
+        let title: String = switch self {
         case .look: "Aussehen"
         case .units: "Einheiten"
         case .overlay: "Overlay"
         case .system: "System"
         }
+        return tr(title)
     }
 
     var icon: PanelIcon {
@@ -79,11 +81,12 @@ enum PanelList: String {
 
     /// For VoiceOver.
     var name: String {
-        switch self {
+        let name: String = switch self {
         case .timeRange: "Zeitraum"
         case .refreshRate: "Aktualisierung"
         case .bandwidthUnit: "Einheit"
         }
+        return tr(name)
     }
 
     var width: CGFloat { self == .timeRange ? 160 : 304 }
@@ -95,6 +98,7 @@ enum PanelChoice: Equatable {
     case font(FontStyle), size(FontSize), weight(FontWeight)
     case bandwidthUnit(BandwidthUnit), temperatureUnit(TemperatureUnit), videoMemoryUnit(VideoMemoryUnit), refreshRate(RefreshRate), timeRange(TimeRange)
     case cpuView(CPUView), networkView(NetworkView), diskView(DiskView)
+    case language(LanguageChoice)
 
     private var value: any MenuChoice {
         switch self {
@@ -114,10 +118,12 @@ enum PanelChoice: Equatable {
         case .cpuView(let value): value
         case .networkView(let value): value
         case .diskView(let value): value
+        case .language(let value): value
         }
     }
 
-    var title: String { value.title }
+    /// In the language of NetMet.
+    var title: String { tr(value.title) }
 
     /// Without the addition in parentheses, which the panel shows in gray or leaves out.
     var name: String { title.components(separatedBy: " (").first ?? title }
@@ -175,6 +181,7 @@ struct PanelSettings: Equatable {
     var cpuView = CPUView.current
     var networkView = NetworkView.current
     var diskView = DiskView.current
+    var language = LanguageChoice.current
     var sections = Section.visible()
     var fans = FanSettings(defaults: .standard)
 
@@ -197,6 +204,7 @@ struct PanelSettings: Equatable {
         case .cpuView(let value): value == cpuView
         case .networkView(let value): value == networkView
         case .diskView(let value): value == diskView
+        case .language(let value): value == language
         }
     }
 }
@@ -261,7 +269,7 @@ struct PanelValue: Equatable {
     }
 
     var isMissing: Bool { self == .missing }
-    var text: String { isMissing ? "kein Messwert" : unit.isEmpty ? number : "\(number) \(unit)" }
+    var text: String { isMissing ? tr("kein Messwert") : unit.isEmpty ? number : "\(number) \(unit)" }
 }
 
 /// Everything that the panel shows, and how.
@@ -473,6 +481,7 @@ extension PanelState {
 
     /// A line in the column with the current values.
     struct Line: Equatable {
+        /// In German, because the ID of the line must not depend on the language.
         var name: String
         /// Nil if the name says it all.
         var value: PanelValue?
@@ -501,14 +510,14 @@ extension PanelState {
             if reported.contains(.videoMemory) {
                 let memory = readings.gpu?.memory
                 // Apple Silicon shares the memory between CPU and GPU.
-                let total = settings.videoMemoryUnit == .gigabytes ? memory.map { "von \(size($0.total))" } : nil
+                let total = settings.videoMemoryUnit == .gigabytes ? memory.map { tr("von {}", size($0.total)) } : nil
                 lines.append(Line(name: "VRAM", value: videoMemory(share: memory?.share), addition: total))
             }
             return lines
         case .memory:
             let memory = readings.memory
             return [Line(name: "Auslastung", value: percent(memory?.share)),
-                    Line(name: "Belegt", value: gigabytes(memory.map { Double($0.used) }), addition: memory.map { "von \(size($0.total))" }),
+                    Line(name: "Belegt", value: gigabytes(memory.map { Double($0.used) }), addition: memory.map { tr("von {}", size($0.total)) }),
                     Line(name: "Frei", value: gigabytes(memory.map { Double($0.total) - Double($0.used) }))]
         case .cooling:
             // They are next to their curves.
@@ -517,7 +526,7 @@ extension PanelState {
             let power = readings.power
             var lines = [Line(name: "Verbrauch", value: watts(power?.system))]
             guard let power, power.isConnected else { return lines }
-            lines.append(Line(name: "Netzteil", value: watts(power.input), addition: power.adapterRating.map { "von \($0) W" }))
+            lines.append(Line(name: "Netzteil", value: watts(power.input), addition: power.adapterRating.map { tr("von {} W", $0) }))
             if let battery = power.battery {
                 lines.append(battery > 0.05 ? Line(name: "Akku lädt mit", value: watts(battery))
                     : battery < -0.05 ? Line(name: "Akku gibt ab", value: watts(-battery)) : Line(name: "Akku lädt nicht"))
@@ -531,7 +540,7 @@ extension PanelState {
         guard let battery = readings.power?.condition else { return [] }
         /// Hours and minutes, such as "3:42 Std.".
         func duration(_ minutes: Int?) -> PanelValue {
-            minutes.map { PanelValue(number: String(format: "%d:%02d", $0 / 60, $0 % 60), unit: "Std.") } ?? .missing
+            minutes.map { PanelValue(number: String(format: "%d:%02d", $0 / 60, $0 % 60), unit: tr("Std.")) } ?? .missing
         }
         var lines: [Line] = []
         switch battery.time {
@@ -546,18 +555,22 @@ extension PanelState {
     /// Next to the title of the chart.
     func subtitle(of device: PanelDevice) -> String {
         func names(_ names: [String], many: String) -> String {
-            names.count > 2 ? "\(names.count) \(many)" : names.joined(separator: " und ")
+            switch names.count {
+            case 0, 1: names.first ?? ""
+            case 2: tr("{} und {}", names[0], names[1])
+            default: tr(many, names.count)
+            }
         }
         switch device {
         case .network:
             let on = adapters.filter(\.isOn)
-            guard !on.isEmpty else { return "Kein Netzwerkadapter eingeschaltet" }
+            guard !on.isEmpty else { return tr("Kein Netzwerkadapter eingeschaltet") }
             let connected = on.filter(\.isConnected)
-            return connected.isEmpty ? "Kein Netzwerkadapter verbunden" : names(connected.map(\.name), many: "Netzwerkadapter")
+            return connected.isEmpty ? tr("Kein Netzwerkadapter verbunden") : names(connected.map(\.name), many: "{} Netzwerkadapter")
         case .disk:
-            guard !disks.isEmpty else { return "Keine Festplatte gefunden" }
+            guard !disks.isEmpty else { return tr("Keine Festplatte gefunden") }
             let on = disks.filter(\.isOn)
-            return on.isEmpty ? "Keine Festplatte eingeschaltet" : names(on.map { $0.detail ?? $0.name }, many: "Festplatten")
+            return on.isEmpty ? tr("Keine Festplatte eingeschaltet") : names(on.map { $0.detail ?? $0.name }, many: "{} Festplatten")
         case .cpu:
             return ""
         case .gpu:
@@ -565,9 +578,9 @@ extension PanelState {
         case .memory:
             return readings.memory.map { size($0.total) } ?? ""
         case .cooling:
-            return history.reported.isDisjoint(with: [.cpuTemperature, .gpuTemperature, .driveTemperature]) ? "Drehzahl" : "Temperatur und Drehzahl"
+            return tr(history.reported.isDisjoint(with: [.cpuTemperature, .gpuTemperature, .driveTemperature]) ? "Drehzahl" : "Temperatur und Drehzahl")
         case .power:
-            return readings.power?.system == nil ? "gerade kein Messwert" : "Verbrauch"
+            return tr(readings.power?.system == nil ? "gerade kein Messwert" : "Verbrauch")
         }
     }
 

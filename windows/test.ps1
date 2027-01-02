@@ -370,6 +370,9 @@ try {
     $before = Capture $bar
 
     Step 'Install'
+    # Windows is in English here. The names below are those of the German interface.
+    New-Item $settings -Force | Out-Null
+    Set-ItemProperty $settings language german
     Msiexec install @('/i', "`"$Msi`"")
     WaitFor 'NetMet was started' 30 { Running }
     WaitFor 'NetMet is visible in the taskbar' 60 { DisplayIsVisible }
@@ -482,6 +485,25 @@ try {
         ClosePanel
     }
     UseTheme 0
+
+    Step 'Language'
+    OpenPanel page:system
+    Assert ((Item tab:network).Current.Name -like 'Netzwerk*') "The panel is in German ($((Item tab:network).Current.Name))"
+    ClickItem language:english
+    WaitFor 'NetMet remembers the language' 5 { (Value $settings language) -eq 'english' }
+    WaitFor 'The panel is in English' 5 { (Item tab:network).Current.Name -like 'Network*' -and (Item quit).Current.Name -eq 'Quit NetMet' }
+    PanelScreenshot panel-system-english
+    ClickItem page:looks
+    PanelScreenshot panel-looks-english
+    ClickItem tab:cpu
+    PanelScreenshot panel-cpu-english
+    ClickItem page:system
+    ClickItem language:automatic
+    WaitFor 'NetMet remembers that Windows decides' 5 { (Value $settings language) -eq 'automatic' }
+    WaitFor 'The panel is in the language of Windows' 5 { (Item tab:network).Current.Name -like 'Network*' }
+    ClickItem language:german
+    WaitFor 'The panel is in German again' 5 { (Item tab:network).Current.Name -like 'Netzwerk*' }
+    ClosePanel
 
     Step 'Choice of disks'
     function SystemDisk { Items | Where-Object { $_.Current.AutomationId -like 'disk:*' -and $_.Current.Name -like '*(*C:*)' } | Select-Object -First 1 }

@@ -6,6 +6,7 @@ use super::pages::{Facts, MISSING, PAGE_TOP, device_color, peak, short_name, sma
 use super::scene::*;
 use crate::designs::Device;
 use crate::history::{Excerpt, Sample};
+use crate::language::{fill, tr};
 use crate::links::LinkSample;
 use crate::measure::Formatter;
 use crate::sources::Adapter;
@@ -124,7 +125,7 @@ fn cells(facts: &Facts, adapter: &Adapter, marked: Option<&Sample>) -> Vec<Cell>
             name: "Wiederholt",
             hint: "Anteil der WLAN-Pakete, die mehr als einen Versuch brauchten",
             value: text(shown.as_ref().and_then(LinkSample::repetition).map(share)),
-            detail: wifi.frames.map_or("nicht gemeldet".into(), |frames| format!("↑ {}", count(frames.repeated))),
+            detail: wifi.frames.map_or(tr("nicht gemeldet").into(), |frames| format!("↑ {}", count(frames.repeated))),
             series: series(&LinkSample::repetition, 0.2),
         });
         let signal = match marked {
@@ -155,7 +156,7 @@ fn signal_range(history: &Excerpt, id: &str) -> Option<String> {
     let weakest = signals.iter().copied().reduce(f32::min)?;
     let strongest = signals.iter().copied().reduce(f32::max)?;
     let (weakest, strongest) = (signal_number(weakest.into()), signal_number(strongest.into()));
-    Some(if weakest == strongest { format!("immer {weakest}") } else { format!("{weakest} bis {strongest}") })
+    Some(if weakest == strongest { fill("immer {}", &[&weakest]) } else { fill("{} bis {}", &[&weakest, &strongest]) })
 }
 
 /// A line of small charts for every adapter that counts and is connected.
@@ -167,9 +168,9 @@ pub fn charts(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom:
         facts.adapters.iter().filter(|adapter| adapter.is_connected && !facts.hidden_adapters.contains(&adapter.id)).collect();
     adapters.sort_by_key(|adapter| adapter.name.to_lowercase());
     if adapters.is_empty() {
-        const NOTHING: &str = "Kein Netzwerkadapter verbunden";
-        b.centered(NOTHING, NORMAL, false, area, colors.dim);
-        b.info("no-link", NOTHING, area);
+        let nothing = tr("Kein Netzwerkadapter verbunden");
+        b.centered(nothing, NORMAL, false, area, colors.dim);
+        b.info("no-link", nothing, area);
         return;
     }
     b.scene.plot = Some(area);
@@ -218,7 +219,7 @@ pub fn charts(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom:
             let line = baseline(place.top, LINE, SMALL);
             let left =
                 b.text_to(&cell.value, SMALL, true, (place.right, line), if cell.value == MISSING { colors.dim } else { colors.text });
-            b.text(&fit(cell.name, SMALL, false, left - place.left - 4.0, b.measure), SMALL, false, (place.left, line), colors.dim);
+            b.text(&fit(tr(cell.name), SMALL, false, left - place.left - 4.0, b.measure), SMALL, false, (place.left, line), colors.dim);
             let plot = plot(&place);
             b.frame(plot.area, 0.0, 1.0, colors.grid);
             small_curve(b, history, &plot, &cell.series, device_color(Device::Network, colors), marked);
@@ -226,8 +227,8 @@ pub fn charts(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom:
             b.text(&detail, SMALL, false, (place.left, baseline(place.bottom - LINE + 1.0, LINE, SMALL)), colors.dim);
             let key = format!("link:{id}:{}", cell.key);
             let detail = if cell.detail.is_empty() { String::new() } else { format!(", {}", cell.detail) };
-            let spoken = format!("{}: {}{detail}", cell.name, cell.value);
-            b.info(&key, &spoken, place).hint = Some(cell.hint.into());
+            let spoken = format!("{}: {}{detail}", tr(cell.name), cell.value);
+            b.info(&key, &spoken, place).hint = Some(tr(cell.hint).into());
         }
     }
 
@@ -236,9 +237,9 @@ pub fn charts(b: &mut Builder, facts: &Facts, mouse: Option<(f32, f32)>, bottom:
     b.text(&times[0], SMALL, false, (area.left, line), colors.dim);
     b.text_to(&times[times.len() - 1], SMALL, false, (area.right, line), colors.dim);
     let middle = match marked {
-        Some(sample) => format!("Werte {}", chart::age_text(history.now() - sample.time, history.range, formatter)),
-        None if missing > 0 => format!("{missing} weitere bei größerem Fenster"),
-        None => "↓ ↑ Zählerstand insgesamt".into(),
+        Some(sample) => fill("Werte {}", &[&chart::age_text(history.now() - sample.time, history.range, formatter)]),
+        None if missing > 0 => fill("{} weitere bei größerem Fenster", &[&missing]),
+        None => tr("↓ ↑ Zählerstand insgesamt").into(),
     };
     b.text(&middle, SMALL, false, (area.middle().0 - b.width(&middle, SMALL, false) / 2.0, line), colors.dim);
 }

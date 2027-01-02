@@ -37,10 +37,10 @@ extension PanelScene {
     func views() -> (choices: [(choice: PanelChoice, title: String)], x: CGFloat, widths: [CGFloat], end: CGFloat)? {
         let choices: [(choice: PanelChoice, title: String)]
         switch state.device {
-        case .cpu: choices = CPUView.allCases.map { (choice: PanelChoice.cpuView($0), title: $0.title) }
-        case .network: choices = NetworkView.allCases.map { (choice: PanelChoice.networkView($0), title: $0.title) }
+        case .cpu: choices = CPUView.allCases.map { PanelChoice.cpuView($0) }.map { (choice: $0, title: $0.title) }
+        case .network: choices = NetworkView.allCases.map { PanelChoice.networkView($0) }.map { (choice: $0, title: $0.title) }
         // Without any values there is nothing to choose.
-        case .disk where state.hasHealth: choices = DiskView.allCases.map { (choice: PanelChoice.diskView($0), title: $0.title) }
+        case .disk where state.hasHealth: choices = DiskView.allCases.map { PanelChoice.diskView($0) }.map { (choice: $0, title: $0.title) }
         default: return nil
         }
         let widths = choices.map { (PanelCanvas.width($0.title, PanelFont.smallBold) + 20).rounded(.up) }
@@ -59,7 +59,7 @@ extension PanelScene {
     }
 
     private func driveColumns(in row: NSRect) -> DriveColumns {
-        let warnings = state.readings.drives.compactMap(\.warning)
+        let warnings = state.readings.drives.compactMap(\.warning).map { tr($0) }
         let names = state.disks.map { PanelCanvas.width($0.name, PanelFont.text) } + warnings.map { PanelCanvas.width($0, PanelFont.small) }
         // Long names do not take the space of the curves.
         let width = min(max((names.max() ?? 0).rounded(.up) + 2, 130), min(280, (row.width * 0.27).rounded()))
@@ -82,16 +82,16 @@ extension PanelScene {
 
         let baseline = PanelFont.baseline(PanelFont.small, top: places.caption.minY - 2, height: 16)
         let scale = state.settings.temperatureUnit == .celsius ? "0 bis 100 °C" : "32 bis 212 °F"
-        canvas.text(scale, x: columns.chart.lowerBound, baseline: baseline, PanelFont.small, PanelColor.dim)
+        canvas.text(tr(scale), x: columns.chart.lowerBound, baseline: baseline, PanelFont.small, PanelColor.dim)
         for (title, right) in [("Temperatur", columns.temperature), ("Verschleiß", columns.wear), ("Geschrieben", columns.written)] {
-            canvas.text(title, x: right, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right)
+            canvas.text(tr(title), x: right, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right)
         }
         for (index, (disk, row)) in zip(state.disks, places.rows).enumerated() {
             if index > 0 { canvas.fill(NSRect(x: row.minX, y: row.minY, width: row.width, height: 1), PanelColor.divider) }
             drive(disk, index, row, columns, chart: charts[index], hasDetail: places.hasDetail, mark: mark)
         }
         if let rest = places.rest {
-            let text = "\(state.disks.count - places.rows.count) weitere…"
+            let text = tr("{} weitere…", state.disks.count - places.rows.count)
             canvas.text(text, x: columns.name.lowerBound, baseline: PanelFont.baseline(PanelFont.small, top: rest.minY, height: rest.height), PanelFont.small, PanelColor.dim)
             canvas.add(PanelItem(id: "health.rest", role: .text, frame: rest, label: text))
         }
@@ -108,12 +108,13 @@ extension PanelScene {
         canvas.icon(.disk, NSRect(x: row.minX, y: middle - 8, width: 16, height: 16), PanelColor.device(.disk))
 
         // A warning of the drive is more important than its volumes. Without a second line only the color tells of it.
-        let detail = health?.warning ?? disk.detail
-        let detailColor = health?.warning == nil ? PanelColor.dim : PanelColor.warm
+        let warning = health?.warning.map { tr($0) }
+        let detail = warning ?? disk.detail
+        let detailColor = warning == nil ? PanelColor.dim : PanelColor.warm
         let limit = columns.name.upperBound - columns.name.lowerBound
         let showsDetail = hasDetail && detail != nil
         canvas.text(disk.name, x: columns.name.lowerBound, baseline: PanelFont.baseline(PanelFont.text, top: middle - (showsDetail ? 17 : 9), height: 18), PanelFont.text,
-                    hasDetail || health?.warning == nil ? PanelColor.text : PanelColor.warm, limit: limit)
+                    hasDetail || warning == nil ? PanelColor.text : PanelColor.warm, limit: limit)
         if showsDetail, let detail {
             canvas.text(detail, x: columns.name.lowerBound, baseline: PanelFont.baseline(PanelFont.small, top: middle + 1, height: 16), PanelFont.small, detailColor, limit: limit)
         }
@@ -134,9 +135,9 @@ extension PanelScene {
             canvas.text(value.number, x: end, baseline: baseline, PanelFont.bold, value.isMissing ? PanelColor.dim : PanelColor.text(value.heat), align: .right)
         }
 
-        let spoken = [health?.warning, "Temperatur \(temperature.text)", "Verschleiß \(wear.text)", "geschrieben \(written.text)"].compactMap { $0 }
+        let spoken = [warning, tr("Temperatur {}", temperature.text), tr("Verschleiß {}", wear.text), tr("geschrieben {}", written.text)].compactMap { $0 }
         let isShortened = PanelCanvas.width(disk.name, PanelFont.text) > limit || detail.map { !showsDetail || PanelCanvas.width($0, PanelFont.small) > limit } ?? false
         canvas.add(PanelItem(id: "health.\(index)", role: .text, frame: row, label: disk.title, value: spoken.joined(separator: ", "),
-                             help: isShortened ? [disk.title, health?.warning].compactMap { $0 }.joined(separator: ", ") : nil))
+                             help: isShortened ? [disk.title, warning].compactMap { $0 }.joined(separator: ", ") : nil))
     }
 }

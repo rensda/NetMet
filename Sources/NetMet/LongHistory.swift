@@ -91,13 +91,14 @@ struct LongHistory {
         for value in StoredValue.all(for: samples, drives: places) where samples.contains(where: { value.read($0) != nil }) {
             guard let export = value.export else { continue }
             let title = switch value.device {
-            case nil: export.title
-            case .fan(let index): index < fans.count ? fans[index] : export.title
-            case .drive(let index): "\(export.title) \(index < drives.count ? drives[index] : "Laufwerk \(index + 1)")"
-            case .adapter(let id): "\(export.title) \(adapters[id] ?? id)"
+            case nil: tr(export.title)
+            case .core(let index): tr("Kern {}", index + 1)
+            case .fan(let index): index < fans.count ? fans[index] : tr("Lüfter {}", index + 1)
+            case .drive(let index): "\(tr(export.title)) \(index < drives.count ? drives[index] : tr("Laufwerk {}", index + 1))"
+            case .adapter(let id): "\(tr(export.title)) \(adapters[id] ?? id)"
             }
             func add(_ name: String, _ read: @escaping (PanelSample) -> Double?) {
-                columns.append((cell("\(title)\(name) (\(export.unit))"), export.factor, export.decimals, read))
+                columns.append((cell("\(title)\(name) (\(tr(export.unit)))"), export.factor, export.decimals, read))
             }
             add("", value.read)
             guard let extremes = value.readExtremes else { continue }
@@ -108,7 +109,7 @@ struct LongHistory {
         dates.locale = Locale(identifier: "en_US_POSIX")
         dates.timeZone = timeZone
         dates.dateFormat = "yyyy-MM-dd HH:mm"
-        var lines = [(["Zeit"] + columns.map(\.title)).joined(separator: separator)]
+        var lines = [([tr("Zeit")] + columns.map(\.title)).joined(separator: separator)]
         for sample in samples {
             let numbers = columns.map { column -> String in
                 guard let value = column.value(sample), value.isFinite else { return "" }
@@ -136,7 +137,7 @@ struct StoredValue {
     /// Counts stay exact.
     var isCount = false
 
-    enum Device { case fan(Int), drive(Int), adapter(String) }
+    enum Device { case core(Int), fan(Int), drive(Int), adapter(String) }
 
     private init(_ key: String, _ read: @escaping (PanelSample) -> Double?, _ write: @escaping (inout PanelSample, Double) -> Void) {
         self.key = key
@@ -173,7 +174,8 @@ struct StoredValue {
             // They are in order, so a missing one leaves no gap.
             if index == sample.cores.count { sample.cores.append(Float(load)) }
         })
-        value.export = ("Kern \(index + 1)", "%", 100, 1)
+        value.export = ("Kern", "%", 100, 1)
+        value.device = .core(index)
         return value
     }
 
@@ -187,7 +189,7 @@ struct StoredValue {
             while extremes.fans.count <= index { extremes.fans.append(nil) }
             extremes.fans[index] = speeds
         }
-        value.export = ("Lüfter \(index + 1)", "U/min", 1, 0)
+        value.export = ("Lüfter", "U/min", 1, 0)
         value.device = .fan(index)
         return value
     }

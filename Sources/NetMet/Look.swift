@@ -5,6 +5,7 @@ import NetMetCore
 protocol MenuChoice: CaseIterable, RawRepresentable where RawValue == String {
     static var defaultsKey: String { get }
     static var standard: Self { get }
+    /// In German. The panel shows the one of `PanelChoice`, which is translated.
     var title: String { get }
 }
 
@@ -308,22 +309,31 @@ enum TimeRange: String, MenuChoice {
     /// What is below the grid of the chart, from left to right.
     var marks: [String] {
         switch self {
-        case .one: (0..<6).map { "vor \(60 - 10 * $0) s" } + ["jetzt"]
-        case .five, .fifteen: (0..<5).map { "vor \(minutes - minutes / 5 * $0) min" } + ["jetzt"]
-        case .thirty, .sixty: (0..<6).map { "vor \(minutes - minutes / 6 * $0) min" } + ["jetzt"]
-        case .day: (0..<6).map { "vor \(24 - 4 * $0) h" } + ["jetzt"]
-        case .week: (0..<6).map { "vor \(7 - $0) Tagen" } + ["vor 1 Tag", "jetzt"]
+        case .one: (0..<6).map { Self.ago(seconds: 60 - 10 * $0) } + [tr("jetzt")]
+        case .five, .fifteen: (0..<5).map { Self.ago(minutes: minutes - minutes / 5 * $0) } + [tr("jetzt")]
+        case .thirty, .sixty: (0..<6).map { Self.ago(minutes: minutes - minutes / 6 * $0) } + [tr("jetzt")]
+        case .day: (0..<6).map { tr("vor {} h", 24 - 4 * $0) } + [tr("jetzt")]
+        case .week: (0..<7).map { Self.ago(days: 7 - $0) } + [tr("jetzt")]
         }
     }
+
+    private static func ago(seconds: Int) -> String { tr("vor {} s", seconds) }
+    private static func ago(minutes: Int) -> String { tr("vor {} min", minutes) }
+    private static func ago(days: Int) -> String { days == 1 ? tr("vor 1 Tag") : tr("vor {} Tagen", days) }
 
     /// `age` is in whole seconds.
     static func text(age: Int) -> String {
         switch age {
-        case ..<1: "jetzt"
-        case ..<60: "vor \(age) s"
-        case ..<3600: "vor \(age / 60) min" + (age % 60 == 0 ? "" : " \(age % 60) s")
-        case ..<86_400: "vor \(age / 3600) h" + (age / 60 % 60 == 0 ? "" : " \(age / 60 % 60) min")
-        default: "vor \(age / 86_400) \(age < 2 * 86_400 ? "Tag" : "Tagen")" + (age / 3600 % 24 == 0 ? "" : " \(age / 3600 % 24) h")
+        case ..<1: return tr("jetzt")
+        case ..<60: return ago(seconds: age)
+        case ..<3600: return age % 60 == 0 ? ago(minutes: age / 60) : tr("vor {} min {} s", age / 60, age % 60)
+        case ..<86_400:
+            let minutes = age / 60 % 60
+            return minutes == 0 ? tr("vor {} h", age / 3600) : tr("vor {} h {} min", age / 3600, minutes)
+        default:
+            let days = age / 86_400, hours = age / 3600 % 24
+            if hours == 0 { return ago(days: days) }
+            return days == 1 ? tr("vor 1 Tag {} h", hours) : tr("vor {} Tagen {} h", days, hours)
         }
     }
 }
@@ -368,6 +378,42 @@ enum VideoMemoryUnit: String, MenuChoice {
         switch self {
         case .gigabytes: "GB"
         case .percent: "Prozent"
+        }
+    }
+}
+
+/// The language of NetMet.
+enum LanguageChoice: String, MenuChoice {
+    case automatic, german, english
+
+    static let defaultsKey = "language"
+    static let standard = automatic
+    /// Where macOS keeps the preferred languages, for all apps and for a single one.
+    static let systemKey = "AppleLanguages"
+
+    /// Languages have their own name everywhere.
+    var title: String {
+        switch self {
+        case .automatic: "Automatisch"
+        case .german: "Deutsch"
+        case .english: "English"
+        }
+    }
+
+    func language(in defaults: UserDefaults = .standard) -> Language {
+        switch self {
+        case .automatic: .preferred(defaults.stringArray(forKey: Self.systemKey) ?? [])
+        case .german: .german
+        case .english: .english
+        }
+    }
+
+    /// Tells macOS, so that the windows of Sparkle have the same language. They follow when NetMet starts the next time.
+    func tellSystem(in defaults: UserDefaults = .standard) {
+        switch self {
+        case .automatic: defaults.removeObject(forKey: Self.systemKey)
+        case .german: defaults.set(["de"], forKey: Self.systemKey)
+        case .english: defaults.set(["en"], forKey: Self.systemKey)
         }
     }
 }
@@ -425,7 +471,7 @@ enum Section: String, CaseIterable {
     private static let shownKey = "shownSections"
 
     var title: String {
-        switch self {
+        let title: String = switch self {
         case .network: "Bandbreite"
         case .disk: "Festplatte"
         case .cpu: "CPU"
@@ -437,6 +483,7 @@ enum Section: String, CaseIterable {
         case .fans: "Lüfter"
         case .power: "Strom in Watt"
         }
+        return tr(title)
     }
 
     /// Next to the notch, macOS hides an item that gets too wide. An update must not cause

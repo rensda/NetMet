@@ -1,5 +1,6 @@
 //! Updates through WinSparkle, which checks the signature of every download.
 
+use crate::language::is_english;
 use std::ffi::{CString, OsString, c_char, c_int, c_void};
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::process::CommandExt;
@@ -72,7 +73,8 @@ pub fn start() -> bool {
     call!("set_appcast_url", fn(*const c_char), feed.as_ptr());
     call!("set_app_details", fn(*const u16, *const u16, *const u16), company.as_ptr(), app.as_ptr(), version.as_ptr());
     call!("set_registry_path", fn(*const c_char), c"Software\\NetMet\\WinSparkle".as_ptr());
-    call!("set_lang", fn(*const c_char), c"de".as_ptr());
+    // It cannot change any more once WinSparkle runs, so another choice only counts after the next start.
+    call!("set_lang", fn(*const c_char), if is_english() { c"en" } else { c"de" }.as_ptr());
     // `check_if_due` does that: after a single failed check, for example without a network, WinSparkle never tries again.
     call!("set_automatic_check_for_updates", fn(c_int), 0);
     // Without it, WinSparkle would hand the arguments from the feed to the installer.

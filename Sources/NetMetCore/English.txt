@@ -1,0 +1,340 @@
+# The English texts of NetMet, for the Mac and for Windows.
+# Each line has the German text, " = " and the English one. "{}" stands for a value, in the same order in both.
+# Texts that are the same in both languages are not listed. See Language.swift and windows/src/language.rs.
+
+# Devices and pages
+Netzwerk = Network
+Festplatte = Disk
+Kühlung = Cooling
+Strom = Power
+Aussehen = Appearance
+Einheiten = Units
+
+# Parts of the display
+Bandbreite = Bandwidth
+CPU-Temperatur = CPU temperature
+GPU-Temperatur = GPU temperature
+RAM-Temperatur = RAM temperature
+CPU-Package-Temperatur = CPU package temperature
+Lüfter = Fans
+Strom in Watt = Power in watts
+
+# Designs
+Verlaufskurven = History curves
+Ein Icon pro Gerät = One icon per device
+Unterlinie = Underline
+Segmentanzeige = Segment meter
+Icon im Ring = Icon in a ring
+Icon oben = Icon on top
+Glasleiste = Glass bar
+Farbige Felder = Colored tiles
+Ringe mit Zahl = Rings with number
+Nur Text = Text only
+
+# Icons
+Linien mit SSD = Lines with SSD
+Gefüllt = Filled
+Zweifarbig = Two-tone
+Phosphor fein = Phosphor light
+Phosphor gefüllt = Phosphor filled
+Phosphor, fein = Phosphor, light
+Phosphor, gefüllt = Phosphor, filled
+
+# Colors
+Farbe = Color
+Automatisch (wie die Taskleiste) = Automatic (like the taskbar)
+Automatisch (wie die Menüleiste) = Automatic (like the menu bar)
+Blau = Blue
+Grün = Green
+Lila = Purple
+Blau und Orange = Blue and orange
+Grün und Lila = Green and purple
+Türkis und Pink = Teal and pink
+Rot und Blau = Red and blue
+Indigo und Grün = Indigo and green
+Orange und Lila = Orange and purple
+
+# Graph
+Aus (nur Zahlen) = Off (numbers only)
+Fläche = Area
+Linien = Lines
+Balken = Bars
+Gespiegelt = Mirrored
+
+# Font
+Schrift = Font
+Schriftgröße = Font size
+Schriftdicke = Font weight
+Rund = Rounded
+Feste Breite = Fixed width
+Serifen = Serif
+Schreibmaschine = Typewriter
+Klein = Small
+Groß = Large
+Sehr groß = Very large
+Leicht = Light
+Normal = Regular
+Halbfett = Semibold
+Fett = Bold
+
+# Units and times
+Upload und Download getrennt = Upload and download separately
+Zusammen als Summe = Together as a total
+Upload und Download = Upload and download
+Getrennt = Separate
+Summe = Total
+Automatisch in Bit (kbit/s bis Gbit/s) = Automatic in bits (kbit/s to Gbit/s)
+Automatisch in Byte (kB/s bis GB/s) = Automatic in bytes (kB/s to GB/s)
+Kilobit pro Sekunde (kbit/s) = Kilobits per second (kbit/s)
+Megabit pro Sekunde (Mbit/s) = Megabits per second (Mbit/s)
+Gigabit pro Sekunde (Gbit/s) = Gigabits per second (Gbit/s)
+Kilobyte pro Sekunde (kB/s) = Kilobytes per second (kB/s)
+Megabyte pro Sekunde (MB/s) = Megabytes per second (MB/s)
+Gigabyte pro Sekunde (GB/s) = Gigabytes per second (GB/s)
+Prozent = Percent
+U/min = rpm
+steht = stopped
+Einheit = Unit
+Einheit: {} = Unit: {}
+Aktualisierung = Refresh rate
+Aktualisierung: {} = Refresh rate: {}
+Jede Sekunde = Every second
+Zweimal pro Sekunde = Twice per second
+Alle 2 Sekunden = Every 2 seconds
+Alle 5 Sekunden = Every 5 seconds
+Alle 10 Sekunden = Every 10 seconds
+Zeitraum = Time range
+Zeitraum: {} = Time range: {}
+{} Minuten = {} minutes
+1 Minute = 1 minute
+5 Minuten = 5 minutes
+15 Minuten = 15 minutes
+30 Minuten = 30 minutes
+60 Minuten = 60 minutes
+24 Stunden = 24 hours
+7 Tage = 7 days
+60 Sekunden = 60 seconds
+jetzt = now
+vor {} s = {} s ago
+vor {} min = {} min ago
+vor {} min {} s = {} min {} s ago
+vor {} h = {} h ago
+vor {} h {} min = {} h {} min ago
+vor 1 Tag = 1 day ago
+vor {} Tagen = {} days ago
+vor 1 Tag {} h = 1 day {} h ago
+vor {} Tagen {} h = {} days {} h ago
+
+# Values
+Temperatur = Temperature
+Auslastung = Load
+# The short forms in front of the values of disks, for reading and writing.
+L = R
+S = W
+Belegt = Used
+Frei = Free
+Liest = Read
+Schreibt = Write
+Leistung = Power draw
+Verbrauch = Consumption
+Voll in = Full in
+Netzteil = Adapter
+Netzteil liefert = Power adapter delivers
+Akku lädt mit = Charging at
+Akku gibt ab = From battery
+Akku lädt nicht = Battery not charging
+Akku = Battery
+Restlaufzeit = Time left
+Zustand = Health
+Ladezyklen = Charge cycles
+Std. = h
+von {} = of {}
+von {} W = of {} W
+Drehzahl = Speed
+Temperatur und Drehzahl = Temperature and speed
+Festplatte liest = Disk reads
+Festplatte schreibt = Disk writes
+kein Messwert = no reading
+gerade kein Messwert = no reading at the moment
+{}: gerade kein Messwert = {}: no reading at the moment
+Riegel = Module
+Riegel {} = Module {}
+Kein Riegel erkannt = No module found
+Sensor „{}“ = Sensor “{}”
+
+# Quality of the network
+Qualität = Quality
+Paketverlust = Packet loss
+Anteil der Pakete, die der Adapter verworfen hat = Share of the packets that the adapter has dropped
+Fehler = Errors
+Pakete, die beschädigt waren oder sich nicht senden ließen = Packets that were damaged or could not be sent
+Wiederholt = Repeated
+Anteil der WLAN-Pakete, die mehr als einen Versuch brauchten = Share of the Wi-Fi packets that needed more than one attempt
+nicht gemeldet = not reported
+Empfangsstärke: je näher an 0, desto besser = Signal strength: the closer to 0, the better
+immer {} = always {}
+{} bis {} = {} to {}
+Rauschen {} = Noise {}
+{} weitere bei größerem Fenster = {} more in a larger window
+↓ ↑ Zählerstand insgesamt = ↓ ↑ Total count
+{} Adapter = {} adapters
+
+# Condition of the drives
+Durchsatz = Throughput
+Verschleiß = Wear
+Geschrieben = Written
+0 bis 100 °C = 0 to 100 °C
+32 bis 212 °F = 32 to 212 °F
+{} weitere Laufwerke = {} more drives
+{} weitere… = {} more…
+Temperatur {} = temperature {}
+Verschleiß {} = wear {}
+geschrieben {} = written {}
+Wärmstes Laufwerk: {} = Warmest drive: {}
+unbekannt = unknown
+{}: {}, Verschleiß {}, geschrieben {} = {}: {}, wear {}, written {}
+, Warnung: {} = , warning: {}
+nur noch lesbar = read-only
+nicht mehr zuverlässig = no longer reliable
+Reserve fast verbraucht = spare almost used up
+Puffer bei Stromausfall ungesichert = cache unprotected in a power failure
+Die wärmste von {} SSDs. {} = The warmest of {} SSDs. {}
+
+# Chart
+Gesamt = Total
+Kerne = Cores
+Kern = Core
+Kern {} = Core {}
+Ansicht = View
+jeweils 0 bis 100 % = each from 0 to 100 %
+jeweils ab 0 = each from 0
+Werte {} = Values {}
+Verlauf der letzten {} = History of the last {}
+Kleinste und größte Messwerte im Zeitraum = Lowest and highest readings in the time range
+{} mindestens {}, höchstens {} = {} at least {}, at most {}
+Grafikkarte: {} = Graphics card: {}
+Bildlauf = Scroll bar
+
+# Settings of a device
+Aktuell = Now
+Anzeige = Display
+Werte = Values
+In der Taskleiste = In the taskbar
+In der Menüleiste = In the menu bar
+Netzwerkadapter = Network adapters
+Festplatten = Disks
+{} und {} = {} and {}
+{} Netzwerkadapter = {} network adapters
+{} Festplatten = {} disks
+Datenträger {} = Disk {}
+Kein Netzwerkadapter eingeschaltet = No network adapter switched on
+Kein Netzwerkadapter verbunden = No network adapter connected
+Keine Festplatte eingeschaltet = No disk switched on
+Keine Festplatte gefunden = No disk found
+Nicht gefunden = Not found
+Temperaturen messen … = Measure temperatures …
+Die Temperatur von CPU und RAM und die Drehzahl der Lüfter gibt Windows nur an einen Treiber heraus. NetMet richtet dafür einmalig ein: = Windows only hands the temperature of CPU and RAM and the speed of the fans to a driver. NetMet sets this up once:
+• den Treiber PawnIO (Open Source) = • the driver PawnIO (open source)
+• den Dienst „NetMet Sensoren“, der mit Systemrechten läuft = • the service “NetMet Sensoren”, which runs with system rights
+Der Dienst zählt auch die FPS für das Overlay. = The service also counts the FPS for the overlay.
+Windows fragt gleich nach Administratorrechten. Entfernen lässt sich beides jederzeit wieder. = Windows will now ask for administrator rights. Both can be removed again at any time.
+Dienst für Temperaturen = Update the service
+aktualisieren … = for temperatures …
+Dienst für Temperaturen aktualisieren … = Update the service for temperatures …
+
+# Fans
+AIO-Pumpe = AIO pump
+Pumpe = Pump
+CPU-Lüfter = CPU fan
+VRM-Lüfter = VRM fan
+Gehäuse = Case
+Chipsatz = Chipset
+Grafikkarte = Graphics card
+{} / Pumpe = {} / pump
+Lüfter {} = Fan {}
+Ausgeblendete verbergen = Hide them again
+{} ausgeblendete anzeigen = Show {} hidden
+Alle Lüfter sind ausgeblendet = All fans are hidden
+{} in der Taskleiste = {} in the taskbar
+{} in der Menüleiste = {} in the menu bar
+{} umbenennen = Rename {}
+{} einblenden = Show {}
+{} ausblenden = Hide {}
+Wieder einblenden = Show again
+Komplett ausblenden = Hide completely
+Bleibt, weil sonst nichts in der Taskleiste steht = Stays, because the taskbar would show nothing else
+Bleibt, weil sonst nichts in der Menüleiste steht = Stays, because the menu bar would show nothing else
+Neuer Name: {} = New name: {}
+Neuer Name für {} = New name for {}
+
+# Overlay
+Immer im Vordergrund anzeigen = Always show on top
+Transparenz = Transparency
+Transparenz in Prozent = Transparency in percent
+Tastenkombination = Keyboard shortcut
+Tastenkombination festlegen … = Choose a shortcut …
+Werte im Overlay = Values in the overlay
+{} im Overlay = {} in the overlay
+Wie in der Taskleiste = Same as in the taskbar
+Wie in der Menüleiste = Same as in the menu bar
+wie in der Taskleiste = same as in the taskbar
+wie in der Menüleiste = same as in the menu bar
+Werte wie in der Taskleiste = Same values as in the taskbar
+Werte wie in der Menüleiste = Same values as in the menu bar
+Schaltet das Overlay in allen Programmen ein und aus = Switches the overlay on and off in every program
+Keine = None
+Tasten drücken … = Press keys …
+{} (nicht verfügbar) = {} (not available)
+Leertaste = Space
+Hilfe = Help
+Taste {} = Key {}
+Tasten drücken und loslassen. ⌫ entfernt sie, Esc bricht ab. = Press keys and let go. ⌫ removes them, Esc cancels.
+Tasten drücken und loslassen. Entf entfernt sie, Esc bricht ab. = Press keys and let go. Del removes them, Esc cancels.
+Gespeichert. Gilt in allen Programmen. = Saved. Works in every program.
+Entfernt. = Removed.
+Diese Tasten nutzt schon ein anderes Programm. = Another program already uses these keys.
+Bitte ⌘ oder ⌃ dazunehmen oder F1 bis F20 wählen. = Please add ⌘ or ⌃, or choose F1 to F20.
+macOS nimmt diese Tasten nicht an. Bitte andere wählen. = macOS does not accept these keys. Please choose others.
+F12 ist in Windows für die Fehlersuche reserviert. = Windows reserves F12 for debugging.
+Bitte Strg oder Alt dazunehmen oder eine Funktionstaste wählen. = Please add Ctrl or Alt, or choose a function key.
+Damit wird {} getippt (AltGr). Bitte andere Tasten wählen. = These keys type {} (AltGr). Please choose others.
+Strg+ = Ctrl+
+Umschalt+ = Shift+
+
+# System
+Sprache = Language
+Automatisch = Automatic
+Bei Anmeldung starten = Start at login
+In den Systemeinstellungen ausgeschaltet = Switched off in System Settings
+Installiert ist Version {} = Version {} is installed
+Nach Updates suchen … = Check for updates …
+Update {} installieren … = Install update {} …
+Reihenfolge = Order
+Reihenfolge zurücksetzen = Reset order
+Reiter oder Segmente in der Taskleiste mit der Maus ziehen = Drag tabs or segments in the taskbar with the mouse
+Reiter oder Segmente in der Menüleiste mit der Maus ziehen = Drag tabs or segments in the menu bar with the mouse
+Verlauf = History
+Die letzten 7 Tage, nur auf diesem Gerät gespeichert = The last 7 days, stored on this device only
+Die letzten 7 Tage, nur auf diesem Mac gespeichert = The last 7 days, stored on this Mac only
+Als CSV speichern … = Save as CSV …
+
+# The table with the history
+NetMet-Verlauf.csv = NetMet-history.csv
+Verlauf speichern = Save history
+CSV-Tabelle = CSV table
+NetMet ist gerade beschäftigt. = NetMet is busy at the moment.
+Der Verlauf ließ sich nicht speichern. = The history could not be saved.
+Zeit = Time
+pro Minute = per minute
+Laufwerk {} = Drive {}
+Pakete = Packets
+Verlorene Pakete = Lost packets
+Rauschen = Noise
+Gesendete Frames = Sent frames
+Wiederholte Frames = Repeated frames
+
+# Buttons at the bottom
+NetMet beenden = Quit NetMet
+Maximieren = Maximize
+Wiederherstellen = Restore
+Immer geöffnet lassen = Keep open

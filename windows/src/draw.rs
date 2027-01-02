@@ -3,6 +3,7 @@
 use crate::fans::{self, Fan, Kind};
 use crate::gpu::Gpu;
 use crate::icons::{Icon, IconSet};
+use crate::language::{is_english, tr};
 use crate::look::{Design, Font, Graph, Layout, Look, Section, VideoMemoryUnit, Weight};
 use crate::measure::{
     BandwidthUnit, Battery, Formatter, LoadHistory, Memory, Power, Rate, RateHistory, TemperatureUnit, frame_rate, percent,
@@ -148,8 +149,12 @@ const WATT_SAMPLES: &[&str] = &["-11,1 W", "-22,2 W", "-33,3 W", "-44,4 W", "-55
 /// As wide as any rate below 1,000.
 const FRAME_SAMPLES: &[&str] = &["111 FPS", "222 FPS", "333 FPS", "444 FPS", "555 FPS", "666 FPS", "777 FPS", "888 FPS", "999 FPS"];
 
-/// As wide as any speed below 10,000.
-const SPEED_SAMPLES: &[&str] = &[
+/// As wide as any speed below 10,000 in the chosen language.
+fn speed_samples() -> &'static [&'static str] {
+    if is_english() { ENGLISH_SPEEDS } else { GERMAN_SPEEDS }
+}
+
+const GERMAN_SPEEDS: &[&str] = &[
     "1.111 U/min",
     "2.222 U/min",
     "3.333 U/min",
@@ -160,6 +165,8 @@ const SPEED_SAMPLES: &[&str] = &[
     "8.888 U/min",
     "9.999 U/min",
 ];
+const ENGLISH_SPEEDS: &[&str] =
+    &["1.111 rpm", "2.222 rpm", "3.333 rpm", "4.444 rpm", "5.555 rpm", "6.666 rpm", "7.777 rpm", "8.888 rpm", "9.999 rpm", "stopped"];
 
 /// More do not answer on one bus.
 const MODULES: [&str; 8] = ["RAM 1", "RAM 2", "RAM 3", "RAM 4", "RAM 5", "RAM 6", "RAM 7", "RAM 8"];
@@ -624,7 +631,7 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
             text: formatter.disk_rate(value(&readings.disk.last()), readings.disk.recent_peak(value)),
             color,
         };
-        let lines = vec![line("L", secondary, |rate| rate.download), line("S", primary, |rate| rate.upload)];
+        let lines = vec![line(tr("L"), secondary, |rate| rate.download), line(tr("S"), primary, |rate| rate.upload)];
         columns.push(column(&[Segment::Disk], lines, rate_samples(BandwidthUnit::AutomaticBytes)));
     }
 
@@ -700,11 +707,11 @@ fn columns(readings: &Readings, look: &Look, formatter: &Formatter, dark: bool) 
         let fans = readings.shown_fans(look);
         for pair in fans.chunks(2) {
             let line = |(index, fan): (usize, &&Fan)| Line {
-                label: Label::Text(if fan.kind == Kind::Pump { "Pumpe" } else { "Lüfter" }),
-                text: fan.speed.map_or("– U/min".into(), |speed| formatter.speed(speed)),
+                label: Label::Text(if fan.kind == Kind::Pump { tr("Pumpe") } else { fans::one_fan() }),
+                text: fan.speed.map_or_else(|| format!("– {}", tr("U/min")), |speed| formatter.speed(speed)),
                 color: if index == 0 && pair.len() > 1 { secondary } else { primary },
             };
-            let column = column(&[Segment::Fans], pair.iter().enumerate().map(line).collect(), SPEED_SAMPLES);
+            let column = column(&[Segment::Fans], pair.iter().enumerate().map(line).collect(), speed_samples());
             columns.push(Column { size: if fans.len() > 1 { small } else { large }, ..column });
         }
     }

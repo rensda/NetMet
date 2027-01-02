@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import NetMetCore
 
 /// Shows the panel and reacts to mouse and keyboard. `PanelScene` does the drawing.
 @MainActor
@@ -83,8 +84,13 @@ final class PanelView: NSView {
             state.isMaximized = isMaximized
             state.mouse = nil
         }
+        updateTexts()
+    }
+
+    /// Call when everything in the panel has changed, for example its language.
+    func updateTexts() {
         updateLabels()
-        // VoiceOver holds on to them, and they are somewhere else now.
+        // VoiceOver holds on to them, and they are different now.
         for item in items { elements[item.id]?.show(item) }
         NSAccessibility.post(element: self, notification: .layoutChanged)
     }
@@ -451,7 +457,7 @@ final class PanelView: NSView {
         case .chosen:
             self.recording = nil
             update { $0.shortcutHint = recording.hint }
-            NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [.announcement: recording.hint])
+            NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [.announcement: tr(recording.hint)])
         case .done:
             self.recording = nil
         }

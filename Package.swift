@@ -12,7 +12,8 @@ let package = Package(
         .target(name: "CSMC", linkerSettings: [.linkedFramework("IOKit")]),
         .target(name: "CHIDSensors", linkerSettings: [.linkedFramework("CoreFoundation"), .linkedFramework("IOKit")]),
         .target(name: "CNVMeSMART", linkerSettings: [.linkedFramework("CoreFoundation"), .linkedFramework("IOKit")]),
-        .target(name: "NetMetCore", dependencies: ["CNetCounters", "CSMC", "CHIDSensors", "CNVMeSMART"]),
+        // In the code, because build.sh puts no resource bundle into the app.
+        .target(name: "NetMetCore", dependencies: ["CNetCounters", "CSMC", "CHIDSensors", "CNVMeSMART"], resources: [.embedInCode("English.txt")]),
         .executableTarget(
             name: "NetMet",
             dependencies: ["NetMetCore", .product(name: "Sparkle", package: "Sparkle")],

@@ -301,4 +301,10 @@ final class FanImageTests: XCTestCase {
             }
         }
     }
+
+    func testTheWidthStaysInEnglish() {
+        Language.shown = .english
+        defer { Language.shown = .german }
+        testTheWidthDoesNotDependOnTheSpeed()
+    }
 }

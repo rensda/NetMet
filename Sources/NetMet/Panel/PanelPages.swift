@@ -7,7 +7,7 @@ extension PanelScene {
 
     func draw(_ page: PanelPage) {
         canvas.shifted(x: layout.pageX) {
-            head(page.title, page == .system ? "Version \(state.version)" : "", limit: Self.margin + layout.pageWidth)
+            head(page.title, page == .system ? tr("Version {}", state.version) : "", limit: Self.margin + layout.pageWidth)
             switch page {
             case .look: look()
             case .units: units()
@@ -28,9 +28,10 @@ extension PanelScene {
         var y = Self.contentY + 148
         let x = Self.margin + 104
         let width = layout.pageWidth - 104
+        /// Translates the title.
         func label(_ title: String, isEnabled: Bool = true) {
             canvas.faded(isEnabled ? 1 : 0.42) {
-                canvas.text(title, x: Self.margin, baseline: PanelFont.baseline(PanelFont.text, top: y, height: 28), PanelFont.text, PanelColor.text)
+                canvas.text(tr(title), x: Self.margin, baseline: PanelFont.baseline(PanelFont.text, top: y, height: 28), PanelFont.text, PanelColor.text)
             }
         }
         /// Choices of the same kind.
@@ -88,8 +89,8 @@ extension PanelScene {
             canvas.image(image, NSRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width, height: size.height))
         }
         let font = isOn ? PanelFont.smallBold : PanelFont.small
-        canvas.text(design.title, x: frame.midX, baseline: PanelFont.baseline(font, top: frame.maxY + 4, height: 16), font, isOn ? PanelColor.text : PanelColor.dim, align: .center)
-        canvas.add(PanelItem(id: choice.id, role: .choice, frame: NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: 64), label: design.title,
+        canvas.text(choice.title, x: frame.midX, baseline: PanelFont.baseline(font, top: frame.maxY + 4, height: 16), font, isOn ? PanelColor.text : PanelColor.dim, align: .center)
+        canvas.add(PanelItem(id: choice.id, role: .choice, frame: NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: 64), label: choice.title,
                              action: .choose(choice), isOn: isOn, group: "Design", focusFrame: frame.insetBy(dx: -2, dy: -2), focusRadius: 7))
     }
 
@@ -102,8 +103,8 @@ extension PanelScene {
         canvas.icon(.disk, NSRect(x: cell.minX + 8, y: cell.minY + 6, width: 16, height: 16), PanelColor.text, set: set)
         canvas.icon(.cpu, NSRect(x: cell.minX + 30, y: cell.minY + 6, width: 16, height: 16), PanelColor.text, set: set)
         let font = isOn ? PanelFont.smallBold : PanelFont.small
-        canvas.text(set.title, x: cell.minX + 54, baseline: PanelFont.baseline(font, top: cell.minY, height: cell.height), font, PanelColor.text)
-        canvas.add(PanelItem(id: choice.id, role: .choice, frame: cell, label: set.title, action: .choose(choice), isEnabled: isEnabled, isOn: isOn, group: "Icons", focusRadius: 6))
+        canvas.text(choice.title, x: cell.minX + 54, baseline: PanelFont.baseline(font, top: cell.minY, height: cell.height), font, PanelColor.text)
+        canvas.add(PanelItem(id: choice.id, role: .choice, frame: cell, label: choice.title, action: .choose(choice), isEnabled: isEnabled, isOn: isOn, group: "Icons", focusRadius: 6))
     }
 
     /// The upper left half of a dot is for downloads, the lower right one for uploads.
@@ -123,8 +124,8 @@ extension PanelScene {
                     canvas.polygon([NSPoint(x: dot.maxX, y: dot.minY), NSPoint(x: dot.maxX, y: dot.maxY), NSPoint(x: dot.minX, y: dot.maxY)], fill: scheme.secondary)
                 }
             }
-            canvas.add(PanelItem(id: choice.id, role: .choice, frame: dot.insetBy(dx: -4, dy: -4), label: scheme.title, action: .choose(choice), isOn: isOn,
-                                 group: "Farbe", focusFrame: dot.insetBy(dx: -4, dy: -4), focusRadius: 14, help: scheme.title))
+            canvas.add(PanelItem(id: choice.id, role: .choice, frame: dot.insetBy(dx: -4, dy: -4), label: choice.title, action: .choose(choice), isOn: isOn,
+                                 group: "Farbe", focusFrame: dot.insetBy(dx: -4, dy: -4), focusRadius: 14, help: choice.title))
         }
         canvas.text(PanelChoice.colors(state.settings.colors).name, x: right, baseline: PanelFont.baseline(PanelFont.text, top: y, height: 28), PanelFont.text, PanelColor.text, align: .right)
     }
@@ -181,14 +182,14 @@ extension PanelScene {
 
     private static func rowTop(_ index: Int) -> CGFloat { contentY + 60 * CGFloat(index) }
 
-    /// A row of 60 points with a line below it. `limit` is the space for `detail`, which may need two lines.
+    /// A row of 60 points with a line below it. Translates both texts. `limit` is the space for `detail`, which may need two lines.
     private func row(_ index: Int, _ title: String, _ detail: String? = nil, limit: CGFloat? = nil, isEnabled: Bool = true) {
         let y = Self.rowTop(index)
         let limit = limit ?? layout.pageWidth
-        let details = detail.map { Self.lines($0, PanelFont.small, limit: limit) } ?? []
+        let details = detail.map { Self.lines(tr($0), PanelFont.small, limit: limit) } ?? []
         let top = y + (59 - 18 - 16 * CGFloat(details.count)) / 2
         canvas.faded(isEnabled ? 1 : 0.42) {
-            canvas.text(title, x: Self.margin, baseline: PanelFont.baseline(PanelFont.text, top: top, height: 18), PanelFont.text, PanelColor.text)
+            canvas.text(tr(title), x: Self.margin, baseline: PanelFont.baseline(PanelFont.text, top: top, height: 18), PanelFont.text, PanelColor.text)
             for (line, text) in details.enumerated() {
                 let baseline = PanelFont.baseline(PanelFont.small, top: top + 18 + 16 * CGFloat(line), height: 16)
                 canvas.text(text, x: Self.margin, baseline: baseline, PanelFont.small, PanelColor.dim, limit: limit)
@@ -206,17 +207,19 @@ extension PanelScene {
         return first.isEmpty ? [text] : [first.joined(separator: " "), rest.joined(separator: " ")]
     }
 
+    /// Translates its texts.
     private func wideSwitch(_ index: Int, id: String, _ title: String, detail: String? = nil, isOn: Bool, action: PanelAction) {
         row(index, title, detail)
         let y = Self.rowTop(index)
         let toggleFrame = NSRect(x: Self.margin + layout.pageWidth - 34, y: y + 20, width: 34, height: 20)
         toggle(isOn, x: toggleFrame.minX, y: toggleFrame.minY)
         canvas.add(PanelItem(id: id, role: .toggle, frame: NSRect(x: Self.margin, y: y, width: layout.pageWidth, height: 59),
-                             label: detail.map { "\(title), \($0)" } ?? title, action: action, isOn: isOn, focusFrame: toggleFrame, focusRadius: 10))
+                             label: [title, detail].compactMap { $0 }.map { tr($0) }.joined(separator: ", "), action: action, isOn: isOn, focusFrame: toggleFrame, focusRadius: 10))
     }
 
-    /// A row with a button at its right edge. While the button is `isActive`, it waits for something.
+    /// A row with a button at its right edge. Translates its texts. While the button is `isActive`, it waits for something.
     private func buttonRow(_ index: Int, id: String, _ title: String, _ detail: String, button: String, action: PanelAction, isEnabled: Bool = true, isActive: Bool = false) {
+        let button = tr(button)
         let width = max(isActive ? 120 : 0, PanelCanvas.width(button, PanelFont.text) + 24)
         row(index, title, detail, limit: layout.pageWidth - width - 16)
         let frame = NSRect(x: Self.margin + layout.pageWidth - width, y: Self.rowTop(index) + 16, width: width, height: 28)
@@ -226,7 +229,7 @@ extension PanelScene {
             canvas.border(frame, isActive ? PanelColor.accent : PanelColor.groupBorder, width: isActive ? 2 : 1, radius: 6)
             canvas.text(button, x: frame.midX, baseline: PanelFont.baseline(PanelFont.text, top: frame.minY, height: frame.height), PanelFont.text, PanelColor.text, align: .center)
         }
-        canvas.add(PanelItem(id: id, role: .button, frame: frame, label: button, value: isActive ? detail : nil, action: action, isEnabled: isEnabled, focusRadius: 6))
+        canvas.add(PanelItem(id: id, role: .button, frame: frame, label: button, value: isActive ? tr(detail) : nil, action: action, isEnabled: isEnabled, focusRadius: 6))
     }
 
     static let sliderWidth: CGFloat = 240
@@ -257,7 +260,7 @@ extension PanelScene {
             canvas.circle(knob, diameter: 12, fill: PanelColor.accent)
             canvas.text(percent, x: right, baseline: PanelFont.baseline(PanelFont.text, top: y + 20.5, height: 18), PanelFont.text, PanelColor.text, align: .right)
         }
-        canvas.add(PanelItem(id: "transparency", role: .slider, frame: slider, label: "Transparenz", value: percent, action: .setTransparency(state.transparency), isEnabled: isOn,
+        canvas.add(PanelItem(id: "transparency", role: .slider, frame: slider, label: tr("Transparenz"), value: percent, action: .setTransparency(state.transparency), isEnabled: isOn,
                              focusFrame: NSRect(x: knob.x - 11, y: knob.y - 11, width: 22, height: 22), focusRadius: 11))
 
         if let recording = state.recording {
@@ -281,14 +284,14 @@ extension PanelScene {
         let baseline = PanelFont.baseline(PanelFont.small, top: top, height: 20)
         if state.hasOwnOverlaySections {
             let id = Self.resetOverlaySections
-            let text = "Wie in der Menüleiste"
+            let text = tr("Wie in der Menüleiste")
             let width = PanelCanvas.width(text, PanelFont.small)
             let frame = NSRect(x: right - width - 6, y: top, width: width + 12, height: 20)
             if state.hovered == id { canvas.fill(frame, state.pressed == id ? PanelColor.pressed : PanelColor.hover, radius: 4) }
             canvas.text(text, x: right, baseline: baseline, PanelFont.small, PanelColor.accent, align: .right)
-            canvas.add(PanelItem(id: id, role: .button, frame: frame, label: "Werte wie in der Menüleiste", action: .resetOverlaySections))
+            canvas.add(PanelItem(id: id, role: .button, frame: frame, label: tr("Werte wie in der Menüleiste"), action: .resetOverlaySections))
         } else {
-            canvas.text("wie in der Menüleiste", x: right, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right)
+            canvas.text(tr("wie in der Menüleiste"), x: right, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right)
         }
 
         let fans: [Section] = state.availableFans.isEmpty ? [] : [.fans]
@@ -328,10 +331,20 @@ extension PanelScene {
         }
     }
 
+    /// In the line of the title.
+    private func languages() {
+        let choices = LanguageChoice.allCases.map { PanelChoice.language($0) }.map { (choice: $0, title: $0.title) }
+        let widths = choices.map { (PanelCanvas.width($0.title, PanelFont.smallBold) + 20).rounded(.up) }
+        let x = Self.margin + layout.pageWidth - widths.reduce(4, +)
+        canvas.text(tr("Sprache"), x: x - 10, baseline: PanelFont.baseline(PanelFont.text, top: 13, height: 28), PanelFont.text, PanelColor.text, align: .right)
+        group("Sprache", choices, x: x, y: 15, widths: widths, rowHeight: 20)
+    }
+
     private func system() {
+        languages()
         wideSwitch(0, id: "login", "Bei Anmeldung starten", detail: state.needsApproval ? "In den Systemeinstellungen ausgeschaltet" : nil, isOn: state.startsAtLogin, action: .toggleLoginItem)
-        buttonRow(1, id: "update", "Updates", "Installiert ist Version \(state.version)",
-                  button: state.pendingUpdate.map { "Update \($0) installieren …" } ?? "Nach Updates suchen …", action: .update, isEnabled: state.canUpdate)
+        buttonRow(1, id: "update", "Updates", tr("Installiert ist Version {}", state.version),
+                  button: state.pendingUpdate.map { tr("Update {} installieren …", $0) } ?? "Nach Updates suchen …", action: .update, isEnabled: state.canUpdate)
         buttonRow(2, id: "reset", "Reihenfolge", "Reiter oder Segmente in der Menüleiste mit der Maus ziehen",
                   button: "Reihenfolge zurücksetzen", action: .resetOrder, isEnabled: state.order.segments != nil)
         buttonRow(3, id: "history", "Verlauf", "Die letzten 7 Tage, nur auf diesem Mac gespeichert", button: "Als CSV speichern …", action: .exportHistory)

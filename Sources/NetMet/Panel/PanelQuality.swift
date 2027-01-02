@@ -112,15 +112,15 @@ extension PanelState {
             return "↓ \(LinkFormatter.count(counters[keyPath: received], locale: locale))  ↑ \(LinkFormatter.count(counters[keyPath: sent], locale: locale))"
         }
         var values = [
-            PanelQualityValue(key: "loss", title: "Paketverlust", value: change.map { LinkFormatter.loss($0.lossShare, locale: locale) },
+            PanelQualityValue(key: "loss", title: tr("Paketverlust"), value: change.map { LinkFormatter.loss($0.lossShare, locale: locale) },
                               detail: detail(\.receivedLost, \.sentLost), shares: shares({ $0.change.lossShare }, lowest: 0.01)),
-            PanelQualityValue(key: "errors", title: "Fehler", value: change.map { LinkFormatter.count($0.errors, locale: locale) },
+            PanelQualityValue(key: "errors", title: tr("Fehler"), value: change.map { LinkFormatter.count($0.errors, locale: locale) },
                               detail: detail(\.receivedErrors, \.sentErrors), shares: shares({ Double($0.change.errors) }, lowest: 5)),
         ]
         if isWireless {
             // From -90 dBm, where hardly anything works, to -30 dBm right next to the router.
             let levels: [Double?] = links.map { link in link?.signal.map { min(max(($0 + 90) / 60, 0), 1) } }
-            let noise = shown?.noise.map { "Rauschen \(LinkFormatter.level($0))" }
+            let noise = shown?.noise.map { tr("Rauschen {}", LinkFormatter.level($0)) }
             values.append(PanelQualityValue(key: "signal", title: "Signal", value: shown?.signal.map { LinkFormatter.level($0) }, detail: noise ?? "", shares: levels))
         }
         return values
@@ -150,7 +150,7 @@ extension PanelScene {
         }
 
         let hidden = adapters.count - places.blocks.count
-        var hint = hidden > 0 ? "\(hidden) weitere bei größerem Fenster" : "↓ ↑ Zählerstand insgesamt"
+        var hint = hidden > 0 ? tr("{} weitere bei größerem Fenster", hidden) : tr("↓ ↑ Zählerstand insgesamt")
         if let marked { hint = text(age: ages[marked]) }
         footer(below: places.frame, hint, isHovered: marked != nil)
     }

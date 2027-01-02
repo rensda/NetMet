@@ -44,10 +44,12 @@ static class Setup {
         // the user, so another program could have put a different file under its name by now.
         using var program = Program.Resource("NetMetSensors.exe");
         using var uninstaller = Program.Resource("uninstall.exe");
-        if (program == null || uninstaller == null) throw new InvalidOperationException("Einrichten lässt sich der Dienst nur mit der Datei, die bei NetMet liegt.");
+        if (program == null || uninstaller == null) throw new InvalidOperationException(Texts.Pick("Einrichten lässt sich der Dienst nur mit der Datei, die bei NetMet liegt.",
+            "The service can only be set up with the file that comes with NetMet."));
         var own = Assembly.GetExecutingAssembly().GetName().Version;
         // Every user of this PC has their own NetMet, perhaps an older one.
-        if (VersionOf(Entry) is Version installed && installed > own) throw new InvalidOperationException("Eine neuere Version ist bereits eingerichtet.");
+        if (VersionOf(Entry) is Version installed && installed > own) throw new InvalidOperationException(Texts.Pick("Eine neuere Version ist bereits eingerichtet.",
+            "A newer version is already set up."));
 
         // Before the entry that names it. If the drive is full, an older service stays as it is.
         Directory.CreateDirectory(Folder);
@@ -91,7 +93,7 @@ static class Setup {
         // It starts with Windows, even if someone had switched it off. The driver only answers to the system and to
         // administrators, so no smaller account will do.
         Run("sc.exe", $"{(ServiceExists ? "config" : "create")} {ServiceName} binPath= \"\\\"{Exe}\\\" service\" start= auto DisplayName= \"NetMet Sensoren\"");
-        Run("sc.exe", $"description {ServiceName} \"Misst Temperaturen, Lüfter und die Bildrate für NetMet.\"");
+        Run("sc.exe", $"description {ServiceName} \"{Texts.Pick("Misst Temperaturen, Lüfter und die Bildrate für NetMet.", "Measures temperatures, fans and the frame rate for NetMet.")}\"");
         // Windows repeats the last action after every further crash.
         Run("sc.exe", $"failure {ServiceName} reset= 86400 actions= restart/60000/restart/60000/restart/600000");
         // Of all the rights of the system account, the service keeps only the one that every program has.
@@ -101,14 +103,17 @@ static class Setup {
             service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
             // Running only means that it has started to look for sensors.
             if (!Wait(30, () => SensorService.HasMeasured || !IsRunning(service)) || !IsRunning(service)) {
-                throw new InvalidOperationException("Der Dienst wurde eingerichtet, misst aber nicht. Näheres steht in der Ereignisanzeige von Windows unter „Anwendung“.");
+                throw new InvalidOperationException(Texts.Pick("Der Dienst wurde eingerichtet, misst aber nicht. Näheres steht in der Ereignisanzeige von Windows unter „Anwendung“.",
+                    "The service was set up but does not measure. The Windows Event Viewer has details under “Application”."));
             }
         }
         entry.SetValue("DisplayVersion", own.ToString(3));
-        if (restart) return "Der Treiber PawnIO ist eingerichtet. Die Messung beginnt nach einem Neustart von Windows.";
+        if (restart) return Texts.Pick("Der Treiber PawnIO ist eingerichtet. Die Messung beginnt nach einem Neustart von Windows.",
+            "The driver PawnIO is set up. Measuring starts after Windows has been restarted.");
         // Some sensors only answer the second time.
         if (Wait(5, () => SensorService.HasFoundSensors)) return null;
-        return "Der Dienst läuft, findet auf diesem PC aber keine Temperatur der CPU.";
+        return Texts.Pick("Der Dienst läuft, findet auf diesem PC aber keine Temperatur der CPU.",
+            "The service is running but finds no temperature of the CPU on this PC.");
     }
 
     /// Returns what the user should know, or null.
@@ -132,7 +137,8 @@ static class Setup {
             RemoveDriver();
             return null;
         } catch (Exception error) {
-            return $"Der Dienst ist entfernt, der Treiber PawnIO aber nicht: {error.Message}\n\nEr steht in den Windows-Einstellungen unter den installierten Apps.";
+            return Texts.Pick($"Der Dienst ist entfernt, der Treiber PawnIO aber nicht: {error.Message}\n\nEr steht in den Windows-Einstellungen unter den installierten Apps.",
+                $"The service is removed, but the driver PawnIO is not: {error.Message}\n\nIt is listed in the Windows settings among the installed apps.");
         }
     }
 
@@ -173,15 +179,18 @@ static class Setup {
         var setup = Path.Combine(Folder, DriverSetup);
         File.Copy(source, setup, overwrite: true);
         try {
-            if (Hash(setup) != ExpectedHash) throw new InvalidOperationException($"{DriverSetup} ist beschädigt. Bitte NetMet neu installieren.");
-            var own = Parse(FileVersionInfo.GetVersionInfo(setup).FileVersion) ?? throw new InvalidOperationException($"{DriverSetup} nennt keine Version.");
+            if (Hash(setup) != ExpectedHash) throw new InvalidOperationException(Texts.Pick($"{DriverSetup} ist beschädigt. Bitte NetMet neu installieren.",
+                $"{DriverSetup} is damaged. Please install NetMet again."));
+            var own = Parse(FileVersionInfo.GetVersionInfo(setup).FileVersion) ?? throw new InvalidOperationException(Texts.Pick($"{DriverSetup} nennt keine Version.",
+                $"{DriverSetup} names no version."));
             var restart = false;
             if (VersionOf(DriverEntry) is Version installed) {
                 if (installed >= own) return false;
                 // Another program's driver is none of our business unless it is too old for LibreHardwareMonitor.
                 if (!InstalledDriver) {
                     if (installed.Major >= 2) return false;
-                    throw new InvalidOperationException($"Der vorhandene Treiber PawnIO {installed} ist zu alt. Bitte erst in den Windows-Einstellungen entfernen und dann noch einmal versuchen.");
+                    throw new InvalidOperationException(Texts.Pick($"Der vorhandene Treiber PawnIO {installed} ist zu alt. Bitte erst in den Windows-Einstellungen entfernen und dann noch einmal versuchen.",
+                        $"The existing driver PawnIO {installed} is too old. Please remove it in the Windows settings first and then try again."));
                 }
                 // Its setup does not replace every older version.
                 restart = RemoveDriver();
@@ -269,7 +278,7 @@ static class Setup {
         using var process = Process.Start(new ProcessStartInfo(path, arguments) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = System32 });
         process.WaitForExit();
         if (process.ExitCode != 0 && process.ExitCode != alsoFine) {
-            throw new InvalidOperationException($"{Path.GetFileName(program)} {arguments.Split(' ')[0]}: Fehler {process.ExitCode}");
+            throw new InvalidOperationException($"{Path.GetFileName(program)} {arguments.Split(' ')[0]}: {Texts.Pick("Fehler", "error")} {process.ExitCode}");
         }
         return process.ExitCode;
     }

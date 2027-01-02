@@ -173,6 +173,9 @@ final class PanelHistoryTests: XCTestCase {
         XCTAssertEqual(TimeRange.week.marks, ["vor 7 Tagen", "vor 6 Tagen", "vor 5 Tagen", "vor 4 Tagen", "vor 3 Tagen", "vor 2 Tagen", "vor 1 Tag", "jetzt"])
         XCTAssertEqual([0, 42, 60, 750].map(TimeRange.text), ["jetzt", "vor 42 s", "vor 1 min", "vor 12 min 30 s"])
         XCTAssertEqual([3600, 11_550, 86_400, 100_000, 604_800].map(TimeRange.text), ["vor 1 h", "vor 3 h 12 min", "vor 1 Tag", "vor 1 Tag 3 h", "vor 7 Tagen"])
+        Language.shown = .english
+        defer { Language.shown = .german }
+        XCTAssertEqual([42, 750, 11_550, 86_400, 100_000, 187_200].map(TimeRange.text), ["42 s ago", "12 min 30 s ago", "3 h 12 min ago", "1 day ago", "1 day 3 h ago", "2 days 4 h ago"])
     }
 
     func testForgetsOneKindOfRates() {

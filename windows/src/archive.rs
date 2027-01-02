@@ -6,6 +6,7 @@
 
 use crate::gpu::{self, Gpu, Id};
 use crate::history::{Bounds, Extremes, GpuExtremes, GpuSample, KEPT_MINUTES, MINUTE, Sample};
+use crate::language::{fill, tr};
 use crate::links::LinkSample;
 use crate::measure::Rate;
 use std::collections::BTreeMap;
@@ -20,7 +21,7 @@ use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificL
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{FileSaveDialog, IFileSaveDialog, SIGDN_FILESYSPATH};
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW};
-use windows::core::{HSTRING, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 const DAY: f64 = 86_400.0;
 /// Files that are older than this many days go away.
@@ -523,10 +524,10 @@ fn table(samples: &[Sample], names: &Names, style: &Style, local: impl Fn(f64) -
     let has_one_card = cards.collect::<std::collections::BTreeSet<_>>().len() < 2;
 
     let describe = |key: Key| -> Option<(String, &str, f64)> {
-        let of = |column: &Column| (column.title.to_string(), column.unit, column.factor);
+        let of = |column: &Column| (tr(column.title).to_string(), tr(column.unit), column.factor);
         Some(match key {
             Key::Value(index) => of(VALUES[index].column.as_ref()?),
-            Key::Module(index) => (format!("RAM-Temperatur Riegel {}", index + 1), "°C", 1.0),
+            Key::Module(index) => (format!("{} {}", tr("RAM-Temperatur"), fill("Riegel {}", &[&(index + 1)])), "°C", 1.0),
             Key::Gpu(card, index) => {
                 let (title, unit, factor) = of(GPU_VALUES[index].column.as_ref()?);
                 (if has_one_card { title } else { format!("{title} {}", names.gpus[card].1) }, unit, factor)
@@ -534,7 +535,8 @@ fn table(samples: &[Sample], names: &Names, style: &Style, local: impl Fn(f64) -
             Key::Drive(place) => {
                 let name = style.drives.iter().find(|drive| drive.0 == names.drives[place]);
                 // Its identifier would be long and have the serial number.
-                (format!("Temperatur {}", name.map_or(format!("Laufwerk {}", place + 1), |drive| drive.1.into())), "°C", 1.0)
+                let name = name.map_or_else(|| fill("Laufwerk {}", &[&(place + 1)]), |drive| drive.1.into());
+                (format!("{} {name}", tr("Temperatur")), "°C", 1.0)
             }
             Key::Link(adapter, index) => {
                 let (title, unit, factor) = of(LINK_VALUES[index].column.as_ref()?);
@@ -543,9 +545,9 @@ fn table(samples: &[Sample], names: &Names, style: &Style, local: impl Fn(f64) -
             }
             Key::Fan(place) => {
                 let id = names.fans[place].as_str();
-                (style.fans.iter().find(|fan| fan.0 == id).map_or(id, |fan| fan.1).to_string(), "U/min", 1.0)
+                (style.fans.iter().find(|fan| fan.0 == id).map_or(id, |fan| fan.1).to_string(), tr("U/min"), 1.0)
             }
-            Key::Core(index) => (format!("{} {}", style.core, index + 1), "%", PERCENT),
+            Key::Core(index) => (format!("{} {}", tr(style.core), index + 1), "%", PERCENT),
         })
     };
     let columns: Vec<_> =
@@ -554,7 +556,7 @@ fn table(samples: &[Sample], names: &Names, style: &Style, local: impl Fn(f64) -
     let text = |value: f64| value.to_string().replace('.', style.decimal);
     let number = |value: f64| text(short(value));
 
-    let mut heads = vec!["Zeit".to_string()];
+    let mut heads = vec![tr("Zeit").to_string()];
     for (_, has_extremes, (title, unit, _)) in &columns {
         let parts: &[_] = if *has_extremes { &["", " Min", " Max"] } else { &[""] };
         heads.extend(parts.iter().map(|part| quoted(&format!("{title}{part} ({unit})"))));
@@ -614,10 +616,11 @@ fn ask_for_file(window: HWND) -> windows::core::Result<Option<PathBuf>> {
     // SAFETY: Plain calls with valid arguments on the main thread, which uses COM. The text belongs to us and is freed after use.
     unsafe {
         let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
-        dialog.SetTitle(w!("Verlauf speichern"))?;
-        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("CSV-Tabelle"), pszSpec: w!("*.csv") }])?;
+        dialog.SetTitle(&HSTRING::from(tr("Verlauf speichern")))?;
+        let kind = HSTRING::from(tr("CSV-Tabelle"));
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: w!("*.csv") }])?;
         dialog.SetDefaultExtension(w!("csv"))?;
-        dialog.SetFileName(w!("NetMet-Verlauf.csv"))?;
+        dialog.SetFileName(&HSTRING::from(tr("NetMet-Verlauf.csv")))?;
         match dialog.Show(Some(window)) {
             Err(error) if error.code() == ERROR_CANCELLED.to_hresult() => return Ok(None),
             result => result?,
@@ -633,11 +636,11 @@ fn ask_for_file(window: HWND) -> windows::core::Result<Option<PathBuf>> {
 pub fn export(window: HWND) {
     let result = ask_for_file(window).map_err(|error| error.message()).and_then(|file| {
         let Some(file) = file else { return Ok(()) };
-        let text = crate::with_app(|app| app.table()).ok_or("NetMet ist gerade beschäftigt.")?;
+        let text = crate::with_app(|app| app.table()).ok_or(tr("NetMet ist gerade beschäftigt."))?;
         std::fs::write(file, text).map_err(|error| error.to_string())
     });
     if let Err(error) = result {
-        let text = HSTRING::from(format!("Der Verlauf ließ sich nicht speichern.\n\n{error}"));
+        let text = HSTRING::from(format!("{}\n\n{error}", tr("Der Verlauf ließ sich nicht speichern.")));
         // SAFETY: Plain call with valid texts.
         unsafe { MessageBoxW(Some(window), &text, w!("NetMet"), MB_OK | MB_ICONERROR | MB_SETFOREGROUND) };
     }
@@ -647,6 +650,7 @@ pub fn export(window: HWND) {
 mod tests {
     use super::*;
     use crate::history::History;
+    use crate::language::Language;
     use crate::look::TimeRange;
 
     const CARD: Id = (0, 7);
@@ -779,7 +783,7 @@ mod tests {
             drives: vec![(r"\\?\scsi#disk/1", "KC3000")],
             adapters: vec![("{wlan}", "WLAN")],
         };
-        let text = table(&[minute], &names, &style, |_| "t".into());
+        let text = table(std::slice::from_ref(&minute), &names, &style, |_| "t".into());
         assert_eq!(
             text,
             "\u{FEFF}Zeit;Temperatur KC3000 (°C);Pakete WLAN (pro Minute);Verlorene Pakete WLAN (pro Minute);Fehler WLAN (pro Minute);\
@@ -787,6 +791,11 @@ mod tests {
              Pakete Adapter 2 (pro Minute);Verlorene Pakete Adapter 2 (pro Minute);Fehler Adapter 2 (pro Minute)\r\n\
              t;41;8000000002;5;2;200;50;-55;12345;0;0\r\n"
         );
+        Language::English.apply();
+        let text = table(std::slice::from_ref(&minute), &names, &style, |_| "t".into());
+        let heads =
+            "\u{FEFF}Time;Temperature KC3000 (°C);Packets WLAN (per minute);Lost packets WLAN (per minute);Errors WLAN (per minute);";
+        assert!(text.starts_with(heads), "{text}");
     }
 
     #[test]

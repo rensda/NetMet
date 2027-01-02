@@ -102,11 +102,11 @@ extension PanelScene {
         for (index, device) in state.thermometers.enumerated() { tile(device, places.tiles[index], chart: tiles[index], mark: mark) }
 
         let baseline = PanelFont.baseline(PanelFont.small, top: places.caption.minY, height: places.caption.height)
-        canvas.text("Lüfter", x: places.caption.minX, baseline: baseline, PanelFont.small, PanelColor.dim)
-        canvas.text("In der Menüleiste", x: places.caption.maxX - Self.eyeWidth, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right)
+        canvas.text(tr("Lüfter"), x: places.caption.minX, baseline: baseline, PanelFont.small, PanelColor.dim)
+        canvas.text(tr("In der Menüleiste"), x: places.caption.maxX - Self.eyeWidth, baseline: baseline, PanelFont.small, PanelColor.dim, align: .right)
         hiddenLink(places.caption, baseline: baseline)
         guard !places.rows.isEmpty else {
-            let text = "Alle Lüfter sind ausgeblendet"
+            let text = tr("Alle Lüfter sind ausgeblendet")
             canvas.text(text, x: places.list.midX, baseline: PanelFont.baseline(PanelFont.text, top: places.list.minY, height: places.list.height), PanelFont.text, PanelColor.dim, align: .center)
             canvas.add(PanelItem(id: "noFans", role: .text, frame: places.list, label: text))
             return
@@ -124,7 +124,7 @@ extension PanelScene {
         if places.scrollLimit > 0 { scrollBar(places) }
 
         let when = mark.map { text(age: state.history.ages[$0]) }
-        let hint = when.map { $0 == state.history.range.marks.last ? "" : "Werte \($0)" } ?? "jeweils ab 0"
+        let hint = when.map { $0 == state.history.range.marks.last ? "" : tr("Werte {}", $0) } ?? tr("jeweils ab 0")
         footer(below: NSRect(x: columns.chart.lowerBound, y: places.list.minY, width: columns.chart.upperBound - columns.chart.lowerBound, height: places.list.height),
                hint, isHovered: mark != nil)
     }
@@ -133,8 +133,8 @@ extension PanelScene {
     private func hiddenLink(_ caption: NSRect, baseline: CGFloat) {
         let count = state.hiddenFans.count
         guard count > 0 else { return }
-        let text = state.showsHiddenFans ? "Ausgeblendete verbergen" : "\(count) ausgeblendete anzeigen"
-        let x = caption.minX + PanelCanvas.width("Lüfter", PanelFont.small) + 14
+        let text = state.showsHiddenFans ? tr("Ausgeblendete verbergen") : tr("{} ausgeblendete anzeigen", count)
+        let x = caption.minX + PanelCanvas.width(tr("Lüfter"), PanelFont.small) + 14
         let frame = NSRect(x: x - 6, y: caption.minY - 2, width: PanelCanvas.width(text, PanelFont.small) + 12, height: caption.height + 4)
         if state.hovered == Self.hiddenFans { canvas.fill(frame, state.pressed == Self.hiddenFans ? PanelColor.pressed : PanelColor.hover, radius: 4) }
         canvas.text(text, x: x, baseline: baseline, PanelFont.small, PanelColor.accent)
@@ -170,7 +170,7 @@ extension PanelScene {
     private var warmestDrive: String? {
         let drives = state.readings.drives.filter { $0.temperature != nil }
         guard drives.count > 1, let warmest = drives.max(by: { ($0.temperature ?? 0) < ($1.temperature ?? 0) }) else { return nil }
-        return "Wärmstes Laufwerk: \(state.disks.first { $0.id == warmest.id }?.title ?? "unbekannt")"
+        return tr("Wärmstes Laufwerk: {}", state.disks.first { $0.id == warmest.id }?.title ?? tr("unbekannt"))
     }
 
     private func row(_ fan: PanelSource, _ series: PanelChart.Series, _ row: NSRect, _ columns: Columns, chart: NSRect, mark: Int?) {
@@ -198,7 +198,7 @@ extension PanelScene {
         if !fan.isHidden {
             let toggle = NSRect(x: columns.toggle, y: middle - 10, width: 34, height: 20)
             canvas.faded(fan.canToggle ? 1 : 0.42) { self.toggle(fan.isOn, x: toggle.minX, y: toggle.minY) }
-            canvas.add(PanelItem(id: "fan.\(fan.id)", role: .toggle, frame: toggle.insetBy(dx: -6, dy: -6), label: "\(fan.name) in der Menüleiste", action: .toggleFan(fan.id),
+            canvas.add(PanelItem(id: "fan.\(fan.id)", role: .toggle, frame: toggle.insetBy(dx: -6, dy: -6), label: tr("{} in der Menüleiste", fan.name), action: .toggleFan(fan.id),
                                  isEnabled: fan.canToggle, isOn: fan.isOn, focusFrame: toggle, focusRadius: 10))
         }
         eye(fan, NSRect(x: row.maxX - 22, y: middle - 14, width: 28, height: 28))
@@ -212,8 +212,8 @@ extension PanelScene {
         canvas.faded(fan.canToggle ? 1 : 0.42) {
             canvas.icon(fan.isHidden ? .eyeOff : .eye, frame.insetBy(dx: 6, dy: 6), isHovered ? PanelColor.text : PanelColor.dim)
         }
-        let help = fan.isHidden ? "Wieder einblenden" : fan.canToggle ? "Komplett ausblenden" : "Bleibt, weil sonst nichts in der Menüleiste steht"
-        canvas.add(PanelItem(id: id, role: .button, frame: frame, label: "\(fan.name) \(fan.isHidden ? "einblenden" : "ausblenden")", action: .hideFan(fan.id),
+        let help = tr(fan.isHidden ? "Wieder einblenden" : fan.canToggle ? "Komplett ausblenden" : "Bleibt, weil sonst nichts in der Menüleiste steht")
+        canvas.add(PanelItem(id: id, role: .button, frame: frame, label: tr(fan.isHidden ? "{} einblenden" : "{} ausblenden", fan.name), action: .hideFan(fan.id),
                              isEnabled: fan.canToggle, focusRadius: 6, help: help))
     }
 
@@ -227,7 +227,7 @@ extension PanelScene {
         if isHovered { canvas.fill(frame, state.pressed == id ? PanelColor.pressed : PanelColor.hover, radius: 6) }
         canvas.text(fan.name, x: place.minX + 4, baseline: PanelFont.baseline(PanelFont.text, top: place.minY, height: place.height), PanelFont.text, PanelColor.text, limit: limit)
         canvas.icon(.pencil, NSRect(x: frame.maxX - 17, y: place.minY + 6, width: 12, height: 12), isHovered ? PanelColor.accent : PanelColor.dim)
-        canvas.add(PanelItem(id: id, role: .button, frame: frame, label: "\(fan.name) umbenennen", action: .editFanName(fan.id), focusRadius: 6, help: width <= limit ? nil : fan.name))
+        canvas.add(PanelItem(id: id, role: .button, frame: frame, label: tr("{} umbenennen", fan.name), action: .editFanName(fan.id), focusRadius: 6, help: width <= limit ? nil : fan.name))
     }
 
     private func nameField(_ renaming: PanelState.Renaming, _ old: String, _ place: NSRect) {
@@ -243,7 +243,7 @@ extension PanelScene {
         canvas.text(String(shown), x: x, baseline: PanelFont.baseline(PanelFont.text, top: frame.minY, height: frame.height), PanelFont.text,
                     renaming.isOld ? PanelColor.onAccent : PanelColor.text)
         if !renaming.isOld { canvas.fill(NSRect(x: x + width + 1, y: frame.minY + 5, width: 1, height: frame.height - 10), PanelColor.text) }
-        canvas.add(PanelItem(id: Self.nameField, role: .textField, frame: frame, label: "Neuer Name für \(old)", value: renaming.text))
+        canvas.add(PanelItem(id: Self.nameField, role: .textField, frame: frame, label: tr("Neuer Name für {}", old), value: renaming.text))
     }
 
     func curve(_ series: PanelChart.Series, _ color: NSColor, _ chart: NSRect, mark: Int?) {

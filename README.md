@@ -85,7 +85,7 @@ Ein anderer Zeitraum ist nach dem Umschalten sofort zu sehen. Ab 5 Minuten fasst
 
 NetMet speichert den Verlauf der letzten 7 Tage auf dem Gerät, er bleibt also auch nach einem Neustart erhalten. Für jede Minute sind das der Mittelwert und bei den Kurven der großen Diagramme auch der kleinste und der größte Messwert, bei Paketen und Fehlern der Netzwerkadapter ihre Anzahl. Verschleiß und geschriebene Datenmenge der Laufwerke gehören nicht dazu. Die einzelnen Messungen der letzten 60 Minuten liegen nur im Arbeitsspeicher, nach einem Neustart hat der ältere Teil der Kurven deshalb nur einen Punkt pro Minute. Solange NetMet nicht läuft oder das Gerät schläft, misst es nichts, längere Pausen sind als Lücke in der Kurve zu sehen.
 
-**Als CSV speichern:** Unter „System“ schreibt „Als CSV speichern …“ alle gespeicherten Minuten in eine Datei für Excel, Numbers oder andere Programme, mit einer Zeile pro Minute. Steht im Gerät das Komma als Dezimalzeichen, trennt das Semikolon die Spalten, sonst das Komma. Temperaturen stehen dort immer in Celsius, Bandbreiten in Mbit/s.
+**Als CSV speichern:** Unter „System“ schreibt „Als CSV speichern …“ alle gespeicherten Minuten in eine Datei für Excel, Numbers oder andere Programme, mit einer Zeile pro Minute. Die Namen der Spalten stehen dort in der Sprache von NetMet. Steht im Gerät das Komma als Dezimalzeichen, trennt das Semikolon die Spalten, sonst das Komma. Temperaturen stehen dort immer in Celsius, Bandbreiten in Mbit/s.
 
 Die Daten liegen als Textdateien, eine pro Tag, auf dem Mac unter `~/Library/Application Support/NetMet/History`, unter Windows unter `%LOCALAPPDATA%\NetMet\History`. NetMet überträgt sie nirgendwohin und löscht Dateien, die älter als 8 Tage sind. Wer einen Netzwerkadapter oder ein Laufwerk ab- oder anhakt, ändert damit nur die Werte ab diesem Moment; bei 24 Stunden und 7 Tagen bleiben die älteren mit der früheren Auswahl stehen.
 
@@ -118,6 +118,8 @@ Weitere Einstellungen unter „Aussehen“ und „Einheiten“:
 - **Graph:** vier Arten für den Verlauf der Bandbreite, oder keiner. Verlaufskurven hat seine eigenen Kurven, dort ist die Auswahl ausgegraut.
 - **Farbe:** Bei „Automatisch“ hat jedes Gerät seine eigene Farbe, die Glasleiste ist blau. Ein anderes Farbschema färbt auch die Icons, außer bei Verlaufskurven. Bei „Nur Text“ färbt es Zahlen und Graph.
 - **Schrift, Schriftgröße und Schriftdicke:** Größere Schrift macht die Anzeige breiter. Dicken, die eine Schrift nicht hat, sind ausgegraut.
+
+**Sprache:** NetMet gibt es auf Deutsch und auf Englisch. Anfangs richtet es sich nach dem System: Ist es auf Deutsch eingestellt, ist es auch NetMet, sonst erscheint alles auf Englisch. Unter „System“ lässt sich oben rechts fest „Deutsch“ oder „English“ wählen, das gilt sofort. Das Fenster für Updates folgt erst nach dem nächsten Start. Selbst vergebene Namen, etwa von Lüftern, bleiben unverändert, und Zahlen stehen weiter in der Schreibweise des Systems.
 
 Auf dem Mac startet NetMet künftig bei der Anmeldung automatisch mit, sobald es aus dem Programme-Ordner geöffnet wurde, unter Windows nach der Installation mit der MSI. Abschalten lässt sich das unter „System“ mit „Bei Anmeldung starten“.
 
@@ -250,6 +252,10 @@ NETMET_UPDATE_KEY='' windows/package.sh 0.0.0
 ```
 
 Die MSI liegt danach unter `dist/windows/NetMet.msi`.
+
+### Texte
+
+Im Code stehen alle Texte auf Deutsch. Die englischen stehen für beide Systeme in `Sources/NetMetCore/English.txt`, eine Zeile je Text. Fehlt dort einer, schlagen die Tests auf beiden Systemen fehl.
 
 ## Neue Version veröffentlichen
 

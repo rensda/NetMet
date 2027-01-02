@@ -240,12 +240,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         panel.close()
         NSApp.activate(ignoringOtherApps: true)
         let dialog = NSSavePanel()
-        dialog.nameFieldStringValue = "NetMet-Verlauf.csv"
+        dialog.nameFieldStringValue = tr("NetMet-Verlauf.csv")
         dialog.allowedContentTypes = [.commaSeparatedText]
         dialog.begin { [weak self] response in
             guard response == .OK, let url = dialog.url, let self else { return }
             let settings = FanSettings(defaults: .standard)
-            let drives = readings.drives.enumerated().map { self.diskNames[$1.id]?.product ?? "Laufwerk \($0 + 1)" }
+            let drives = readings.drives.enumerated().map { self.diskNames[$1.id]?.product ?? tr("Laufwerk {}", $0 + 1) }
             let text = longHistory.csv(fans: readings.fans.map(settings.name), drives: drives, adapters: adapterNames, locale: .current, timeZone: .current)
             do {
                 try Data(text.utf8).write(to: url, options: .atomic)
@@ -449,13 +449,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         case .choose(let choice):
             let interval = RefreshRate.current.seconds
             choice.save()
+            if case .language(let language) = choice { use(language) }
             if RefreshRate.current.seconds != interval {
                 // Readings taken at another rate would distort the graph.
                 resetHistories()
                 startTimer()
             }
             updateImage()
-            if case .timeRange = choice { panel.view.updateLabels() }
+            switch choice {
+            case .timeRange: panel.view.updateLabels()
+            case .language: panel.view.updateTexts()
+            default: break
+            }
         case .toggleSection(let section):
             Section.toggle(section, hasFans: hasFans)
             updateImage()
@@ -522,6 +527,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         case .quit:
             NSApp.terminate(nil)
         }
+    }
+
+    private func use(_ choice: LanguageChoice) {
+        choice.tellSystem()
+        Language.shown = choice.language()
+        // Fans and disks without a name have one from NetMet.
+        readings.fans = fanReader.read()
+        readNames()
     }
 
     private func toggleOverlay() {
@@ -628,6 +641,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
 @MainActor
 enum NetMetApp {
     static func main() {
+        Language.shown = LanguageChoice.current.language()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate

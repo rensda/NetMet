@@ -181,5 +181,9 @@ final class LongHistoryTests: XCTestCase {
         let lines = history.csv(fans: [], drives: ["APPLE SSD"], adapters: ["en0": "WLAN"], locale: Locale(identifier: "de_DE"), timeZone: TimeZone(secondsFromGMT: 0)!).components(separatedBy: "\r\n")
         XCTAssertEqual(lines[0], "\u{FEFF}Zeit;Temperatur APPLE SSD (°C);Temperatur Laufwerk 3 (°C);Pakete WLAN (pro Minute);Verlorene Pakete WLAN (pro Minute);Fehler WLAN (pro Minute);Signal WLAN (dBm)")
         XCTAssertEqual(lines[1], "2027-01-01 12:00;40,0;50,0;123456;2;0;-55,5")
+        Language.shown = .english
+        defer { Language.shown = .german }
+        let english = history.csv(fans: [], drives: ["APPLE SSD"], adapters: ["en0": "Wi-Fi"], locale: Locale(identifier: "en_US"), timeZone: TimeZone(secondsFromGMT: 0)!).components(separatedBy: "\r\n")
+        XCTAssertEqual(english[0], "\u{FEFF}Time,Temperature APPLE SSD (°C),Temperature Drive 3 (°C),Packets Wi-Fi (per minute),Lost packets Wi-Fi (per minute),Errors Wi-Fi (per minute),Signal Wi-Fi (dBm)")
     }
 }
